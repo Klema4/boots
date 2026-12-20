@@ -22,7 +22,7 @@ pub struct BootsClient {
     http: Client,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Bot {
     pub id: String,
     pub name: String,
@@ -32,7 +32,92 @@ pub struct Bot {
     #[serde(default)]
     pub chat_model: Option<String>,
     #[serde(default)]
+    pub sub_agent_model: Option<String>,
+    #[serde(default)]
     pub accent_color: Option<String>,
+    #[serde(default)]
+    pub avatar_shape: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct CreateBotRequest {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_agent_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_shape: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct UpdateBotRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_agent_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_shape: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SessionSummary {
+    pub id: String,
+    pub bot_id: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    pub message_count: i64,
+    pub continuation_token: String,
+    #[serde(default)]
+    pub last_message_at: Option<i64>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessageImage {
+    pub name: String,
+    pub mime_type: String,
+    pub data_base64: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MessageRecord {
+    pub seq: i64,
+    pub role: String,
+    pub content: String,
+    #[serde(default)]
+    pub reactions: Vec<String>,
+    #[serde(default)]
+    pub images: Vec<MessageImage>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Serialize)]
+struct ToggleReactionBody<'a> {
+    emoji: &'a str,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ToggleReactionResponse {
+    pub seq: i64,
+    pub reactions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SessionMessagesResponse {
+    pub session_id: String,
+    pub continuation_token: String,
+    pub messages: Vec<MessageRecord>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -70,6 +155,8 @@ pub struct CreateSessionResponse {
 struct PostMessageBody<'a> {
     continuation_token: &'a str,
     message: &'a str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    images: Vec<MessageImage>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -153,6 +240,101 @@ impl BootsClient {
         resp.json().await.context("decode bots")
     }
 
+    pub async fn create_bot(&self, body: &CreateBotRequest) -> anyhow::Result<Bot> {
+        let url = format!("{}/v1/bots", self.base_url);
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(self.bearer()?)
+            .json(body)
+            .send()
+            .await?;
+        resp.error_for_status_ref()?;
+        resp.json().await.context("decode created bot")
+    }
+
+    pub async fn update_bot(&self, bot_id: &str, body: &UpdateBotRequest) -> anyhow::Result<Bot> {
+        let url = format!("{}/v1/bots/{bot_id}", self.base_url);
+        let resp = self
+            .http
+            .patch(&url)
+            .bearer_auth(self.bearer()?)
+            .json(body)
+            .send()
+            .await?;
+        resp.error_for_status_ref()?;
+        resp.json().await.context("decode updated bot")
+    }
+
+    pub async fn archive_bot(&self, bot_id: &str) -> anyhow::Result<()> {
+        let url = format!("{}/v1/bots/{bot_id}", self.base_url);
+        let resp = self
+            .http
+            .delete(&url)
+            .bearer_auth(self.bearer()?)
+            .send()
+            .await?;
+        resp.error_for_status_ref()?;
+        Ok(())
+    }
+
+    pub async fn list_sessions(&self, bot_id: Option<&str>) -> anyhow::Result<Vec<SessionSummary>> {
+        let url = match bot_id {
+            Some(id) => format!("{}/v1/sessions?bot_id={id}", self.base_url),
+            None => format!("{}/v1/sessions", self.base_url),
+        };
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(self.bearer()?)
+            .send()
+            .await?;
+        resp.error_for_status_ref()?;
+        resp.json().await.context("decode sessions")
+    }
+
+    pub async fn list_messages(&self, session_id: &str) -> anyhow::Result<SessionMessagesResponse> {
+        let url = format!("{}/v1/sessions/{session_id}/messages", self.base_url);
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(self.bearer()?)
+            .send()
+            .await?;
+        resp.error_for_status_ref()?;
+        resp.json().await.context("decode session messages")
+    }
+
+    pub async fn delete_session(&self, session_id: &str) -> anyhow::Result<()> {
+        let url = format!("{}/v1/sessions/{session_id}", self.base_url);
+        let resp = self
+            .http
+            .delete(&url)
+            .bearer_auth(self.bearer()?)
+            .send()
+            .await?;
+        resp.error_for_status_ref()?;
+        Ok(())
+    }
+
+    pub async fn toggle_reaction(
+        &self,
+        session_id: &str,
+        seq: i64,
+        emoji: &str,
+    ) -> anyhow::Result<ToggleReactionResponse> {
+        let url = format!("{}/v1/sessions/{session_id}/messages/{seq}/react", self.base_url);
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(self.bearer()?)
+            .json(&ToggleReactionBody { emoji })
+            .send()
+            .await?;
+        resp.error_for_status_ref()?;
+        resp.json().await.context("decode reaction response")
+    }
+
     pub async fn create_session(&self, bot_id: &str) -> anyhow::Result<CreateSessionResponse> {
         let url = format!("{}/v1/sessions", self.base_url);
         let resp = self
@@ -174,6 +356,7 @@ impl BootsClient {
         session_id: &str,
         continuation_token: &str,
         message: &str,
+        images: Vec<MessageImage>,
     ) -> anyhow::Result<MessageStream> {
         let url = format!("{}/v1/sessions/{session_id}/messages", self.base_url);
         let resp = self
@@ -183,6 +366,7 @@ impl BootsClient {
             .json(&PostMessageBody {
                 continuation_token,
                 message,
+                images,
             })
             .send()
             .await?;

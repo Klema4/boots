@@ -18,6 +18,10 @@ pub fn load_paired() -> anyhow::Result<Option<StoredCredentials>> {
     CredentialStore::open().load()
 }
 
+pub fn clear_paired() -> anyhow::Result<()> {
+    CredentialStore::open().clear()
+}
+
 pub fn pairing_hint(base_url: &str, code: &str) -> String {
     format!(
         "Open Boots Companion, enter {base_url} and pairing code {code}"
