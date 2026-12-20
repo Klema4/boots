@@ -22,7 +22,7 @@ cargo build -p boots-gpui
 ./target/debug/boots-companion
 ```
 
-**Build note:** `boots-gpui` enables GPUI `runtime_shaders` (build-time Metal) and `font-kit` (draws text on macOS; without it you only see empty boxes). **`cargo build` does not run `xcrun metal` during dependency build scripts** (avoids a common Xcode 16+ failure where the shell finds `metal` on the MobileAsset cryptex path but Cargo’s `SDKROOT` still hits the stub inside Xcode.app). Shaders compile when you **launch** the app; you still need a working Metal toolchain (`xcrun --sdk macosx metal --version`) to run the companion.
+**Build note:** `boots-gpui` enables GPUI `runtime_shaders` (build-time Metal) and `font-kit` (draws text on macOS; without it you only see empty boxes). The companion starts its own multi-thread **Tokio** runtime for `boots-client` / reqwest HTTP (GPUI’s executor is separate). **`cargo build` does not run `xcrun metal` during dependency build scripts** (avoids a common Xcode 16+ failure where the shell finds `metal` on the MobileAsset cryptex path but Cargo’s `SDKROOT` still hits the stub inside Xcode.app). Shaders compile when you **launch** the app; you still need a working Metal toolchain (`xcrun --sdk macosx metal --version`) to run the companion.
 
 Quick check: `xcrun --sdk macosx metal --version` should print a version before you run the app.
 
