@@ -10,8 +10,11 @@ mod theme;
 mod widgets;
 
 use gpui_platform::application;
+use tabler_gpui::TablerAssetSource;
 
 fn main() {
     runtime::init();
-    application().run(app::init);
+    application()
+        .with_assets(TablerAssetSource)
+        .run(app::init);
 }
