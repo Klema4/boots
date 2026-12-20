@@ -4,9 +4,35 @@ Self-hosted Grok-like assistant: **Rust API server** + **GPUI desktop companion*
 
 ## Requirements
 
-- **Rust** stable ≥ 1.85 (`rust-toolchain.toml` pins stable via rustup)
+- **Rust** stable **≥ 1.100.0** (GPUI 0.3 macros use stabilized `str::trim_prefix`; `rust-toolchain.toml` enforces this via rustup)
 - Linux/macOS/Windows for the companion (GPUI)
 - Optional: Docker Compose for VPS deploy
+
+## macOS (GPUI companion)
+
+GPUI on macOS links against Apple’s **Metal** toolchain. Install Xcode and the Metal component before building the companion:
+
+1. Install **Xcode** from the Mac App Store (or Apple Developer downloads).
+2. Point the active developer directory at Xcode:
+
+   ```bash
+   sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+   ```
+
+3. Download the **Metal toolchain** component (required for recent GPUI / Metal shader builds):
+
+   ```bash
+   sudo xcodebuild -downloadComponent MetalToolchain
+   ```
+
+4. From the repo root, with rustup’s stable ≥ 1.100:
+
+   ```bash
+   rustup update stable
+   cargo build -p boots-gpui
+   ```
+
+   Run the app: `./target/debug/boots-companion` (or `release` after `--release`).
 
 ## Local development
 
@@ -90,6 +116,22 @@ Boots separates **roles** (chat, sub-agent, memory compaction, embeddings, routi
 - `PATCH /v1/bots/:id` — optional `chat_model`, `sub_agent_model`, `role_overrides`
 
 Edit `config/models.toml` when OpenRouter publishes newer slugs; restart is not required if you also patch via API or re-run setup for globals only.
+
+## Troubleshooting
+
+**`error[E0658]: use of unstable library feature trim_prefix_suffix`** (often in `gpui-macros` / `gpui-pre-macros`)
+
+Your rustc is older than **1.100.0**. Update and rebuild from the repo root so `rust-toolchain.toml` is picked up:
+
+```bash
+rustup update stable
+rustc --version   # should be 1.100.0 or newer
+cargo build -p boots-gpui
+```
+
+**macOS Metal / Xcode errors when building `boots-gpui`**
+
+See [macOS (GPUI companion)](#macos-gpui-companion): install Xcode, run `xcode-select`, and `xcodebuild -downloadComponent MetalToolchain`.
 
 ## Repository layout
 
