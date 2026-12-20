@@ -21,3 +21,4 @@ gpui = "0.3"
 gpui_platform = { version = "0.3", features = ["runtime_shaders", "font-kit"] }
 serde.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
+unicode-segmentation = "1"

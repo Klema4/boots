@@ -1,4 +1,5 @@
 mod app;
+mod line_input;
 mod theme;
 mod widgets;
 

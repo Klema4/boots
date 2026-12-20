@@ -2,13 +2,16 @@ use anyhow::Context as _;
 use boots_client::{Bot, BootsClient, ModelSettingsView, StreamItem};
 use boots_credentials::StoredCredentials;
 use gpui::{
-    AnyElement, App, Bounds, Context, FocusHandle, KeyDownEvent, SharedString, StatefulInteractiveElement,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
+    AnyElement, App, Bounds, Context, Entity, KeyBinding, SharedString, StatefulInteractiveElement,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
 };
 use gpui_platform::application;
 
+use crate::line_input::{self, LineInput};
 use crate::theme;
-use crate::widgets::{button, handle_line_key, line_input};
+use crate::widgets::button;
+
+actions!(boots_app, [FormTab, FormTabPrev]);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
@@ -32,10 +35,10 @@ struct ChatLine {
 pub struct BootsApp {
     screen: Screen,
     creds: Option<StoredCredentials>,
-    url_input: String,
-    code_input: String,
-    composer_input: String,
-    settings_chat_input: String,
+    url_field: Entity<LineInput>,
+    code_field: Entity<LineInput>,
+    composer_field: Entity<LineInput>,
+    settings_chat_field: Entity<LineInput>,
     status_line: SharedString,
     bots: Vec<Bot>,
     selected_bot_id: Option<String>,
@@ -44,10 +47,6 @@ pub struct BootsApp {
     messages: Vec<ChatLine>,
     streaming: bool,
     settings_view: Option<ModelSettingsView>,
-    url_focus: FocusHandle,
-    code_focus: FocusHandle,
-    composer_focus: FocusHandle,
-    settings_chat_focus: FocusHandle,
 }
 
 impl BootsApp {
@@ -58,10 +57,16 @@ impl BootsApp {
         let mut app = Self {
             screen,
             creds,
-            url_input: "http://127.0.0.1:8080".to_string(),
-            code_input: String::new(),
-            composer_input: String::new(),
-            settings_chat_input: String::new(),
+            url_field: cx.new(|cx| {
+                LineInput::new(
+                    "http://127.0.0.1:8080",
+                    "https://your-server.example",
+                    cx,
+                )
+            }),
+            code_field: cx.new(|cx| LineInput::new("", "Pairing code", cx)),
+            composer_field: cx.new(|cx| LineInput::new("", "Message", cx)),
+            settings_chat_field: cx.new(|cx| LineInput::new("", "Global chat model", cx)),
             status_line: if paired {
                 "Loading bots…".into()
             } else {
@@ -74,15 +79,19 @@ impl BootsApp {
             messages: Vec::new(),
             streaming: false,
             settings_view: None,
-            url_focus: cx.focus_handle(),
-            code_focus: cx.focus_handle(),
-            composer_focus: cx.focus_handle(),
-            settings_chat_focus: cx.focus_handle(),
         };
         if app.creds.is_some() {
             app.start_load_bots(cx);
         }
         app
+    }
+
+    fn on_form_tab(&mut self, _: &FormTab, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus_next(cx);
+    }
+
+    fn on_form_tab_prev(&mut self, _: &FormTabPrev, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus_prev(cx);
     }
 
     fn client(&self) -> anyhow::Result<BootsClient> {
@@ -121,8 +130,8 @@ impl BootsApp {
     }
 
     fn pair(&mut self, cx: &mut Context<Self>) {
-        let url = self.url_input.trim().to_string();
-        let code = self.code_input.trim().to_uppercase();
+        let url = self.url_field.read(cx).text().trim().to_string();
+        let code = self.code_field.read(cx).text().trim().to_uppercase();
         if url.is_empty() || code.len() < 4 {
             self.status_line = "Enter a server URL and pairing code.".into();
             cx.notify();
@@ -192,7 +201,7 @@ impl BootsApp {
         if self.streaming {
             return;
         }
-        let text = self.composer_input.trim().to_string();
+        let text = self.composer_field.read(cx).text().trim().to_string();
         if text.is_empty() {
             return;
         }
@@ -213,7 +222,7 @@ impl BootsApp {
             }
         };
 
-        self.composer_input.clear();
+        self.composer_field.update(cx, |field, cx| field.clear(cx));
         self.messages.push(ChatLine {
             role: Role::User,
             text: text.clone(),
@@ -306,7 +315,8 @@ impl BootsApp {
                         .clone()
                         .unwrap_or_else(|| "—".into());
                     let _ = this.update(cx, |app, cx| {
-                        app.settings_chat_input = chat;
+                        app.settings_chat_field
+                            .update(cx, |field, cx| field.set_content(chat, cx));
                         app.settings_view = Some(view);
                         app.status_line =
                             "Edit global chat model and save (requires device token).".into();
@@ -328,7 +338,8 @@ impl BootsApp {
         let Some(mut view) = self.settings_view.clone() else {
             return;
         };
-        let chat = self.settings_chat_input.trim();
+        let chat = self.settings_chat_field.read(cx).text();
+        let chat = chat.trim();
         if chat.is_empty() || chat == "—" {
             view.global.chat_model = None;
         } else {
@@ -379,14 +390,16 @@ impl Render for BootsApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.screen {
             Screen::Pairing => self.render_pairing(window, cx).into_any_element(),
-            Screen::Main => self.render_main(window, cx).into_any_element(),
-            Screen::Settings => self.render_settings(window, cx).into_any_element(),
+            Screen::Main => self.render_main(cx).into_any_element(),
+            Screen::Settings => self.render_settings(cx).into_any_element(),
         }
     }
 }
 
 impl BootsApp {
-    fn render_pairing(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_pairing(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let url_field = self.url_field.clone();
+        let code_field = self.code_field.clone();
         div()
             .size_full()
             .bg(theme::bg())
@@ -396,6 +409,8 @@ impl BootsApp {
             .justify_center()
             .gap_4()
             .text_color(theme::on_surface())
+            .on_action(cx.listener(Self::on_form_tab))
+            .on_action(cx.listener(Self::on_form_tab_prev))
             .child(
                 div()
                     .text_xl()
@@ -409,26 +424,8 @@ impl BootsApp {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(line_input(
-                        "Server base URL",
-                        self.url_input.clone(),
-                        &self.url_focus,
-                        window,
-                        cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                            handle_line_key(event, &mut this.url_input);
-                            cx.notify();
-                        }),
-                    ))
-                    .child(line_input(
-                        "Pairing code",
-                        self.code_input.clone(),
-                        &self.code_focus,
-                        window,
-                        cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                            handle_line_key(event, &mut this.code_input);
-                            cx.notify();
-                        }),
-                    ))
+                    .child(line_input::labeled_field("Server base URL", url_field))
+                    .child(line_input::labeled_field("Pairing code", code_field))
                     .child(
                         div()
                             .text_sm()
@@ -453,8 +450,9 @@ impl BootsApp {
             )
     }
 
-    fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_main(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.selected_bot_id.clone();
+        let composer_field = self.composer_field.clone();
         let sidebar = div()
             .w(px(260.))
             .h_full()
@@ -562,20 +560,7 @@ impl BootsApp {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(line_input(
-                        "Message",
-                        self.composer_input.clone(),
-                        &self.composer_focus,
-                        window,
-                        cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                            if event.keystroke.key == "enter" {
-                                this.send_message(cx);
-                                return;
-                            }
-                            handle_line_key(event, &mut this.composer_input);
-                            cx.notify();
-                        }),
-                    ))
+                    .child(line_input::labeled_field("Message", composer_field))
                     .child(button(
                         if self.streaming {
                             "Streaming…"
@@ -616,11 +601,8 @@ impl BootsApp {
             .child(right_rail)
     }
 
-    fn render_settings(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings_chat_field = self.settings_chat_field.clone();
         let effective = self
             .settings_view
             .as_ref()
@@ -661,15 +643,9 @@ impl BootsApp {
                     .text_color(theme::muted())
                     .child(self.status_line.clone()),
             )
-            .child(line_input(
+            .child(line_input::labeled_field(
                 "Global chat model",
-                self.settings_chat_input.clone(),
-                &self.settings_chat_focus,
-                window,
-                cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    handle_line_key(event, &mut this.settings_chat_input);
-                    cx.notify();
-                }),
+                settings_chat_field,
             ))
             .child(button(
                 "Save global chat model",
@@ -713,6 +689,12 @@ impl BootsApp {
 }
 
 pub fn init(cx: &mut App) {
+    line_input::register_line_input_bindings(cx);
+    cx.bind_keys([
+        KeyBinding::new("tab", FormTab, None),
+        KeyBinding::new("shift-tab", FormTabPrev, None),
+    ]);
+
     let bounds = Bounds::centered(None, size(px(1100.), px(720.0)), cx);
     cx.open_window(
         WindowOptions {
