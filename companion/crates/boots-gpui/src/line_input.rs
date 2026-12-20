@@ -81,17 +81,6 @@ impl LineInput {
         self.set_content("", cx);
     }
 
-    pub fn set_text(&mut self, text: impl Into<SharedString>, window: &Window, cx: &mut Context<Self>) {
-        let text = text.into();
-        self.content = text;
-        let len = self.content.len();
-        self.selected_range = len..len;
-        self.selection_reversed = false;
-        self.marked_range = None;
-        window.notify_text_input_changed(&self.focus_handle);
-        cx.notify();
-    }
-
     fn cursor_offset(&self) -> usize {
         if self.selection_reversed {
             self.selected_range.start

@@ -20,5 +20,5 @@ gpui = "0.3"
 # SDKROOT makes the build script hit the stub toolchain inside Xcode.app.
 gpui_platform = { version = "0.3", features = ["runtime_shaders", "font-kit"] }
 serde.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
 unicode-segmentation = "1"

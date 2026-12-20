@@ -2,12 +2,13 @@ use anyhow::Context as _;
 use boots_client::{Bot, BootsClient, ModelSettingsView, StreamItem};
 use boots_credentials::StoredCredentials;
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, KeyBinding, SharedString, StatefulInteractiveElement,
+    App, Bounds, Context, Entity, IntoElement, KeyBinding, SharedString, StatefulInteractiveElement,
     TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
 };
 use gpui_platform::application;
 
 use crate::line_input::{self, LineInput};
+use crate::runtime;
 use crate::theme;
 use crate::widgets::button;
 
@@ -104,7 +105,7 @@ impl BootsApp {
             return;
         };
         cx.spawn(async move |this, cx| {
-            match client.list_bots().await {
+            match runtime::block_on(client.list_bots()) {
                 Ok(bots) => {
                     let _ = this.update(cx, |app, cx| {
                         app.bots = bots;
@@ -140,7 +141,7 @@ impl BootsApp {
         self.status_line = "Pairing…".into();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = boots_pairing::pair_with_code(&url, &code).await;
+            let result = runtime::block_on(boots_pairing::pair_with_code(&url, &code));
             let _ = this.update(cx, |app, cx| {
                 match result {
                     Ok(creds) => {
@@ -177,7 +178,7 @@ impl BootsApp {
         };
         let bot_id = bot_id.to_string();
         cx.spawn(async move |this, cx| {
-            match client.create_session(&bot_id).await {
+            match runtime::block_on(client.create_session(&bot_id)) {
                 Ok(session) => {
                     let _ = this.update(cx, |app, cx| {
                         app.session_id = Some(session.session_id);
@@ -241,9 +242,8 @@ impl BootsApp {
         };
 
         cx.spawn(async move |this, cx| {
-            let stream_result = client
-                .post_message_stream(&session_id, &continuation, &text)
-                .await;
+            let stream_result =
+                runtime::block_on(client.post_message_stream(&session_id, &continuation, &text));
             let mut stream = match stream_result {
                 Ok(s) => s,
                 Err(e) => {
@@ -257,7 +257,7 @@ impl BootsApp {
             };
 
             use futures::StreamExt;
-            while let Some(item) = stream.next().await {
+            while let Some(item) = runtime::block_on(stream.next()) {
                 match item {
                     Ok(StreamItem::TextDelta(delta)) => {
                         let _ = this.update(cx, |app, cx| {
@@ -307,7 +307,7 @@ impl BootsApp {
             return;
         };
         cx.spawn(async move |this, cx| {
-            match client.get_model_settings().await {
+            match runtime::block_on(client.get_model_settings()) {
                 Ok(view) => {
                     let chat = view
                         .global
@@ -355,7 +355,7 @@ impl BootsApp {
         self.status_line = "Saving…".into();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            match client.patch_model_settings(patch).await {
+            match runtime::block_on(client.patch_model_settings(patch)) {
                 Ok(updated) => {
                     let _ = this.update(cx, |app, cx| {
                         app.settings_view = Some(updated);
@@ -387,7 +387,7 @@ impl BootsApp {
 }
 
 impl Render for BootsApp {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.screen {
             Screen::Pairing => self.render_pairing(window, cx).into_any_element(),
             Screen::Main => self.render_main(cx).into_any_element(),
