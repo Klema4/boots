@@ -6,6 +6,7 @@ pub struct StreamEvent {
     pub event_type: String,
     pub text: Option<String>,
     pub message: Option<String>,
+    pub continuation_token: Option<String>,
 }
 
 pub fn parse_ndjson_line(line: &str) -> Option<StreamEvent> {

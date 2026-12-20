@@ -1,5 +1,6 @@
 mod app;
 mod theme;
+mod widgets;
 
 use gpui_platform::application;
 

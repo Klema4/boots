@@ -657,6 +657,9 @@ name = "boots-client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-stream",
+ "boots-stream",
+ "futures",
  "reqwest",
  "serde",
  "serde_json",
@@ -682,9 +685,11 @@ dependencies = [
  "boots-client",
  "boots-credentials",
  "boots-pairing",
+ "futures",
  "gpui",
  "gpui_platform",
  "serde",
+ "tokio",
 ]
 
 [[package]]
@@ -727,6 +732,7 @@ dependencies = [
 name = "boots-stream"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "serde",
  "serde_json",
  "thiserror",

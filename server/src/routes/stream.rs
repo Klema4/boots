@@ -10,6 +10,8 @@ pub struct StreamEvent {
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continuation_token: Option<String>,
 }
 
 pub fn ndjson_line(event: &StreamEvent) -> String {
@@ -21,6 +23,7 @@ pub fn turn_started() -> StreamEvent {
         event_type: "turn.started".into(),
         text: None,
         message: None,
+        continuation_token: None,
     }
 }
 
@@ -29,14 +32,16 @@ pub fn text_delta(text: &str) -> StreamEvent {
         event_type: "text.delta".into(),
         text: Some(text.to_string()),
         message: None,
+        continuation_token: None,
     }
 }
 
-pub fn turn_completed() -> StreamEvent {
+pub fn turn_completed(continuation_token: &str) -> StreamEvent {
     StreamEvent {
         event_type: "turn.completed".into(),
         text: None,
         message: None,
+        continuation_token: Some(continuation_token.to_string()),
     }
 }
 
@@ -45,12 +50,14 @@ pub fn error_event(message: &str) -> StreamEvent {
         event_type: "error".into(),
         text: None,
         message: Some(message.to_string()),
+        continuation_token: None,
     }
 }
 
 pub fn into_ndjson_response(
     mut token_stream: BoxStream<'static, String>,
     full_reply_sink: tokio::sync::oneshot::Sender<String>,
+    continuation_token: String,
 ) -> axum::response::Response {
     use axum::body::Body;
     use axum::response::Response;
@@ -63,7 +70,7 @@ pub fn into_ndjson_response(
             yield Ok(ndjson_line(&text_delta(&delta)));
         }
         let _ = full_reply_sink.send(full);
-        yield Ok(ndjson_line(&turn_completed()));
+        yield Ok(ndjson_line(&turn_completed(&continuation_token)));
     };
 
     Response::builder()

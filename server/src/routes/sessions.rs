@@ -215,7 +215,11 @@ async fn post_message(
         memory::schedule_post_turn_jobs(&memory_state, &sid, &bot_for_memory).await;
     });
 
-    Ok(into_ndjson_response(token_stream, tx))
+    Ok(into_ndjson_response(
+        token_stream,
+        tx,
+        new_token.to_string(),
+    ))
 }
 
 async fn append_user_message(
