@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use crate::avatars::{Avatar, AvatarMotion, BOT_COLOR_SWATCHES, BlobShape};
+use crate::connectors_ui::ToolActivity;
 use crate::icons;
 use crate::line_input::LineInput;
 use crate::prefs::SavedPrompt;
@@ -965,31 +966,31 @@ pub fn context_divider(shape: BlobShape, accent: Hsla, label: String) -> impl In
         )
 }
 
-pub fn typing_indicator(accent: Hsla) -> impl IntoElement {
+pub fn typing_indicator(_accent: Hsla) -> impl IntoElement {
     let dot = |idx: usize, phase: f32| {
         div()
-            .w(px(6.))
-            .h(px(6.))
+            .w(px(5.))
+            .h(px(5.))
             .rounded_full()
-            .bg(accent)
+            .bg(theme::text_secondary())
             .with_animation(
                 format!("typing-dot-{idx}"),
-                Animation::new(Duration::from_millis(900)).repeat(),
+                Animation::new(Duration::from_millis(1400)).repeat(),
                 move |el, t| {
                     let wave = ((t + phase) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
-                    el.opacity(0.28 + wave * 0.72).mt(px(-2.5 * wave))
+                    el.opacity(0.22 + wave * 0.62)
                 },
             )
     };
     div()
-        .h(px(14.))
+        .h(px(16.))
         .flex()
         .flex_row()
         .items_center()
         .gap(px(5.))
         .child(dot(0, 0.0))
-        .child(dot(1, 0.33))
-        .child(dot(2, 0.66))
+        .child(dot(1, 0.30))
+        .child(dot(2, 0.60))
 }
 
 fn is_pr_token(word: &str) -> Option<(String, String)> {
@@ -1365,6 +1366,7 @@ pub struct MessageRow<'a> {
     pub text: String,
     pub images: &'a [ChatImage],
     pub reactions: &'a [String],
+    pub tool_calls: &'a [ToolActivity],
     pub accent: Hsla,
     pub grouped_with_prev: bool,
     pub grouped_with_next: bool,
@@ -1392,6 +1394,7 @@ pub fn chat_message_row(
         text,
         images,
         reactions,
+        tool_calls,
         accent,
         grouped_with_prev,
         grouped_with_next,
@@ -1498,6 +1501,52 @@ pub fn chat_message_row(
     let msg_group = format!("msg-{idx}");
     let menu_visible = show_actions || react_menu_open || more_menu_open;
 
+    let tool_chips = (!tool_calls.is_empty()).then(|| {
+        div()
+            .pb(px(6.))
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap(px(5.))
+            .children(tool_calls.iter().map(|tc| {
+                let chip_color = if !tc.done {
+                    accent
+                } else if tc.ok {
+                    theme::pr_open_green()
+                } else {
+                    theme::danger_text()
+                };
+                let chip_icon = if !tc.done {
+                    icons::ICON_PLUG
+                } else if tc.ok {
+                    icons::ICON_CHECK
+                } else {
+                    icons::ICON_ALERT
+                };
+                div()
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded_full()
+                    .bg(chip_color.opacity(0.12))
+                    .border_1()
+                    .border_color(chip_color.opacity(0.28))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.))
+                    .child(icons::icon(chip_icon, 12., chip_color))
+                    .child(
+                        div()
+                            .max_w(px(260.))
+                            .truncate()
+                            .text_size(px(11.5))
+                            .text_color(theme::text_primary())
+                            .child(format!("{} · {}", tc.connector, tc.summary)),
+                    )
+            }))
+    });
+
+    let has_tools = !tool_calls.is_empty();
     let bubble = div()
         .max_w(px(max_bubble))
         .min_w(px(0.))
@@ -1509,7 +1558,10 @@ pub fn chat_message_row(
         .border_1()
         .border_color(theme::border_card())
         .bg(theme::assistant_bubble())
-        .child(render_assistant_content(&text, accent));
+        .when_some(tool_chips, |el, chips| el.child(chips))
+        .when(!is_empty || !has_tools, |el| {
+            el.child(render_assistant_content(&text, accent))
+        });
 
     let actions = div()
         .relative()
@@ -1773,7 +1825,7 @@ pub fn composer_bar(
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(if send_active || streaming {
+        .bg(if send_active {
             theme::accent_surface(accent)
         } else {
             theme::elevated()
@@ -1786,7 +1838,7 @@ pub fn composer_bar(
         .child(icons::icon(
             send_icon,
             19.,
-            if send_active || streaming {
+            if send_active {
                 theme::user_bubble_text()
             } else {
                 theme::text_muted()
@@ -1954,7 +2006,9 @@ pub fn composer_bar(
 
 /// Floating `+` composer menu.
 pub fn composer_plus_menu(
+    active_connectors: usize,
     on_attach: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    on_connectors: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_prompts: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_new_session: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
@@ -1966,7 +2020,7 @@ pub fn composer_plus_menu(
         .left_0()
         .occlude()
         .shadow_lg()
-        .w(px(202.))
+        .w(px(222.))
         .p(px(6.))
         .rounded(px(16.))
         .bg(theme::popover_bg())
@@ -1983,6 +2037,43 @@ pub fn composer_plus_menu(
             false,
             on_attach,
         ))
+        .child(
+            div()
+                .id("cpm-connectors")
+                .w_full()
+                .px(px(10.))
+                .h(px(34.))
+                .flex_shrink_0()
+                .rounded(theme::radius_md())
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.))
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::hover_strong()))
+                .on_click(on_connectors)
+                .child(icons::icon(icons::ICON_PLUG, 17., theme::text_secondary()))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(theme::LABEL))
+                        .text_color(theme::text_primary())
+                        .child("Connectors"),
+                )
+                .when(active_connectors > 0, |el| {
+                    el.child(
+                        div()
+                            .px(px(6.))
+                            .py(px(1.))
+                            .rounded_full()
+                            .bg(theme::pr_open_green().opacity(0.16))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme::pr_open_green())
+                            .child(format!("{active_connectors} on")),
+                    )
+                }),
+        )
         .child(popover_menu_item(
             "cpm-prompts",
             icons::ICON_SPARK,
@@ -2409,9 +2500,13 @@ pub fn active_bot_status_card(
                         .truncate()
                         .line_height(px(18.))
                         .text_size(px(12.5))
-                        .text_color(if active { accent } else { theme::text_muted() })
+                        .text_color(if active {
+                            theme::text_secondary()
+                        } else {
+                            theme::text_muted()
+                        })
                         .child(if active {
-                            "Thinking…".to_string()
+                            "Replying…".to_string()
                         } else {
                             "Idle".to_string()
                         }),

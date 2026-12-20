@@ -280,9 +280,9 @@ impl MotionState {
                 }
             }
             if motion == AvatarMotion::Active {
-                let phase = (now - self.started).as_secs_f32() * 5.2;
-                pose.bob = phase.sin();
-                pose.turn += 0.28 * phase.cos();
+                let phase = (now - self.started).as_secs_f32() * 2.4;
+                pose.bob = 0.45 * phase.sin();
+                pose.turn += 0.10 * phase.cos();
             }
             if !moving {
                 let wake = if motion == AvatarMotion::Active {

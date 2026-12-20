@@ -30,4 +30,6 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 reqwest.workspace = true
+ring = "0.17"
 toml = "0.8"
+url = "2"

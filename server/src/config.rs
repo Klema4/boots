@@ -5,6 +5,9 @@ pub struct Config {
     pub listen: String,
     pub data_dir: PathBuf,
     pub jwt_secret: String,
+    pub connector_secret: Option<String>,
+    pub google_oauth_client_id: Option<String>,
+    pub google_oauth_client_secret: Option<String>,
     pub openrouter_api_key: Option<String>,
     pub default_chat_model: String,
     /// MVP: auto-approve pairing requests (set false in production).
@@ -21,6 +24,17 @@ impl Config {
 
         let jwt_secret = std::env::var("BOOTS_JWT_SECRET")
             .unwrap_or_else(|_| "dev-only-change-me".to_string());
+        let connector_secret = std::env::var("BOOTS_CONNECTOR_KEY")
+            .ok()
+            .filter(|v| !v.trim().is_empty());
+        let google_oauth_client_id = std::env::var("GOOGLE_OAUTH_CLIENT_ID")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        let google_oauth_client_secret = std::env::var("GOOGLE_OAUTH_CLIENT_SECRET")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
 
         let openrouter_api_key = std::env::var("OPENROUTER_API_KEY").ok();
         if openrouter_api_key.is_some() {
@@ -33,6 +47,9 @@ impl Config {
             listen: std::env::var("BOOTS_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".into()),
             data_dir,
             jwt_secret,
+            connector_secret,
+            google_oauth_client_id,
+            google_oauth_client_secret,
             openrouter_api_key,
             default_chat_model: std::env::var("BOOTS_DEFAULT_MODEL")
                 .unwrap_or_else(|_| "openai/gpt-4o-mini".into()),

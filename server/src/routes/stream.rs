@@ -2,6 +2,8 @@ use axum::response::sse::{Event, Sse};
 use futures::{StreamExt, stream::BoxStream};
 use serde::Serialize;
 
+use crate::openrouter::TurnEvent;
+
 #[derive(Serialize)]
 pub struct StreamEvent {
     #[serde(rename = "type")]
@@ -12,6 +14,14 @@ pub struct StreamEvent {
     pub message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continuation_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connector: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ok: Option<bool>,
 }
 
 pub fn ndjson_line(event: &StreamEvent) -> String {
@@ -24,6 +34,10 @@ pub fn turn_started() -> StreamEvent {
         text: None,
         message: None,
         continuation_token: None,
+        connector: None,
+        tool: None,
+        summary: None,
+        ok: None,
     }
 }
 
@@ -33,6 +47,36 @@ pub fn text_delta(text: &str) -> StreamEvent {
         text: Some(text.to_string()),
         message: None,
         continuation_token: None,
+        connector: None,
+        tool: None,
+        summary: None,
+        ok: None,
+    }
+}
+
+pub fn tool_started(connector: &str, tool: &str, summary: &str) -> StreamEvent {
+    StreamEvent {
+        event_type: "tool.started".into(),
+        text: None,
+        message: None,
+        continuation_token: None,
+        connector: Some(connector.to_string()),
+        tool: Some(tool.to_string()),
+        summary: Some(summary.to_string()),
+        ok: None,
+    }
+}
+
+pub fn tool_completed(connector: &str, tool: &str, summary: &str, ok: bool) -> StreamEvent {
+    StreamEvent {
+        event_type: "tool.completed".into(),
+        text: None,
+        message: None,
+        continuation_token: None,
+        connector: Some(connector.to_string()),
+        tool: Some(tool.to_string()),
+        summary: Some(summary.to_string()),
+        ok: Some(ok),
     }
 }
 
@@ -42,6 +86,10 @@ pub fn turn_completed(continuation_token: &str) -> StreamEvent {
         text: None,
         message: None,
         continuation_token: Some(continuation_token.to_string()),
+        connector: None,
+        tool: None,
+        summary: None,
+        ok: None,
     }
 }
 
@@ -51,11 +99,15 @@ pub fn error_event(message: &str) -> StreamEvent {
         text: None,
         message: Some(message.to_string()),
         continuation_token: None,
+        connector: None,
+        tool: None,
+        summary: None,
+        ok: None,
     }
 }
 
 pub fn into_ndjson_response(
-    mut token_stream: BoxStream<'static, String>,
+    mut token_stream: BoxStream<'static, TurnEvent>,
     full_reply_sink: tokio::sync::oneshot::Sender<String>,
     persisted_rx: tokio::sync::oneshot::Receiver<()>,
     continuation_token: String,
@@ -66,9 +118,19 @@ pub fn into_ndjson_response(
     let stream = async_stream::stream! {
         yield Ok::<_, std::convert::Infallible>(ndjson_line(&turn_started()));
         let mut full = String::new();
-        while let Some(delta) = token_stream.next().await {
-            full.push_str(&delta);
-            yield Ok(ndjson_line(&text_delta(&delta)));
+        while let Some(ev) = token_stream.next().await {
+            match ev {
+                TurnEvent::TextDelta(delta) => {
+                    full.push_str(&delta);
+                    yield Ok(ndjson_line(&text_delta(&delta)));
+                }
+                TurnEvent::ToolStarted { connector, tool, summary } => {
+                    yield Ok(ndjson_line(&tool_started(&connector, &tool, &summary)));
+                }
+                TurnEvent::ToolCompleted { connector, tool, summary, ok } => {
+                    yield Ok(ndjson_line(&tool_completed(&connector, &tool, &summary, ok)));
+                }
+            }
         }
         let _ = full_reply_sink.send(full);
         let _ = persisted_rx.await;

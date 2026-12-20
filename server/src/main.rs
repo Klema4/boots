@@ -1,5 +1,6 @@
 mod auth;
 mod config;
+mod connectors;
 mod db;
 mod ids;
 mod memory;

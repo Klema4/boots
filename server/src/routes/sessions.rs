@@ -9,13 +9,14 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::auth::AuthPrincipal;
+use crate::connectors::{load_active_for_bot, tools::build_tool_set};
 use crate::ids::{
     entity_id_bytes, entity_id_to_string, new_entity_id, new_opaque_token, now_unix,
     parse_entity_id,
 };
 use crate::memory;
 use crate::models::ModelRole;
-use crate::openrouter::{self, ChatMessage, ContentPart, ImageUrl, MessageContent};
+use crate::openrouter::{self, ChatMessage, ContentPart, ImageUrl};
 use crate::routes::stream::into_ndjson_response;
 use crate::secrets::Secrets;
 use crate::state::AppState;
@@ -24,6 +25,10 @@ const MAX_IMAGES_PER_MESSAGE: usize = 4;
 const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_MESSAGE_BODY_BYTES: usize = 28 * 1024 * 1024;
 const PLACEHOLDER_IMAGE_TEXT: &str = "[Image]";
+const FORMATTING_MINI_PROMPT: &str = "Formatting rules: Write primarily in plain text. \
+The chat UI only renders plain paragraphs, simple '-' list items, sparing **bold**, inline `code`, and fenced ``` code blocks. \
+Do NOT use Markdown tables (| ... |), headings (#, ##, ###), italics (*text* or _text_), strikethrough, blockquotes (>), horizontal rules (---), HTML, or [label](url) links (write bare URLs instead). \
+For structured comparisons or tabular data, use compact plain lines like '- Name: value — detail'.";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -488,7 +493,40 @@ async fn post_message(
             .await
             .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
     };
-    let history = load_chat_history(&state.pool, &session_bytes, &bot_bytes).await?;
+    let active_connectors = load_active_for_bot(
+        &state.pool,
+        entity_id_bytes(&principal).as_slice(),
+        &bot_bytes,
+    )
+    .await
+    .unwrap_or_default();
+    let tool_set = (!active_connectors.is_empty()).then(|| build_tool_set(&active_connectors));
+    let connector_names: Vec<String> = active_connectors.iter().map(|c| c.label.clone()).collect();
+    let connector_note = tool_set
+        .as_ref()
+        .map(|ts| ts.system_note.as_str())
+        .filter(|s| !s.is_empty());
+
+    let (memories_block, summary_block, summary_up_to_seq) = memory::load_context_for_turn(
+        &state.pool,
+        entity_id_bytes(&principal).as_slice(),
+        &session_bytes,
+        &bot_bytes,
+        stored_message,
+    )
+    .await
+    .unwrap_or((None, None, 0));
+
+    let history = load_chat_history(
+        &state.pool,
+        &session_bytes,
+        &bot_bytes,
+        connector_note,
+        memories_block.as_deref(),
+        summary_block.as_deref(),
+        summary_up_to_seq,
+    )
+    .await?;
 
     let (tx, rx) = tokio::sync::oneshot::channel::<String>();
     let (done_tx, done_rx) = tokio::sync::oneshot::channel();
@@ -497,11 +535,22 @@ async fn post_message(
     let assistant_seq = seq + 1;
     let new_token = new_opaque_token();
     let memory_state = state.clone();
+    let principal_for_memory = entity_id_bytes(&principal);
 
     let token_stream = match Secrets::openrouter_key(&state.config) {
         Some(api_key) => {
             let client = Client::new();
-            match openrouter::stream_chat(&client, &api_key, &model, history).await {
+            match openrouter::stream_chat_with_tools(
+                client,
+                api_key,
+                model,
+                history,
+                tool_set,
+                state.pool.clone(),
+                state.config.clone(),
+            )
+            .await
+            {
                 Ok(s) => s,
                 Err(e) => {
                     tracing::error!(%e, "openrouter failed, falling back to mock");
@@ -512,14 +561,24 @@ async fn post_message(
                 }
             }
         }
-        None => openrouter::mock_stream(format!(
-            "[mock stream] Boots received: {stored_message}{}",
-            if images.is_empty() {
+        None => {
+            let apps_hint = if connector_names.is_empty() {
                 String::new()
             } else {
-                format!(" ({} image{})", images.len(), if images.len() == 1 { "" } else { "s" })
-            }
-        )),
+                format!(
+                    " (Connected apps: {} — set OPENROUTER_API_KEY for live tool calls)",
+                    connector_names.join(", ")
+                )
+            };
+            openrouter::mock_stream(format!(
+                "[mock stream] Boots received: {stored_message}{}{apps_hint}",
+                if images.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({} image{})", images.len(), if images.len() == 1 { "" } else { "s" })
+                }
+            ))
+        }
     };
 
     tokio::spawn(async move {
@@ -561,7 +620,12 @@ async fn post_message(
             }
         }
         let _ = done_tx.send(());
-        memory::schedule_post_turn_jobs(&memory_state, &sid, &bot_for_memory).await;
+        memory::schedule_post_turn_jobs(
+            &memory_state,
+            principal_for_memory.as_slice(),
+            &sid,
+            &bot_for_memory,
+        );
     });
 
     Ok(into_ndjson_response(
@@ -642,6 +706,10 @@ async fn load_chat_history(
     pool: &sqlx::SqlitePool,
     session_id: &[u8],
     bot_id: &[u8],
+    connector_note: Option<&str>,
+    memories_block: Option<&str>,
+    summary_block: Option<&str>,
+    summary_up_to_seq: i64,
 ) -> Result<Vec<ChatMessage>, axum::http::StatusCode> {
     let instructions: Option<String> =
         sqlx::query_scalar("SELECT instructions FROM bots WHERE id = ?")
@@ -650,17 +718,35 @@ async fn load_chat_history(
             .await
             .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let rows = sqlx::query_as::<_, (String, String, Option<String>)>(
-        "SELECT role, content, images_json FROM messages WHERE session_id = ? ORDER BY seq ASC LIMIT 40",
+    let mut rows = sqlx::query_as::<_, (String, String, Option<String>)>(
+        r#"
+        SELECT role, content, images_json
+        FROM messages
+        WHERE session_id = ? AND seq > ?
+        ORDER BY seq DESC
+        LIMIT 40
+        "#,
     )
     .bind(session_id)
+    .bind(summary_up_to_seq)
     .fetch_all(pool)
     .await
     .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+    rows.reverse();
 
-    let mut messages = Vec::with_capacity(rows.len() + 1);
+    let mut messages = Vec::with_capacity(rows.len() + 5);
     if let Some(sys) = instructions.filter(|s| !s.trim().is_empty()) {
         messages.push(ChatMessage::text("system", sys));
+    }
+    messages.push(ChatMessage::text("system", FORMATTING_MINI_PROMPT));
+    if let Some(mem) = memories_block.filter(|s| !s.trim().is_empty()) {
+        messages.push(ChatMessage::text("system", mem));
+    }
+    if let Some(note) = connector_note.filter(|s| !s.trim().is_empty()) {
+        messages.push(ChatMessage::text("system", note));
+    }
+    if let Some(summary) = summary_block.filter(|s| !s.trim().is_empty()) {
+        messages.push(ChatMessage::text("system", summary));
     }
     messages.extend(rows.into_iter().map(|(role, content, images_json)| {
         let images = images_json
@@ -681,10 +767,7 @@ async fn load_chat_history(
                 },
             });
         }
-        ChatMessage {
-            role,
-            content: MessageContent::Parts(parts),
-        }
+        ChatMessage::parts(role, parts)
     }));
     Ok(messages)
 }

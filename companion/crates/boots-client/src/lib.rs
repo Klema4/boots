@@ -10,6 +10,17 @@ use std::pin::Pin;
 #[derive(Debug, Clone)]
 pub enum StreamItem {
     TextDelta(String),
+    ToolStarted {
+        connector: String,
+        tool: String,
+        summary: String,
+    },
+    ToolCompleted {
+        connector: String,
+        tool: String,
+        summary: String,
+        ok: bool,
+    },
     TurnCompleted { continuation_token: String },
 }
 
@@ -183,6 +194,182 @@ pub struct ModelSettingsView {
 #[derive(Debug, Serialize)]
 pub struct PatchModelSettingsBody {
     pub global: GlobalModelSettings,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConnectorCatalogEntry {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub description: String,
+    pub accent_hex: String,
+    pub auth_methods: Vec<String>,
+    pub supports_write: bool,
+    pub allow_multiple: bool,
+    pub token_label: String,
+    pub token_placeholder: String,
+    pub setup_hint: String,
+    #[serde(default)]
+    pub default_scopes: Vec<String>,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    #[serde(default)]
+    pub write_capabilities: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct GoogleOAuthStatus {
+    pub configured: bool,
+    pub source: String,
+    #[serde(default)]
+    pub client_id_preview: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConnectorCatalogResponse {
+    pub providers: Vec<ConnectorCatalogEntry>,
+    pub oauth_redirect_uri: String,
+    #[serde(default)]
+    pub google_oauth: Option<GoogleOAuthStatus>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConnectorView {
+    pub id: String,
+    pub provider: String,
+    pub label: String,
+    pub category: String,
+    pub status: String,
+    #[serde(default)]
+    pub account_label: Option<String>,
+    pub auth_kind: String,
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub enabled_for_bot: bool,
+    pub allow_write: bool,
+    pub supports_write: bool,
+    #[serde(default)]
+    pub tools_count: usize,
+    #[serde(default)]
+    pub mcp_url: Option<String>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    pub last_checked_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct CreateConnectorRequest {
+    pub provider: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tenant_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bearer_token: Option<String>,
+    pub allow_write: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct UpdateConnectorRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_write: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bearer_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct StartOAuthRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redirect_uri: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tenant_id: Option<String>,
+    pub allow_write: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct SaveGoogleOAuthBody<'a> {
+    client_id: &'a str,
+    client_secret: &'a str,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct StartOAuthResponse {
+    pub authorization_url: String,
+    pub state: String,
+    pub redirect_uri: String,
+}
+
+#[derive(Debug, Serialize)]
+struct SetBotConnectorBody {
+    enabled: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MemoryView {
+    pub id: String,
+    #[serde(default)]
+    pub bot_id: Option<String>,
+    pub content: String,
+    pub category: String,
+    #[serde(default)]
+    pub has_embedding: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CreateMemoryRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
+    pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+}
+
+async fn ensure_ok(resp: reqwest::Response) -> anyhow::Result<reqwest::Response> {
+    if resp.status().is_success() {
+        return Ok(resp);
+    }
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
+        if let Some(msg) = val.get("error").and_then(|v| v.as_str()) {
+            anyhow::bail!("{msg}");
+        }
+    }
+    if body.trim().is_empty() {
+        anyhow::bail!("HTTP {status}");
+    }
+    anyhow::bail!("HTTP {status}: {}", body.trim())
 }
 
 impl BootsClient {
@@ -393,6 +580,21 @@ impl BootsClient {
                                     yield Ok(StreamItem::TextDelta(text));
                                 }
                             }
+                            "tool.started" => {
+                                yield Ok(StreamItem::ToolStarted {
+                                    connector: event.connector.unwrap_or_default(),
+                                    tool: event.tool.unwrap_or_default(),
+                                    summary: event.summary.unwrap_or_default(),
+                                });
+                            }
+                            "tool.completed" => {
+                                yield Ok(StreamItem::ToolCompleted {
+                                    connector: event.connector.unwrap_or_default(),
+                                    tool: event.tool.unwrap_or_default(),
+                                    summary: event.summary.unwrap_or_default(),
+                                    ok: event.ok.unwrap_or(true),
+                                });
+                            }
                             "turn.completed" => {
                                 if let Some(token) = event.continuation_token {
                                     yield Ok(StreamItem::TurnCompleted {
@@ -440,5 +642,202 @@ impl BootsClient {
             .await?;
         resp.error_for_status_ref()?;
         resp.json().await.context("decode model settings")
+    }
+
+    pub async fn list_connector_catalog(&self) -> anyhow::Result<ConnectorCatalogResponse> {
+        let url = format!("{}/v1/connectors/catalog", self.base_url);
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(self.bearer()?)
+            .send()
+            .await?;
+        let resp = ensure_ok(resp).await?;
+        resp.json().await.context("decode connector catalog")
+    }
+
+    pub async fn list_connectors(
+        &self,
+        bot_id: Option<&str>,
+    ) -> anyhow::Result<Vec<ConnectorView>> {
+        let url = match bot_id {
+            Some(id) => format!("{}/v1/connectors?bot_id={id}", self.base_url),
+            None => format!("{}/v1/connectors", self.base_url),
+        };
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(self.bearer()?)
+            .send()
+            .await?;
+        let resp = ensure_ok(resp).await?;
+        resp.json().await.context("decode connectors")
+    }
+
+    pub async fn create_connector(
+        &self,
+        req: &CreateConnectorRequest,
+    ) -> anyhow::Result<ConnectorView> {
+        let url = format!("{}/v1/connectors", self.base_url);
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(self.bearer()?)
+            .json(req)
+            .send()
+            .await?;
+        let resp = ensure_ok(resp).await?;
+        resp.json().await.context("decode created connector")
+    }
+
+    pub async fn update_connector(
+        &self,
+        connector_id: &str,
+        req: &UpdateConnectorRequest,
+    ) -> anyhow::Result<ConnectorView> {
+        let url = format!("{}/v1/connectors/{connector_id}", self.base_url);
+        let resp = self
+            .http
+            .patch(&url)
+            .bearer_auth(self.bearer()?)
+            .json(req)
+            .send()
+            .await?;
+        let resp = ensure_ok(resp).await?;
+        resp.json().await.context("decode updated connector")
+    }
+
+    pub async fn delete_connector(&self, connector_id: &str) -> anyhow::Result<()> {
+        let url = format!("{}/v1/connectors/{connector_id}", self.base_url);
+        let resp = self
+            .http
+            .delete(&url)
+            .bearer_auth(self.bearer()?)
+            .send()
+            .await?;
+        let _ = ensure_ok(resp).await?;
+        Ok(())
+    }
+
+    pub async fn test_connector(&self, connector_id: &str) -> anyhow::Result<ConnectorView> {
+        let url = format!("{}/v1/connectors/{connector_id}/test", self.base_url);
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(self.bearer()?)
+            .send()
+            .await?;
+        let resp = ensure_ok(resp).await?;
+        resp.json().await.context("decode tested connector")
+    }
+
+    pub async fn set_bot_connector_enabled(
+        &self,
+        bot_id: &str,
+        connector_id: &str,
+        enabled: bool,
+    ) -> anyhow::Result<()> {
+        let url = format!(
+            "{}/v1/bots/{bot_id}/connectors/{connector_id}",
+            self.base_url
+        );
+        let resp = self
+            .http
+            .put(&url)
+            .bearer_auth(self.bearer()?)
+            .json(&SetBotConnectorBody { enabled })
+            .send()
+            .await?;
+        let _ = ensure_ok(resp).await?;
+        Ok(())
+    }
+
+    pub async fn start_connector_oauth(
+        &self,
+        provider: &str,
+        req: &StartOAuthRequest,
+    ) -> anyhow::Result<StartOAuthResponse> {
+        let url = format!("{}/v1/connectors/{provider}/oauth/start", self.base_url);
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(self.bearer()?)
+            .json(req)
+            .send()
+            .await?;
+        let resp = ensure_ok(resp).await?;
+        resp.json().await.context("decode oauth start response")
+    }
+
+    pub async fn save_google_oauth(
+        &self,
+        client_id: &str,
+        client_secret: &str,
+    ) -> anyhow::Result<GoogleOAuthStatus> {
+        let url = format!("{}/v1/connectors/google-oauth", self.base_url);
+        let resp = self
+            .http
+            .put(&url)
+            .bearer_auth(self.bearer()?)
+            .json(&SaveGoogleOAuthBody {
+                client_id,
+                client_secret,
+            })
+            .send()
+            .await?;
+        let resp = ensure_ok(resp).await?;
+        resp.json().await.context("decode google oauth status")
+    }
+
+    pub async fn delete_google_oauth(&self) -> anyhow::Result<GoogleOAuthStatus> {
+        let url = format!("{}/v1/connectors/google-oauth", self.base_url);
+        let resp = self
+            .http
+            .delete(&url)
+            .bearer_auth(self.bearer()?)
+            .send()
+            .await?;
+        let resp = ensure_ok(resp).await?;
+        resp.json().await.context("decode google oauth status")
+    }
+
+    pub async fn list_memories(&self, bot_id: Option<&str>) -> anyhow::Result<Vec<MemoryView>> {
+        let url = match bot_id {
+            Some(id) => format!("{}/v1/memories?bot_id={id}", self.base_url),
+            None => format!("{}/v1/memories", self.base_url),
+        };
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(self.bearer()?)
+            .send()
+            .await?;
+        let resp = ensure_ok(resp).await?;
+        resp.json().await.context("decode memories")
+    }
+
+    pub async fn create_memory(&self, req: &CreateMemoryRequest) -> anyhow::Result<MemoryView> {
+        let url = format!("{}/v1/memories", self.base_url);
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(self.bearer()?)
+            .json(req)
+            .send()
+            .await?;
+        let resp = ensure_ok(resp).await?;
+        resp.json().await.context("decode created memory")
+    }
+
+    pub async fn delete_memory(&self, memory_id: &str) -> anyhow::Result<()> {
+        let url = format!("{}/v1/memories/{memory_id}", self.base_url);
+        let resp = self
+            .http
+            .delete(&url)
+            .bearer_auth(self.bearer()?)
+            .send()
+            .await?;
+        let _ = ensure_ok(resp).await?;
+        Ok(())
     }
 }

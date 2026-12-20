@@ -1,4 +1,6 @@
 mod bots;
+mod connectors;
+mod memories;
 mod models;
 mod pairing;
 mod settings;
@@ -15,6 +17,8 @@ pub fn api_v1() -> Router<AppState> {
         .route("/v1/info", get(info))
         .merge(pairing::routes())
         .merge(bots::routes())
+        .merge(connectors::routes())
+        .merge(memories::routes())
         .merge(sessions::routes())
         .merge(models::routes())
         .merge(settings::routes())

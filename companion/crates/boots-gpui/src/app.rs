@@ -5,8 +5,9 @@ use std::time::Duration;
 use anyhow::Context as _;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use boots_client::{
-    BootsClient, Bot, CreateBotRequest, MessageImage, ModelSettingsView, SessionSummary,
-    StreamItem, UpdateBotRequest,
+    BootsClient, Bot, ConnectorCatalogEntry, ConnectorView, CreateBotRequest, CreateMemoryRequest,
+    GoogleOAuthStatus, MemoryView, MessageImage, ModelSettingsView, SessionSummary, StreamItem,
+    UpdateBotRequest,
 };
 use boots_credentials::StoredCredentials;
 use gpui::{
@@ -19,6 +20,9 @@ use gpui::{
 use gpui_platform::application;
 
 use crate::avatars::{Avatar, AvatarMotion, BOT_COLOR_SWATCHES, BlobShape};
+use crate::connectors_ui::{
+    ConnectorAuthMode, ConnectorCategory, ToolActivity, connector_badge, provider_accent,
+};
 use crate::icons;
 use crate::line_input::{self, LineInput};
 use crate::prefs::{
@@ -119,6 +123,7 @@ pub(crate) enum RightRailTab {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BotProfileTab {
     Settings,
+    Connectors,
     Knowledge,
 }
 
@@ -126,6 +131,7 @@ pub(crate) enum BotProfileTab {
 pub(crate) enum SettingsTab {
     General,
     Account,
+    Connectors,
     Models,
     Bot,
     Usage,
@@ -151,6 +157,7 @@ pub(crate) struct ChatLine {
     pub(crate) text: String,
     pub(crate) images: Vec<ChatImage>,
     pub(crate) reactions: Vec<String>,
+    pub(crate) tool_calls: Vec<ToolActivity>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -202,7 +209,35 @@ pub struct BootsApp {
     pub(crate) prompt_title_field: Entity<LineInput>,
     pub(crate) prompt_body_field: Entity<LineInput>,
 
+    // Connectors state & form inputs
+    pub(crate) connector_catalog: Vec<ConnectorCatalogEntry>,
+    pub(crate) connectors: Vec<ConnectorView>,
+    pub(crate) oauth_redirect_uri: String,
+    pub(crate) google_oauth_status: Option<GoogleOAuthStatus>,
+    pub(crate) connector_override_google_oauth: bool,
+    pub(crate) connector_error: Option<String>,
+    pub(crate) connector_category: ConnectorCategory,
+    pub(crate) connector_auth_mode: ConnectorAuthMode,
+    pub(crate) connector_form_provider: Option<String>,
+    pub(crate) connector_form_editing_id: Option<String>,
+    pub(crate) connector_form_allow_write: bool,
+    pub(crate) connector_form_saving: bool,
+    pub(crate) connector_form_error: Option<String>,
+    pub(crate) connector_oauth_waiting: bool,
+    pub(crate) connector_oauth_poll_seq: u64,
+    pub(crate) connector_testing_id: Option<String>,
+    pub(crate) connector_confirm_delete_id: Option<String>,
+    pub(crate) conn_label_field: Entity<LineInput>,
+    pub(crate) conn_mcp_url_field: Entity<LineInput>,
+    pub(crate) conn_token_field: Entity<LineInput>,
+    pub(crate) conn_client_id_field: Entity<LineInput>,
+    pub(crate) conn_client_secret_field: Entity<LineInput>,
+    pub(crate) conn_tenant_field: Entity<LineInput>,
+
     // Core data
+    pub(crate) memories: Vec<MemoryView>,
+    pub(crate) new_memory_field: Entity<LineInput>,
+    pub(crate) adding_memory: bool,
     pub(crate) status_line: SharedString,
     pub(crate) health_status: Option<SharedString>,
     pub(crate) toast_message: Option<SharedString>,
@@ -303,6 +338,32 @@ impl BootsApp {
             adding_prompt: false,
             prompt_title_field: cx.new(|cx| LineInput::new("", "Short title", cx)),
             prompt_body_field: cx.new(|cx| LineInput::new("", "Prompt text to insert", cx)),
+            connector_catalog: Vec::new(),
+            connectors: Vec::new(),
+            oauth_redirect_uri: String::new(),
+            google_oauth_status: None,
+            connector_override_google_oauth: false,
+            connector_error: None,
+            connector_category: ConnectorCategory::All,
+            connector_auth_mode: ConnectorAuthMode::Token,
+            connector_form_provider: None,
+            connector_form_editing_id: None,
+            connector_form_allow_write: false,
+            connector_form_saving: false,
+            connector_form_error: None,
+            connector_oauth_waiting: false,
+            connector_oauth_poll_seq: 0,
+            connector_testing_id: None,
+            connector_confirm_delete_id: None,
+            conn_label_field: cx.new(|cx| LineInput::new("", "e.g. Work Jira MCP", cx)),
+            conn_mcp_url_field: cx.new(|cx| LineInput::new("", "https://mcp.example.com/mcp", cx)),
+            conn_token_field: cx.new(|cx| LineInput::password("Paste token or API key", cx)),
+            conn_client_id_field: cx.new(|cx| LineInput::new("", "OAuth Client ID", cx)),
+            conn_client_secret_field: cx.new(|cx| LineInput::password("OAuth Client Secret", cx)),
+            conn_tenant_field: cx.new(|cx| LineInput::new("", "common", cx)),
+            memories: Vec::new(),
+            new_memory_field: cx.new(|cx| LineInput::new("", "Add a fact to remember…", cx)),
+            adding_memory: false,
             status_line: if paired {
                 "Loading…".into()
             } else {
@@ -347,6 +408,7 @@ impl BootsApp {
         if app.creds.is_some() {
             app.start_load_bots(cx);
             app.fetch_model_settings(cx);
+            app.fetch_connectors(cx);
         }
         app
     }
@@ -396,9 +458,14 @@ impl BootsApp {
     }
 
     fn on_escape(&mut self, _: &CancelOverlay, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.overlay != Overlay::None {
+        if self.connector_form_provider.is_some()
+            && self.overlay == Overlay::Settings(SettingsTab::Connectors)
+        {
+            self.close_connector_form(cx);
+        } else if self.overlay != Overlay::None {
             self.overlay = Overlay::None;
             self.confirm_archive_bot_id = None;
+            self.connector_confirm_delete_id = None;
             cx.notify();
         } else if self.react_menu_idx.take().is_some() || self.more_menu_idx.take().is_some() {
             cx.notify();
@@ -811,6 +878,7 @@ impl BootsApp {
                                 text: m.content,
                                 images: chat_images_from_records(m.images),
                                 reactions: m.reactions,
+                                tool_calls: Vec::new(),
                             })
                             .collect();
                         app.react_menu_idx = None;
@@ -949,6 +1017,7 @@ impl BootsApp {
                         app.status_line = "Paired. Loading bots…".into();
                         app.start_load_bots(cx);
                         app.fetch_model_settings(cx);
+                        app.fetch_connectors(cx);
                     }
                     Err(e) => {
                         app.status_line = format!("Pairing failed: {e}").into();
@@ -976,6 +1045,13 @@ impl BootsApp {
         self.last_session_by_bot.clear();
         self.session_request_seq = self.session_request_seq.wrapping_add(1);
         self.settings_view = None;
+        self.memories.clear();
+        self.connectors.clear();
+        self.connector_catalog.clear();
+        self.google_oauth_status = None;
+        self.connector_override_google_oauth = false;
+        self.connector_error = None;
+        self.close_connector_form(cx);
         self.overlay = Overlay::None;
         self.bot_profile_open = false;
         self.profile_menu_open = false;
@@ -1019,6 +1095,7 @@ impl BootsApp {
         self.selected_bot_id = Some(bot_id.clone());
         self.messages.clear();
         self.sessions.clear();
+        self.memories.clear();
         self.session_id = None;
         self.continuation_token = None;
         self.confirm_archive_bot_id = None;
@@ -1033,6 +1110,8 @@ impl BootsApp {
         self.sync_edit_fields_from_selected_bot(cx);
         self.sync_composer_theme(cx);
         self.load_sessions_for_bot(&bot_id, true, cx);
+        self.fetch_connectors(cx);
+        self.fetch_memories(cx);
         cx.notify();
     }
 
@@ -1425,6 +1504,7 @@ impl BootsApp {
         self.overlay = Overlay::Settings(tab);
         window.focus(&self.settings_focus, cx);
         self.fetch_model_settings(cx);
+        self.fetch_connectors(cx);
         cx.notify();
     }
 
@@ -1435,10 +1515,102 @@ impl BootsApp {
         self.confirm_archive_bot_id = None;
         self.sync_edit_fields_from_selected_bot(cx);
         self.bot_profile_open = true;
+        self.fetch_connectors(cx);
+        self.fetch_memories(cx);
         if let Some(id) = self.selected_bot_id.clone() {
             self.load_sessions_for_bot(&id, false, cx);
         }
         cx.notify();
+    }
+
+    pub(crate) fn fetch_memories(&mut self, cx: &mut Context<Self>) {
+        let Ok(client) = self.client() else {
+            return;
+        };
+        let bot_id = self.selected_bot_id.clone();
+        cx.spawn(async move |this, cx| {
+            match runtime::block_on(client.list_memories(bot_id.as_deref())) {
+                Ok(items) => {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.selected_bot_id == bot_id {
+                            app.memories = items;
+                            cx.notify();
+                        }
+                    });
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.show_toast(format!("Failed to load memories: {e}"), cx);
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn add_memory(&mut self, cx: &mut Context<Self>) {
+        if self.adding_memory {
+            return;
+        }
+        let content = self.new_memory_field.read(cx).text().trim().to_string();
+        if content.is_empty() {
+            return;
+        }
+        let Ok(client) = self.client() else {
+            return;
+        };
+        let bot_id = self.selected_bot_id.clone();
+        self.adding_memory = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let req = CreateMemoryRequest {
+                bot_id,
+                content,
+                category: Some("fact".into()),
+            };
+            match runtime::block_on(client.create_memory(&req)) {
+                Ok(mem) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.adding_memory = false;
+                        app.new_memory_field.update(cx, |f, cx| f.clear(cx));
+                        app.memories.insert(0, mem);
+                        app.show_toast("Memory saved", cx);
+                        cx.notify();
+                    });
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.adding_memory = false;
+                        app.show_toast(format!("Save memory failed: {e}"), cx);
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn delete_memory_by_id(&mut self, memory_id: String, cx: &mut Context<Self>) {
+        let Ok(client) = self.client() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            match runtime::block_on(client.delete_memory(&memory_id)) {
+                Ok(()) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.memories.retain(|m| m.id != memory_id);
+                        app.show_toast("Memory deleted", cx);
+                        cx.notify();
+                    });
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.show_toast(format!("Delete failed: {e}"), cx);
+                    });
+                }
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn fetch_model_settings(&mut self, cx: &mut Context<Self>) {
@@ -1623,6 +1795,7 @@ impl BootsApp {
             text: text.clone(),
             images: local_images,
             reactions: Vec::new(),
+            tool_calls: Vec::new(),
         });
         self.messages.push(ChatLine {
             seq: Some(next_seq + 1),
@@ -1630,6 +1803,7 @@ impl BootsApp {
             text: String::new(),
             images: Vec::new(),
             reactions: Vec::new(),
+            tool_calls: Vec::new(),
         });
         self.streaming = true;
         self.chat_scroll.scroll_to_bottom();
@@ -1670,6 +1844,59 @@ impl BootsApp {
                                 }
                             }
                             app.chat_scroll.scroll_to_bottom();
+                            cx.notify();
+                        });
+                    }
+                    Ok(StreamItem::ToolStarted {
+                        connector,
+                        tool,
+                        summary,
+                    }) => {
+                        let _ = this.update(cx, |app, cx| {
+                            if let Some(last) = app.messages.last_mut() {
+                                if last.role == Role::Assistant {
+                                    last.tool_calls.push(ToolActivity {
+                                        connector,
+                                        tool,
+                                        summary,
+                                        done: false,
+                                        ok: true,
+                                    });
+                                }
+                            }
+                            app.chat_scroll.scroll_to_bottom();
+                            cx.notify();
+                        });
+                    }
+                    Ok(StreamItem::ToolCompleted {
+                        connector,
+                        tool,
+                        summary,
+                        ok,
+                    }) => {
+                        let _ = this.update(cx, |app, cx| {
+                            if let Some(last) = app.messages.last_mut() {
+                                if last.role == Role::Assistant {
+                                    if let Some(entry) = last
+                                        .tool_calls
+                                        .iter_mut()
+                                        .rev()
+                                        .find(|tc| !tc.done && tc.tool == tool)
+                                    {
+                                        entry.done = true;
+                                        entry.ok = ok;
+                                        entry.summary = summary;
+                                    } else {
+                                        last.tool_calls.push(ToolActivity {
+                                            connector,
+                                            tool,
+                                            summary,
+                                            done: true,
+                                            ok,
+                                        });
+                                    }
+                                }
+                            }
                             cx.notify();
                         });
                     }
@@ -2279,6 +2506,7 @@ impl BootsApp {
                         text: line.text.clone(),
                         images: &line.images,
                         reactions: &line.reactions,
+                        tool_calls: &line.tool_calls,
                         accent,
                         grouped_with_prev: grouped_prev,
                         grouped_with_next: messages
@@ -2434,9 +2662,14 @@ impl BootsApp {
                             .child(fade_bottom(theme::chat_bg(), 28.)),
                     )
                     .when(plus_menu_open, |el| {
+                        let active_conns = self.active_connectors_count();
                         el.child(composer_plus_menu(
+                            active_conns,
                             cx.listener(|this, _, _, cx| {
                                 this.prompt_attach_files(cx);
+                            }),
+                            cx.listener(|this, _, window, cx| {
+                                this.open_connectors_settings(window, cx);
                             }),
                             cx.listener(|this, _, _, cx| {
                                 this.composer_plus_open = false;
@@ -2665,6 +2898,112 @@ impl BootsApp {
                                         rail_kv_row("Server", server_host.clone(), true),
                                         rail_kv_row("Chats", session_count.to_string(), true),
                                     ]))
+                                    .child(rail_section_header(
+                                        "Connectors",
+                                        Some(
+                                            div()
+                                                .id("rail-connectors-manage")
+                                                .text_size(px(theme::CAPTION))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(accent)
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.open_connectors_settings(window, cx);
+                                                }))
+                                                .child("Manage")
+                                                .into_any_element(),
+                                        ),
+                                    ))
+                                    .child(rail_card(if self.connectors.is_empty() {
+                                        vec![
+                                            rail_action_row(
+                                                "rail-connect-apps",
+                                                icons::ICON_PLUG,
+                                                "Connect apps",
+                                                false,
+                                                cx.listener(|this, _, window, cx| {
+                                                    this.open_connectors_settings(window, cx);
+                                                }),
+                                            ),
+                                        ]
+                                    } else {
+                                        self.connectors
+                                            .iter()
+                                            .enumerate()
+                                            .map(|(i, conn)| {
+                                                let color = provider_accent(
+                                                    &conn.provider,
+                                                    &self.connector_catalog,
+                                                );
+                                                let active = conn.enabled
+                                                    && conn.enabled_for_bot
+                                                    && conn.status == "connected";
+                                                let dot_color = if active {
+                                                    theme::pr_open_green()
+                                                } else if conn.status == "error" {
+                                                    theme::danger_text()
+                                                } else {
+                                                    theme::text_faint()
+                                                };
+                                                div()
+                                                    .id(format!("rail-conn-{}", conn.id))
+                                                    .w_full()
+                                                    .px(px(12.))
+                                                    .py(px(9.))
+                                                    .when(i > 0, |el| {
+                                                        el.border_t_1()
+                                                            .border_color(theme::border_card())
+                                                    })
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap(px(8.))
+                                                    .cursor_pointer()
+                                                    .hover(|s| {
+                                                        s.bg(theme::surface_card_hover())
+                                                    })
+                                                    .on_click(cx.listener(
+                                                        |this, _, window, cx| {
+                                                            this.open_connectors_settings(
+                                                                window, cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w(px(0.))
+                                                            .flex()
+                                                            .flex_row()
+                                                            .items_center()
+                                                            .gap(px(8.))
+                                                            .child(connector_badge(
+                                                                &conn.provider,
+                                                                color,
+                                                                22.,
+                                                            ))
+                                                            .child(
+                                                                div()
+                                                                    .truncate()
+                                                                    .text_size(px(theme::CAPTION))
+                                                                    .text_color(
+                                                                        theme::text_primary(),
+                                                                    )
+                                                                    .child(conn.label.clone()),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .size(px(7.))
+                                                            .flex_shrink_0()
+                                                            .rounded_full()
+                                                            .bg(dot_color),
+                                                    )
+                                                    .into_any_element()
+                                            })
+                                            .collect()
+                                    }))
                                     .child(rail_section_header("Actions", None))
                                     .child(rail_card(vec![
                                         rail_action_row(

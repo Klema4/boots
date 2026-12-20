@@ -52,6 +52,7 @@ pub struct LineInput {
     last_bounds: Option<Bounds<Pixels>>,
     scroll_x: Pixels,
     is_selecting: bool,
+    masked: bool,
     on_paste_image: Option<Box<dyn Fn(gpui::Image, &mut Window, &mut App) + 'static>>,
 }
 
@@ -75,8 +76,15 @@ impl LineInput {
             last_bounds: None,
             scroll_x: px(0.),
             is_selecting: false,
+            masked: false,
             on_paste_image: None,
         }
+    }
+
+    pub fn password(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+        let mut input = Self::new("", placeholder, cx);
+        input.masked = true;
+        input
     }
 
     pub fn pairing_code(cx: &mut Context<Self>) -> Self {
@@ -94,6 +102,7 @@ impl LineInput {
             last_bounds: None,
             scroll_x: px(0.),
             is_selecting: false,
+            masked: false,
             on_paste_image: None,
         }
     }
@@ -113,6 +122,7 @@ impl LineInput {
             last_bounds: None,
             scroll_x: px(0.),
             is_selecting: false,
+            masked: false,
             on_paste_image: None,
         }
     }
@@ -132,6 +142,7 @@ impl LineInput {
             last_bounds: None,
             scroll_x: px(0.),
             is_selecting: false,
+            masked: false,
             on_paste_image: None,
         }
     }
@@ -268,7 +279,17 @@ impl LineInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left() + self.scroll_x)
+        let raw_idx = line.closest_index_for_x(position.x - bounds.left() + self.scroll_x);
+        if self.masked {
+            let bullets = raw_idx / '•'.len_utf8();
+            self.content
+                .grapheme_indices(true)
+                .nth(bullets)
+                .map(|(i, _)| i)
+                .unwrap_or(self.content.len())
+        } else {
+            raw_idx
+        }
     }
 
     fn replace_text_in_range(
@@ -591,10 +612,24 @@ impl Element for LineInputElement {
         let cursor = input.cursor_offset();
         let style = window.text_style();
 
-        let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), theme::muted())
+        let (display_text, text_color, display_masked) = if content.is_empty() {
+            (input.placeholder.clone(), theme::muted(), false)
+        } else if input.masked {
+            let count = content.graphemes(true).count();
+            ("•".repeat(count).into(), theme::on_surface(), true)
         } else {
-            (content, theme::on_surface())
+            (content.clone(), theme::on_surface(), false)
+        };
+        let to_display_idx = |byte_idx: usize| -> usize {
+            if !display_masked {
+                return byte_idx;
+            }
+            let clamped = byte_idx.min(content.len());
+            content
+                .grapheme_indices(true)
+                .take_while(|(i, _)| *i < clamped)
+                .count()
+                * '•'.len_utf8()
         };
 
         let run = TextRun {
@@ -605,7 +640,7 @@ impl Element for LineInputElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = if let Some(marked_range) = input.marked_range.as_ref() {
+        let runs = if let Some(marked_range) = input.marked_range.as_ref().filter(|_| !display_masked) {
             vec![
                 TextRun {
                     len: marked_range.start,
@@ -640,7 +675,7 @@ impl Element for LineInputElement {
         let cursor_pos = if content_is_empty(input) {
             px(0.)
         } else {
-            line.x_for_index(cursor)
+            line.x_for_index(to_display_idx(cursor))
         };
         // Scroll just enough to keep the caret visible. Paint and hit testing
         // share this offset so selections stay aligned in narrow fields.
@@ -674,11 +709,11 @@ impl Element for LineInputElement {
                 Some(fill(
                     Bounds::from_corners(
                         point(
-                            bounds.left() - scroll_x + line.x_for_index(selected_range.start),
+                            bounds.left() - scroll_x + line.x_for_index(to_display_idx(selected_range.start)),
                             bounds.top(),
                         ),
                         point(
-                            bounds.left() - scroll_x + line.x_for_index(selected_range.end),
+                            bounds.left() - scroll_x + line.x_for_index(to_display_idx(selected_range.end)),
                             bounds.bottom(),
                         ),
                     ),

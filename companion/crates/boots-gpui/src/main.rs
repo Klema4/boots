@@ -1,5 +1,6 @@
 mod app;
 mod avatars;
+mod connectors_ui;
 mod icons;
 mod line_input;
 mod overlays;

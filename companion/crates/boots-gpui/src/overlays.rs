@@ -54,6 +54,8 @@ impl BootsApp {
         let model_label = self.effective_chat_model();
         let profile_tab = self.bot_profile_tab;
         let settings_selected = profile_tab == BotProfileTab::Settings;
+        let connectors_selected = profile_tab == BotProfileTab::Connectors;
+        let knowledge_selected = profile_tab == BotProfileTab::Knowledge;
         let server_host = self.server_host();
         let health_label = self
             .health_status
@@ -72,6 +74,9 @@ impl BootsApp {
         let view_color = cx.entity();
         let sessions = self.sessions.clone();
         let active_sid = self.session_id.clone();
+        let memories = self.memories.clone();
+        let new_memory_field = self.new_memory_field.clone();
+        let adding_memory = self.adding_memory;
 
         div()
             .flex_1()
@@ -191,7 +196,7 @@ impl BootsApp {
                                             .child(format!("Private · {model_label}")),
                                     ),
                             )
-                            // Segmented tabs: Settings | Knowledge
+                            // Segmented tabs: Settings | Connectors | Knowledge
                             .child(
                                 div()
                                     .pt(px(16.))
@@ -212,12 +217,24 @@ impl BootsApp {
                                         }),
                                     ))
                                     .child(tab_pill(
+                                        "bp-tab-connectors",
+                                        "Connectors",
+                                        connectors_selected,
+                                        true,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.bot_profile_tab = BotProfileTab::Connectors;
+                                            this.fetch_connectors(cx);
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .child(tab_pill(
                                         "bp-tab-knowledge",
                                         "Knowledge",
-                                        !settings_selected,
+                                        knowledge_selected,
                                         true,
                                         cx.listener(|this, _, _, cx| {
                                             this.bot_profile_tab = BotProfileTab::Knowledge;
+                                            this.fetch_memories(cx);
                                             cx.notify();
                                         }),
                                     )),
@@ -342,7 +359,10 @@ impl BootsApp {
                                         .into_any_element(),
                                     )]))
                             })
-                            .when(!settings_selected, |col| {
+                            .when(connectors_selected, |col| {
+                                col.child(self.render_bot_connectors_tab(accent, cx))
+                            })
+                            .when(knowledge_selected, |col| {
                                 col.child(settings_group_title("Instructions"))
                                     .child(
                                         panel().p(px(14.))
@@ -375,6 +395,129 @@ impl BootsApp {
                                                         }),
                                                     )),
                                             ),
+                                    )
+                                    .child(settings_group_title("Memory"))
+                                    .child(
+                                        panel()
+                                            .p(px(14.))
+                                            .gap(px(10.))
+                                            .child(
+                                                div()
+                                                    .text_size(px(theme::CAPTION))
+                                                    .line_height(px(17.))
+                                                    .text_color(theme::text_muted())
+                                                    .child(
+                                                        "Durable facts extracted from chats and injected into prompts automatically.",
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap(px(8.))
+                                                    .child(div().flex_1().min_w(px(0.)).child(new_memory_field))
+                                                    .child(compact_button(
+                                                        "bp-add-memory",
+                                                        if adding_memory { "Saving…" } else { "Add" },
+                                                        Some(accent),
+                                                        !adding_memory,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            this.add_memory(cx);
+                                                        }),
+                                                    )),
+                                            )
+                                            .when(memories.is_empty(), |el| {
+                                                el.child(
+                                                    div()
+                                                        .pt(px(4.))
+                                                        .text_size(px(theme::CAPTION))
+                                                        .text_color(theme::text_muted())
+                                                        .child("No memories saved yet."),
+                                                )
+                                            })
+                                            .children(memories.iter().enumerate().map(|(mi, mem)| {
+                                                let del_id = mem.id.clone();
+                                                let cat_label = match mem.category.as_str() {
+                                                    "preference" => "Preference",
+                                                    "project" => "Project",
+                                                    "instruction" => "Instruction",
+                                                    _ => "Fact",
+                                                };
+                                                div()
+                                                    .w_full()
+                                                    .pt(px(8.))
+                                                    .when(mi > 0, |el| {
+                                                        el.border_t_1().border_color(theme::border_card())
+                                                    })
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_start()
+                                                    .justify_between()
+                                                    .gap(px(10.))
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w(px(0.))
+                                                            .flex()
+                                                            .flex_col()
+                                                            .gap(px(3.))
+                                                            .child(
+                                                                div()
+                                                                    .text_size(px(13.))
+                                                                    .line_height(px(18.))
+                                                                    .text_color(theme::text_primary())
+                                                                    .child(mem.content.clone()),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .flex()
+                                                                    .flex_row()
+                                                                    .items_center()
+                                                                    .gap(px(6.))
+                                                                    .child(
+                                                                        div()
+                                                                            .px(px(6.))
+                                                                            .py(px(1.))
+                                                                            .rounded(px(5.))
+                                                                            .bg(theme::code_chip_bg())
+                                                                            .text_size(px(11.))
+                                                                            .text_color(theme::code_chip_text())
+                                                                            .child(cat_label),
+                                                                    )
+                                                                    .when(mem.bot_id.is_none(), |el| {
+                                                                        el.child(
+                                                                            div()
+                                                                                .text_size(px(11.))
+                                                                                .text_color(theme::text_muted())
+                                                                                .child("Global"),
+                                                                        )
+                                                                    }),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id(format!("mem-del-{}", mem.id))
+                                                            .w(px(24.))
+                                                            .h(px(24.))
+                                                            .flex_shrink_0()
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .rounded_full()
+                                                            .cursor_pointer()
+                                                            .hover(|s| s.bg(theme::danger_bg()))
+                                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                                this.delete_memory_by_id(del_id.clone(), cx);
+                                                            }))
+                                                            .child(icons::icon(
+                                                                icons::ICON_TRASH,
+                                                                14.,
+                                                                theme::text_muted(),
+                                                            )),
+                                                    )
+                                            })),
                                     )
                                     .child(settings_group_title("Chats"))
                                     .child(
@@ -627,6 +770,7 @@ impl BootsApp {
         let tab_title = match tab {
             SettingsTab::General => "General",
             SettingsTab::Account => "Account",
+            SettingsTab::Connectors => "Connectors",
             SettingsTab::Models => "Models",
             SettingsTab::Bot => "Bot",
             SettingsTab::Usage => "Usage",
@@ -635,6 +779,9 @@ impl BootsApp {
         let content: gpui::AnyElement = match tab {
             SettingsTab::General => self.render_settings_general(accent, cx).into_any_element(),
             SettingsTab::Account => self.render_settings_account(accent, cx).into_any_element(),
+            SettingsTab::Connectors => self
+                .render_settings_connectors(accent, cx)
+                .into_any_element(),
             SettingsTab::Models => self.render_settings_models(accent, cx).into_any_element(),
             SettingsTab::Bot => self.render_settings_bot(accent, cx).into_any_element(),
             SettingsTab::Usage => self.render_settings_usage().into_any_element(),
@@ -716,6 +863,17 @@ impl BootsApp {
                                 tab == SettingsTab::Account,
                                 cx.listener(|this, _, _, cx| {
                                     this.overlay = Overlay::Settings(SettingsTab::Account);
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(settings_nav_item(
+                                "sn-connectors",
+                                icons::ICON_PLUG,
+                                "Connectors",
+                                tab == SettingsTab::Connectors,
+                                cx.listener(|this, _, _, cx| {
+                                    this.overlay = Overlay::Settings(SettingsTab::Connectors);
+                                    this.fetch_connectors(cx);
                                     cx.notify();
                                 }),
                             ))

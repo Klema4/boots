@@ -1,6 +1,31 @@
 use futures::{StreamExt, stream::BoxStream};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::SqlitePool;
+use std::collections::BTreeMap;
+
+use crate::config::Config;
+use crate::connectors::providers::http_client as connector_http_client;
+use crate::connectors::tools::{ActiveToolSet, ToolDefinition, execute_tool_call, summarize_tool_call};
+
+const MAX_TOOL_ROUNDS: usize = 6;
+
+#[derive(Debug, Clone)]
+pub enum TurnEvent {
+    TextDelta(String),
+    ToolStarted {
+        connector: String,
+        tool: String,
+        summary: String,
+    },
+    ToolCompleted {
+        connector: String,
+        tool: String,
+        summary: String,
+        ok: bool,
+    },
+}
 
 #[derive(Debug, Serialize)]
 pub struct ImageUrl {
@@ -21,17 +46,64 @@ pub enum MessageContent {
     Parts(Vec<ContentPart>),
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolCallFunction {
+    pub name: String,
+    pub arguments: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub call_type: String,
+    pub function: ToolCallFunction,
+}
+
 #[derive(Debug, Serialize)]
 pub struct ChatMessage {
     pub role: String,
-    pub content: MessageContent,
+    pub content: Option<MessageContent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<ToolCall>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
 }
 
 impl ChatMessage {
     pub fn text(role: impl Into<String>, content: impl Into<String>) -> Self {
         Self {
             role: role.into(),
-            content: MessageContent::Text(content.into()),
+            content: Some(MessageContent::Text(content.into())),
+            tool_calls: None,
+            tool_call_id: None,
+        }
+    }
+
+    pub fn parts(role: impl Into<String>, parts: Vec<ContentPart>) -> Self {
+        Self {
+            role: role.into(),
+            content: Some(MessageContent::Parts(parts)),
+            tool_calls: None,
+            tool_call_id: None,
+        }
+    }
+
+    pub fn assistant_tool_calls(content: Option<String>, tool_calls: Vec<ToolCall>) -> Self {
+        Self {
+            role: "assistant".into(),
+            content: content.filter(|s| !s.is_empty()).map(MessageContent::Text),
+            tool_calls: Some(tool_calls),
+            tool_call_id: None,
+        }
+    }
+
+    pub fn tool_result(tool_call_id: impl Into<String>, content: impl Into<String>) -> Self {
+        Self {
+            role: "tool".into(),
+            content: Some(MessageContent::Text(content.into())),
+            tool_calls: None,
+            tool_call_id: Some(tool_call_id.into()),
         }
     }
 }
@@ -39,8 +111,14 @@ impl ChatMessage {
 #[derive(Debug, Serialize)]
 struct ChatRequest<'a> {
     model: &'a str,
-    messages: Vec<ChatMessage>,
+    messages: &'a [ChatMessage],
     stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<&'a [ToolDefinition]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -49,8 +127,24 @@ struct StreamChoice {
 }
 
 #[derive(Debug, Deserialize)]
+struct StreamToolCallFnDelta {
+    name: Option<String>,
+    arguments: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StreamToolCallDelta {
+    index: usize,
+    id: Option<String>,
+    #[serde(rename = "type")]
+    call_type: Option<String>,
+    function: Option<StreamToolCallFnDelta>,
+}
+
+#[derive(Debug, Deserialize)]
 struct StreamDelta {
     content: Option<String>,
+    tool_calls: Option<Vec<StreamToolCallDelta>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -58,60 +152,196 @@ struct StreamChunk {
     choices: Vec<StreamChoice>,
 }
 
-pub async fn stream_chat(
-    client: &Client,
-    api_key: &str,
-    model: &str,
-    messages: Vec<ChatMessage>,
-) -> anyhow::Result<BoxStream<'static, String>> {
-    let response = client
+pub async fn stream_chat_with_tools(
+    client: Client,
+    api_key: String,
+    model: String,
+    mut messages: Vec<ChatMessage>,
+    tool_set: Option<ActiveToolSet>,
+    pool: SqlitePool,
+    config: std::sync::Arc<Config>,
+) -> anyhow::Result<BoxStream<'static, TurnEvent>> {
+    let tool_defs: Option<Vec<ToolDefinition>> = tool_set
+        .as_ref()
+        .filter(|ts| !ts.definitions.is_empty())
+        .map(|ts| ts.definitions.clone());
+
+    // Preflight the first request so HTTP/auth errors surface immediately to the caller.
+    let first_resp = client
         .post("https://openrouter.ai/api/v1/chat/completions")
-        .bearer_auth(api_key)
+        .bearer_auth(&api_key)
         .header("HTTP-Referer", "https://github.com/Klema4/boots")
         .header("X-Title", "Boots")
         .json(&ChatRequest {
-            model,
-            messages,
+            model: &model,
+            messages: &messages,
             stream: true,
+            tools: tool_defs.as_deref(),
+            temperature: None,
+            max_tokens: None,
         })
         .send()
         .await?;
 
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
+    if !first_resp.status().is_success() {
+        let status = first_resp.status();
+        let body = first_resp.text().await.unwrap_or_default();
         anyhow::bail!("OpenRouter error {status}: {body}");
     }
 
-    let byte_stream = response.bytes_stream();
+    let tool_http = connector_http_client();
+
     Ok(async_stream::stream! {
-        let mut buffer = String::new();
-        futures::pin_mut!(byte_stream);
-        while let Some(chunk) = byte_stream.next().await {
-            let chunk = match chunk {
-                Ok(c) => c,
-                Err(e) => {
-                    tracing::warn!(%e, "openrouter stream read error");
-                    break;
+        let mut current_resp = Some(first_resp);
+        for round in 0..MAX_TOOL_ROUNDS {
+            let resp = match current_resp.take() {
+                Some(r) => r,
+                None => {
+                    let req = client
+                        .post("https://openrouter.ai/api/v1/chat/completions")
+                        .bearer_auth(&api_key)
+                        .header("HTTP-Referer", "https://github.com/Klema4/boots")
+                        .header("X-Title", "Boots")
+                        .json(&ChatRequest {
+                            model: &model,
+                            messages: &messages,
+                            stream: true,
+                            tools: tool_defs.as_deref(),
+                            temperature: None,
+                            max_tokens: None,
+                        })
+                        .send()
+                        .await;
+                    match req {
+                        Ok(r) if r.status().is_success() => r,
+                        Ok(r) => {
+                            let status = r.status();
+                            let body = r.text().await.unwrap_or_default();
+                            tracing::warn!(%status, %body, "openrouter follow-up error");
+                            yield TurnEvent::TextDelta(format!("\n\n(Tool follow-up error {status})"));
+                            break;
+                        }
+                        Err(e) => {
+                            tracing::warn!(%e, "openrouter follow-up request failed");
+                            yield TurnEvent::TextDelta(format!("\n\n(Tool follow-up error: {e})"));
+                            break;
+                        }
+                    }
                 }
             };
-            buffer.push_str(&String::from_utf8_lossy(&chunk));
-            while let Some(pos) = buffer.find('\n') {
-                let line: String = buffer.drain(..=pos).collect();
-                let line = line.trim();
-                if line.is_empty() || line == "data: [DONE]" {
-                    continue;
-                }
-                let json = line.strip_prefix("data: ").unwrap_or(line);
-                if let Ok(parsed) = serde_json::from_str::<StreamChunk>(json) {
-                    if let Some(choice) = parsed.choices.first() {
-                        if let Some(content) = &choice.delta.content {
-                            if !content.is_empty() {
-                                yield content.clone();
+
+            let mut buffer = String::new();
+            let mut round_text = String::new();
+            let mut pending_calls: BTreeMap<usize, ToolCall> = BTreeMap::new();
+            let byte_stream = resp.bytes_stream();
+            futures::pin_mut!(byte_stream);
+
+            while let Some(chunk) = byte_stream.next().await {
+                let chunk = match chunk {
+                    Ok(c) => c,
+                    Err(e) => {
+                        tracing::warn!(%e, "openrouter stream read error");
+                        break;
+                    }
+                };
+                buffer.push_str(&String::from_utf8_lossy(&chunk));
+                while let Some(pos) = buffer.find('\n') {
+                    let line: String = buffer.drain(..=pos).collect();
+                    let line = line.trim();
+                    if line.is_empty() || line == "data: [DONE]" {
+                        continue;
+                    }
+                    let json = line.strip_prefix("data: ").unwrap_or(line);
+                    if let Ok(parsed) = serde_json::from_str::<StreamChunk>(json) {
+                        if let Some(choice) = parsed.choices.first() {
+                            if let Some(content) = &choice.delta.content {
+                                if !content.is_empty() {
+                                    round_text.push_str(content);
+                                    yield TurnEvent::TextDelta(content.clone());
+                                }
+                            }
+                            if let Some(tc_deltas) = &choice.delta.tool_calls {
+                                for d in tc_deltas {
+                                    let entry = pending_calls.entry(d.index).or_insert_with(|| ToolCall {
+                                        id: String::new(),
+                                        call_type: "function".into(),
+                                        function: ToolCallFunction {
+                                            name: String::new(),
+                                            arguments: String::new(),
+                                        },
+                                    });
+                                    if let Some(id) = &d.id {
+                                        if !id.is_empty() {
+                                            entry.id = id.clone();
+                                        }
+                                    }
+                                    if let Some(ct) = &d.call_type {
+                                        if !ct.is_empty() {
+                                            entry.call_type = ct.clone();
+                                        }
+                                    }
+                                    if let Some(f) = &d.function {
+                                        if let Some(name) = &f.name {
+                                            entry.function.name.push_str(name);
+                                        }
+                                        if let Some(args) = &f.arguments {
+                                            entry.function.arguments.push_str(args);
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
+            }
+
+            if pending_calls.is_empty() {
+                break;
+            }
+            let Some(ts) = tool_set.as_ref() else {
+                break;
+            };
+            if round + 1 >= MAX_TOOL_ROUNDS {
+                yield TurnEvent::TextDelta("\n\n(Stopped after maximum tool steps.)".into());
+                break;
+            }
+
+            let calls: Vec<ToolCall> = pending_calls.into_values().collect();
+            messages.push(ChatMessage::assistant_tool_calls(Some(round_text), calls.clone()));
+
+            for call in calls {
+                let args_val: Value = serde_json::from_str(&call.function.arguments)
+                    .unwrap_or_else(|_| Value::Object(serde_json::Map::new()));
+                let summary = summarize_tool_call(&call.function.name, &args_val);
+                let Some(bound) = ts.bindings.get(&call.function.name) else {
+                    yield TurnEvent::ToolCompleted {
+                        connector: "unknown".into(),
+                        tool: call.function.name.clone(),
+                        summary,
+                        ok: false,
+                    };
+                    messages.push(ChatMessage::tool_result(
+                        call.id,
+                        format!(r#"{{"error":"unknown tool '{}'"}}"#, call.function.name),
+                    ));
+                    continue;
+                };
+
+                yield TurnEvent::ToolStarted {
+                    connector: bound.connector_name.clone(),
+                    tool: call.function.name.clone(),
+                    summary: summary.clone(),
+                };
+                let (ok, output) =
+                    execute_tool_call(&pool, &config, &tool_http, bound, &call.function.arguments)
+                        .await;
+                yield TurnEvent::ToolCompleted {
+                    connector: bound.connector_name.clone(),
+                    tool: call.function.name.clone(),
+                    summary,
+                    ok,
+                };
+                messages.push(ChatMessage::tool_result(call.id, output));
             }
         }
     }
@@ -133,11 +363,13 @@ struct CompletionResponse {
     choices: Vec<CompletionChoice>,
 }
 
-pub async fn complete_once(
+pub async fn complete_messages(
     client: &Client,
     api_key: &str,
     model: &str,
-    prompt: &str,
+    messages: &[ChatMessage],
+    temperature: Option<f32>,
+    max_tokens: Option<u32>,
 ) -> anyhow::Result<String> {
     let response = client
         .post("https://openrouter.ai/api/v1/chat/completions")
@@ -146,8 +378,11 @@ pub async fn complete_once(
         .header("X-Title", "Boots")
         .json(&ChatRequest {
             model,
-            messages: vec![ChatMessage::text("user", prompt)],
+            messages,
             stream: false,
+            tools: None,
+            temperature,
+            max_tokens,
         })
         .send()
         .await?;
@@ -182,12 +417,12 @@ struct EmbeddingResponse {
     data: Vec<EmbeddingData>,
 }
 
-pub async fn embedding_once(
+pub async fn embedding_vec(
     client: &Client,
     api_key: &str,
     model: &str,
     input: &str,
-) -> anyhow::Result<usize> {
+) -> anyhow::Result<Vec<f32>> {
     let response = client
         .post("https://openrouter.ai/api/v1/embeddings")
         .bearer_auth(api_key)
@@ -206,9 +441,10 @@ pub async fn embedding_once(
     let parsed: EmbeddingResponse = response.json().await?;
     Ok(parsed
         .data
-        .first()
-        .map(|d| d.embedding.len())
-        .unwrap_or(0))
+        .into_iter()
+        .next()
+        .map(|d| d.embedding)
+        .unwrap_or_default())
 }
 
 pub async fn fetch_model_catalog(
@@ -235,10 +471,10 @@ pub async fn fetch_model_catalog(
     Ok(parsed.data.into_iter().map(|m| m.id).collect())
 }
 
-pub fn mock_stream(reply: String) -> BoxStream<'static, String> {
+pub fn mock_stream(reply: String) -> BoxStream<'static, TurnEvent> {
     async_stream::stream! {
         for word in reply.split_whitespace() {
-            yield format!("{word} ");
+            yield TurnEvent::TextDelta(format!("{word} "));
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
     }
