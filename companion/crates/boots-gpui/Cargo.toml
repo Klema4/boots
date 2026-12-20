@@ -15,6 +15,9 @@ boots-credentials = { path = "../boots-credentials" }
 boots-pairing = { path = "../boots-pairing" }
 futures = "0.3"
 gpui = "0.3"
-gpui_platform = "0.3"
+# Compile Metal shaders at app startup instead of in gpui_platform_apple's build.rs.
+# Avoids Xcode 16.3+ build failures when `xcrun metal` works in the shell but Cargo's
+# SDKROOT makes the build script hit the stub toolchain inside Xcode.app.
+gpui_platform = { version = "0.3", features = ["runtime_shaders"] }
 serde.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }

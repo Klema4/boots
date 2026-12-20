@@ -6,7 +6,6 @@ members = ["server", "companion/crates/boots-client", "companion/crates/boots-cr
 edition = "2024"
 license = "Apache-2.0"
 version = "0.1.0"
-rust-version = "1.100"
 
 [workspace.dependencies]
 anyhow = "1"
