@@ -647,15 +647,15 @@ impl Render for LineInput {
             .w_full()
             .min_h(px(36.))
             .p_2()
-            .bg(theme::surface())
+            .bg(theme::input_bg())
             .border_1()
             .border_color(if focused {
-                theme::accent()
+                theme::border_focus()
             } else {
-                theme::muted()
+                theme::border_subtle()
             })
-            .rounded_md()
-            .text_color(theme::on_surface())
+            .rounded(theme::radius_lg())
+            .text_color(theme::text_primary())
             .child(LineInputElement { input: entity })
     }
 }
@@ -689,7 +689,8 @@ pub fn labeled_field(
         .child(
             div()
                 .text_sm()
-                .text_color(theme::on_surface())
+                .text_color(theme::text_secondary())
+                .text_size(px(12.))
                 .child(label),
         )
         .child(input)

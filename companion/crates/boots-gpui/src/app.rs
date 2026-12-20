@@ -10,7 +10,10 @@ use gpui_platform::application;
 use crate::line_input::{self, LineInput};
 use crate::runtime;
 use crate::theme;
-use crate::widgets::button;
+use crate::widgets::{
+    bot_list_row, chat_bubble, composer_bar, ghost_button, pinned_bot_circle, primary_button,
+    rail_tabs, search_placeholder,
+};
 
 actions!(boots_app, [FormTab, FormTabPrev]);
 
@@ -19,6 +22,12 @@ enum Screen {
     Pairing,
     Main,
     Settings,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RightRailTab {
+    Activity,
+    Library,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,6 +57,7 @@ pub struct BootsApp {
     messages: Vec<ChatLine>,
     streaming: bool,
     settings_view: Option<ModelSettingsView>,
+    right_rail_tab: RightRailTab,
 }
 
 impl BootsApp {
@@ -80,6 +90,7 @@ impl BootsApp {
             messages: Vec::new(),
             streaming: false,
             settings_view: None,
+            right_rail_tab: RightRailTab::Activity,
         };
         if app.creds.is_some() {
             app.start_load_bots(cx);
@@ -402,39 +413,56 @@ impl BootsApp {
         let code_field = self.code_field.clone();
         div()
             .size_full()
-            .bg(theme::bg())
+            .bg(theme::app_bg())
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
-            .gap_4()
-            .text_color(theme::on_surface())
+            .p_6()
+            .text_color(theme::text_primary())
             .on_action(cx.listener(Self::on_form_tab))
             .on_action(cx.listener(Self::on_form_tab_prev))
             .child(
                 div()
-                    .text_xl()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme::on_surface())
-                    .child("Pair with your Boots server"),
-            )
-            .child(
-                div()
-                    .max_w(px(480.))
+                    .w_full()
+                    .max_w(theme::pairing_card_width())
                     .flex()
                     .flex_col()
-                    .gap_3()
-                    .child(line_input::labeled_field("Server base URL", url_field))
+                    .gap_4()
+                    .p_6()
+                    .rounded(theme::radius_lg())
+                    .bg(theme::panel_bg())
+                    .border_1()
+                    .border_color(theme::border_subtle())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(px(15.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child("Pair with Boots"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(theme::text_secondary())
+                                    .child("Connect this device to your server."),
+                            ),
+                    )
+                    .child(line_input::labeled_field("Server URL", url_field))
                     .child(line_input::labeled_field("Pairing code", code_field))
                     .child(
                         div()
-                            .text_sm()
-                            .text_color(theme::muted())
+                            .text_size(px(12.))
+                            .text_color(theme::text_muted())
                             .child(
-                                "Use the URL and pairing code from `boots-server setup` (HTTP is fine for local dev).",
+                                "Use the URL and code from `boots-server setup`. HTTP is fine for local dev.",
                             ),
                     )
-                    .child(button(
+                    .child(primary_button(
                         "Pair device",
                         true,
                         cx.listener(|this, _, _, cx| {
@@ -443,8 +471,8 @@ impl BootsApp {
                     ))
                     .child(
                         div()
-                            .text_sm()
-                            .text_color(theme::muted())
+                            .text_size(px(12.))
+                            .text_color(theme::text_muted())
                             .child(self.status_line.clone()),
                     ),
             )
@@ -453,149 +481,221 @@ impl BootsApp {
     fn render_main(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.selected_bot_id.clone();
         let composer_field = self.composer_field.clone();
+        let streaming = self.streaming;
+        let activity_tab = self.right_rail_tab == RightRailTab::Activity;
+
         let sidebar = div()
-            .w(px(260.))
+            .w(theme::sidebar_width())
             .h_full()
             .flex()
             .flex_col()
-            .bg(theme::surface())
+            .bg(theme::sidebar_bg())
             .border_r_1()
-            .border_color(gpui::black())
-            .p_3()
-            .gap_2()
+            .border_color(theme::border_subtle())
             .child(
                 div()
-                    .text_sm()
-                    .text_color(gpui::white())
-                    .child("Bots"),
+                    .px_3()
+                    .pt_4()
+                    .pb_2()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme::text_primary())
+                            .child("Boots"),
+                    )
+                    .child(search_placeholder()),
             )
-            .children(self.bots.iter().map(|bot| {
-                let active = selected.as_deref() == Some(bot.id.as_str());
-                let bot_id = bot.id.clone();
+            .when(!self.bots.is_empty(), |col| {
+                col.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .flex()
+                        .flex_row()
+                        .gap_3()
+                        .children(self.bots.iter().take(4).map(|bot| {
+                            let active = selected.as_deref() == Some(bot.id.as_str());
+                            let bot_id = bot.id.clone();
+                            let name = bot.name.clone();
+                            let accent = theme::bot_accent(bot.accent_color.as_deref());
+                            pinned_bot_circle(
+                                name,
+                                accent,
+                                active,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.select_bot(bot_id.clone(), cx);
+                                }),
+                            )
+                        })),
+                )
+            })
+            .child(
                 div()
-                    .id(bot.id.clone())
-                    .p_2()
-                    .rounded_md()
-                    .bg(if active {
-                        theme::accent()
-                    } else {
-                        theme::bg()
-                    })
-                    .text_color(gpui::white())
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_bot(bot_id.clone(), cx);
-                    }))
-                    .child(bot.name.clone())
-            }));
+                    .px_3()
+                    .pt_2()
+                    .pb_1()
+                    .text_size(px(11.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme::text_muted())
+                    .child("BOTS"),
+            )
+            .child(
+                div()
+                    .id("bot-list-scroll")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .px_2()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .children(self.bots.iter().map(|bot| {
+                        let active = selected.as_deref() == Some(bot.id.as_str());
+                        let bot_id = bot.id.clone();
+                        let name = bot.name.clone();
+                        let accent = theme::bot_accent(bot.accent_color.as_deref());
+                        bot_list_row(
+                            name,
+                            accent,
+                            active,
+                            cx.listener(move |this, _, _, cx| {
+                                this.select_bot(bot_id.clone(), cx);
+                            }),
+                        )
+                    })),
+            )
+            .child(
+                div()
+                    .p_3()
+                    .border_t_1()
+                    .border_color(theme::border_subtle())
+                    .child(ghost_button(
+                        "Model settings",
+                        cx.listener(|this, _, _, cx| {
+                            this.open_settings(cx);
+                        }),
+                    )),
+            );
 
         let messages = self.messages.clone();
         let chat_body = div()
             .id("chat-messages")
             .flex_1()
             .overflow_y_scroll()
-            .p_4()
+            .px_5()
+            .py_4()
             .flex()
             .flex_col()
             .gap_3()
+            .when(messages.is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(13.))
+                        .text_color(theme::text_muted())
+                        .child("Send a message to start the conversation."),
+                )
+            })
             .children(messages.iter().map(|line| {
-                let color = if line.role == Role::User {
-                    theme::accent()
-                } else {
-                    theme::muted()
-                };
-                let label = if line.role == Role::User {
-                    "You"
-                } else {
-                    "Assistant"
-                };
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(color)
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .text_color(gpui::white())
-                            .child(line.text.clone()),
-                    )
+                chat_bubble(line.role == Role::User, line.text.clone())
             }));
 
         let chat = div()
             .flex_1()
+            .min_w(px(0.))
             .h_full()
             .flex()
             .flex_col()
-            .bg(theme::bg())
+            .bg(theme::chat_bg())
             .child(
                 div()
-                    .p_3()
+                    .px_5()
+                    .py_3()
                     .border_b_1()
-                    .border_color(theme::surface())
+                    .border_color(theme::border_subtle())
                     .flex()
+                    .flex_row()
+                    .items_center()
                     .justify_between()
                     .child(
                         div()
-                            .text_color(gpui::white())
-                            .child(self.selected_bot_name()),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(theme::muted())
-                            .child(self.status_line.clone()),
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(px(15.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme::text_primary())
+                                    .child(self.selected_bot_name()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(theme::text_muted())
+                                    .child(self.status_line.clone()),
+                            ),
                     ),
             )
             .child(chat_body)
-            .child(
-                div()
-                    .p_3()
-                    .border_t_1()
-                    .border_color(theme::surface())
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(line_input::labeled_field("Message", composer_field))
-                    .child(button(
-                        if self.streaming {
-                            "Streaming…"
-                        } else {
-                            "Send"
-                        },
-                        !self.streaming,
-                        cx.listener(|this, _, _, cx| {
-                            this.send_message(cx);
-                        }),
-                    )),
-            );
-
-        let right_rail = div()
-            .w(px(56.))
-            .h_full()
-            .bg(theme::surface())
-            .flex()
-            .flex_col()
-            .items_center()
-            .p_2()
-            .gap_2()
-            .child(button(
-                "Set",
-                false,
+            .child(composer_bar(
+                composer_field,
+                streaming,
                 cx.listener(|this, _, _, cx| {
-                    this.open_settings(cx);
+                    this.send_message(cx);
                 }),
             ));
+
+        let rail_body = if activity_tab {
+            "Session activity and tools will appear here."
+        } else {
+            "Saved prompts and files will appear here."
+        };
+        let right_rail = div()
+            .w(theme::right_rail_width())
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(theme::sidebar_bg())
+            .border_l_1()
+            .border_color(theme::border_subtle())
+            .p_4()
+            .gap_4()
+            .child(rail_tabs(
+                activity_tab,
+                cx.listener(|this, _, _, cx| {
+                    this.right_rail_tab = RightRailTab::Activity;
+                    cx.notify();
+                }),
+                cx.listener(|this, _, _, cx| {
+                    this.right_rail_tab = RightRailTab::Library;
+                    cx.notify();
+                }),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .rounded(theme::radius_lg())
+                    .bg(theme::panel_bg())
+                    .border_1()
+                    .border_color(theme::border_subtle())
+                    .p_4()
+                    .text_size(px(13.))
+                    .text_color(theme::text_secondary())
+                    .child(rail_body),
+            );
 
         div()
             .size_full()
             .flex()
             .flex_row()
-            .bg(theme::bg())
+            .bg(theme::app_bg())
             .child(sidebar)
             .child(chat)
             .child(right_rail)
@@ -617,20 +717,25 @@ impl BootsApp {
 
         div()
             .size_full()
-            .bg(theme::bg())
+            .bg(theme::app_bg())
             .flex()
             .flex_col()
             .p_6()
             .gap_4()
-            .text_color(gpui::white())
+            .text_color(theme::text_primary())
             .child(
                 div()
                     .flex()
                     .justify_between()
-                    .child(div().text_xl().child("Model settings"))
-                    .child(button(
-                        "Back",
-                        false,
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Model settings"),
+                    )
+                    .child(ghost_button(
+                        "Back to chat",
                         cx.listener(|this, _, _, cx| {
                             this.screen = Screen::Main;
                             cx.notify();
@@ -639,15 +744,15 @@ impl BootsApp {
             )
             .child(
                 div()
-                    .text_sm()
-                    .text_color(theme::muted())
+                    .text_size(px(13.))
+                    .text_color(theme::text_secondary())
                     .child(self.status_line.clone()),
             )
             .child(line_input::labeled_field(
                 "Global chat model",
                 settings_chat_field,
             ))
-            .child(button(
+            .child(primary_button(
                 "Save global chat model",
                 true,
                 cx.listener(|this, _, _, cx| {
@@ -661,17 +766,19 @@ impl BootsApp {
                     .gap_2()
                     .child(
                         div()
-                            .text_sm()
-                            .text_color(theme::muted())
+                            .text_size(px(13.))
+                            .text_color(theme::text_muted())
                             .child("Effective roles (read-only)"),
                     )
                     .child(
                         div()
                             .id("settings-effective")
                             .p_3()
-                            .rounded_md()
-                            .bg(theme::surface())
-                            .text_sm()
+                            .rounded(theme::radius_lg())
+                            .bg(theme::panel_bg())
+                            .border_1()
+                            .border_color(theme::border_subtle())
+                            .text_size(px(13.))
                             .overflow_y_scroll()
                             .max_h(px(320.))
                             .child(effective),
@@ -679,8 +786,8 @@ impl BootsApp {
             )
             .child(
                 div()
-                    .text_xs()
-                    .text_color(theme::muted())
+                    .text_size(px(12.))
+                    .text_color(theme::text_muted())
                     .child(
                         "GET /v1/settings/models is public; PATCH requires your paired device token.",
                     ),
@@ -695,7 +802,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("shift-tab", FormTabPrev, None),
     ]);
 
-    let bounds = Bounds::centered(None, size(px(1100.), px(720.0)), cx);
+    let bounds = Bounds::centered(None, size(px(1200.), px(780.0)), cx);
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
