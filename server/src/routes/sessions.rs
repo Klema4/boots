@@ -1,27 +1,98 @@
 use axum::{
     Json, Router,
-    extract::{Path, State},
-    routing::post,
+    extract::{DefaultBodyLimit, Path, Query, State},
+    routing::{delete, get},
 };
-use futures::StreamExt;
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::auth::AuthPrincipal;
 use crate::ids::{
-    entity_id_bytes, new_entity_id, new_opaque_token, now_unix, parse_entity_id,
+    entity_id_bytes, entity_id_to_string, new_entity_id, new_opaque_token, now_unix,
+    parse_entity_id,
 };
 use crate::memory;
-use crate::openrouter::{self, ChatMessage};
+use crate::models::ModelRole;
+use crate::openrouter::{self, ChatMessage, ContentPart, ImageUrl, MessageContent};
 use crate::routes::stream::into_ndjson_response;
 use crate::secrets::Secrets;
 use crate::state::AppState;
 
+const MAX_IMAGES_PER_MESSAGE: usize = 4;
+const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+const MAX_MESSAGE_BODY_BYTES: usize = 28 * 1024 * 1024;
+const PLACEHOLDER_IMAGE_TEXT: &str = "[Image]";
+
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/v1/sessions", post(create_session))
-        .route("/v1/sessions/{session_id}/messages", post(post_message))
+        .route("/v1/sessions", get(list_sessions).post(create_session))
+        .route("/v1/sessions/{session_id}", delete(delete_session))
+        .route(
+            "/v1/sessions/{session_id}/messages",
+            get(list_messages)
+                .post(post_message)
+                .layer(DefaultBodyLimit::max(MAX_MESSAGE_BODY_BYTES)),
+        )
+        .route(
+            "/v1/sessions/{session_id}/messages/{seq}/react",
+            axum::routing::post(toggle_reaction),
+        )
+}
+
+#[derive(Deserialize)]
+struct ListSessionsQuery {
+    #[serde(default)]
+    bot_id: Option<String>,
+}
+
+#[derive(Serialize)]
+struct SessionSummary {
+    id: String,
+    bot_id: String,
+    title: Option<String>,
+    message_count: i64,
+    continuation_token: String,
+    last_message_at: Option<i64>,
+    created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct MessageImage {
+    name: String,
+    mime_type: String,
+    data_base64: String,
+}
+
+#[derive(Serialize)]
+struct MessageRow {
+    seq: i64,
+    role: String,
+    content: String,
+    #[serde(default)]
+    reactions: Vec<String>,
+    #[serde(default)]
+    images: Vec<MessageImage>,
+    created_at: i64,
+}
+
+#[derive(Deserialize)]
+struct ToggleReactionBody {
+    emoji: String,
+}
+
+#[derive(Serialize)]
+struct ToggleReactionResponse {
+    seq: i64,
+    reactions: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct SessionMessagesResponse {
+    session_id: String,
+    continuation_token: String,
+    messages: Vec<MessageRow>,
 }
 
 #[derive(Deserialize)]
@@ -42,13 +113,263 @@ struct CreateSessionResponse {
 #[derive(Deserialize)]
 struct PostMessageBody {
     continuation_token: String,
+    #[serde(default)]
     message: String,
+    #[serde(default)]
+    images: Vec<MessageImage>,
     #[serde(default)]
     model: Option<String>,
 }
 
+fn validate_images(raw: Vec<MessageImage>) -> Result<Vec<MessageImage>, axum::http::StatusCode> {
+    if raw.len() > MAX_IMAGES_PER_MESSAGE {
+        return Err(axum::http::StatusCode::BAD_REQUEST);
+    }
+    let mut out = Vec::with_capacity(raw.len());
+    for img in raw {
+        let mime_type = img.mime_type.trim().to_ascii_lowercase();
+        if !matches!(
+            mime_type.as_str(),
+            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+        ) {
+            return Err(axum::http::StatusCode::BAD_REQUEST);
+        }
+        let encoded = img.data_base64.trim().to_string();
+        if encoded.is_empty() {
+            return Err(axum::http::StatusCode::BAD_REQUEST);
+        }
+        let decoded = BASE64
+            .decode(encoded.as_bytes())
+            .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
+        if decoded.is_empty() || decoded.len() > MAX_IMAGE_BYTES {
+            return Err(axum::http::StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        let trimmed_name = img.name.trim();
+        let name: String = if trimmed_name.is_empty() {
+            "image".into()
+        } else {
+            trimmed_name.chars().take(128).collect()
+        };
+        out.push(MessageImage {
+            name,
+            mime_type,
+            data_base64: encoded,
+        });
+    }
+    Ok(out)
+}
+
 fn parse_token(text: &str) -> Result<Uuid, axum::http::StatusCode> {
     Uuid::parse_str(text).map_err(|_| axum::http::StatusCode::BAD_REQUEST)
+}
+
+async fn list_sessions(
+    State(state): State<AppState>,
+    auth: AuthPrincipal,
+    Query(query): Query<ListSessionsQuery>,
+) -> Result<Json<Vec<SessionSummary>>, axum::http::StatusCode> {
+    let principal = parse_entity_id(&auth.principal_id)
+        .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
+
+    let rows: Vec<(Vec<u8>, Vec<u8>, Option<String>, i64, Vec<u8>, Option<i64>, i64)> =
+        if let Some(bot_id) = &query.bot_id {
+            let bot =
+                parse_entity_id(bot_id).map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
+            sqlx::query_as(
+                r#"
+                SELECT id, bot_id, title, message_count, continuation_token, last_message_at, created_at
+                FROM sessions
+                WHERE principal_id = ? AND bot_id = ?
+                ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC
+                LIMIT 50
+                "#,
+            )
+            .bind(entity_id_bytes(&principal).as_slice())
+            .bind(entity_id_bytes(&bot).as_slice())
+            .fetch_all(&state.pool)
+            .await
+            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
+        } else {
+            sqlx::query_as(
+                r#"
+                SELECT id, bot_id, title, message_count, continuation_token, last_message_at, created_at
+                FROM sessions
+                WHERE principal_id = ?
+                ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC
+                LIMIT 50
+                "#,
+            )
+            .bind(entity_id_bytes(&principal).as_slice())
+            .fetch_all(&state.pool)
+            .await
+            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
+        };
+
+    let mut out = Vec::with_capacity(rows.len());
+    for (id, bot_id, title, message_count, continuation_token, last_message_at, created_at) in rows
+    {
+        if let (Ok(id), Ok(bot_id), Ok(tok)) = (
+            entity_id_to_string(&id),
+            entity_id_to_string(&bot_id),
+            entity_id_to_string(&continuation_token),
+        ) {
+            out.push(SessionSummary {
+                id,
+                bot_id,
+                title,
+                message_count,
+                continuation_token: tok,
+                last_message_at,
+                created_at,
+            });
+        }
+    }
+    Ok(Json(out))
+}
+
+async fn list_messages(
+    State(state): State<AppState>,
+    auth: AuthPrincipal,
+    Path(session_id): Path<String>,
+) -> Result<Json<SessionMessagesResponse>, axum::http::StatusCode> {
+    let principal = parse_entity_id(&auth.principal_id)
+        .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
+    let session = parse_entity_id(&session_id).map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
+
+    let token_bytes: Vec<u8> = sqlx::query_scalar(
+        "SELECT continuation_token FROM sessions WHERE id = ? AND principal_id = ?",
+    )
+    .bind(entity_id_bytes(&session).as_slice())
+    .bind(entity_id_bytes(&principal).as_slice())
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(axum::http::StatusCode::NOT_FOUND)?;
+
+    let continuation_token = entity_id_to_string(&token_bytes)
+        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let rows: Vec<(i64, String, String, Option<String>, Option<String>, i64)> = sqlx::query_as(
+        "SELECT seq, role, content, reactions_json, images_json, created_at FROM messages WHERE session_id = ? ORDER BY seq ASC",
+    )
+    .bind(entity_id_bytes(&session).as_slice())
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let messages = rows
+        .into_iter()
+        .map(
+            |(seq, role, content, reactions_json, images_json, created_at)| {
+                let reactions = reactions_json
+                    .as_deref()
+                    .and_then(|j| serde_json::from_str::<Vec<String>>(j).ok())
+                    .unwrap_or_default();
+                let images = images_json
+                    .as_deref()
+                    .and_then(|j| serde_json::from_str::<Vec<MessageImage>>(j).ok())
+                    .unwrap_or_default();
+                MessageRow {
+                    seq,
+                    role,
+                    content,
+                    reactions,
+                    images,
+                    created_at,
+                }
+            },
+        )
+        .collect();
+
+    Ok(Json(SessionMessagesResponse {
+        session_id,
+        continuation_token,
+        messages,
+    }))
+}
+
+async fn delete_session(
+    State(state): State<AppState>,
+    auth: AuthPrincipal,
+    Path(session_id): Path<String>,
+) -> Result<axum::http::StatusCode, axum::http::StatusCode> {
+    let principal = parse_entity_id(&auth.principal_id)
+        .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
+    let session = parse_entity_id(&session_id).map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
+
+    let res = sqlx::query("DELETE FROM sessions WHERE id = ? AND principal_id = ?")
+        .bind(entity_id_bytes(&session).as_slice())
+        .bind(entity_id_bytes(&principal).as_slice())
+        .execute(&state.pool)
+        .await
+        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if res.rows_affected() == 0 {
+        return Err(axum::http::StatusCode::NOT_FOUND);
+    }
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+async fn toggle_reaction(
+    State(state): State<AppState>,
+    auth: AuthPrincipal,
+    Path((session_id, seq)): Path<(String, i64)>,
+    Json(body): Json<ToggleReactionBody>,
+) -> Result<Json<ToggleReactionResponse>, axum::http::StatusCode> {
+    let emoji = body.emoji.trim();
+    if emoji.is_empty() || emoji.chars().count() > 8 {
+        return Err(axum::http::StatusCode::BAD_REQUEST);
+    }
+    let principal = parse_entity_id(&auth.principal_id)
+        .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
+    let session = parse_entity_id(&session_id).map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
+
+    let owns: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM sessions WHERE id = ? AND principal_id = ?",
+    )
+    .bind(entity_id_bytes(&session).as_slice())
+    .bind(entity_id_bytes(&principal).as_slice())
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+    if owns.is_none() {
+        return Err(axum::http::StatusCode::NOT_FOUND);
+    }
+
+    let current: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT reactions_json FROM messages WHERE session_id = ? AND seq = ?",
+    )
+    .bind(entity_id_bytes(&session).as_slice())
+    .bind(seq)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let Some(reactions_opt) = current else {
+        return Err(axum::http::StatusCode::NOT_FOUND);
+    };
+    let mut reactions: Vec<String> = reactions_opt
+        .as_deref()
+        .and_then(|j| serde_json::from_str(j).ok())
+        .unwrap_or_default();
+
+    if let Some(pos) = reactions.iter().position(|r| r == emoji) {
+        reactions.remove(pos);
+    } else {
+        reactions.push(emoji.to_string());
+    }
+
+    let json = serde_json::to_string(&reactions)
+        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+    sqlx::query("UPDATE messages SET reactions_json = ? WHERE session_id = ? AND seq = ?")
+        .bind(&json)
+        .bind(entity_id_bytes(&session).as_slice())
+        .bind(seq)
+        .execute(&state.pool)
+        .await
+        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    Ok(Json(ToggleReactionResponse { seq, reactions }))
 }
 
 async fn create_session(
@@ -80,7 +401,7 @@ async fn create_session(
     sqlx::query(
         r#"
         INSERT INTO sessions (id, principal_id, bot_id, title, message_count, continuation_token, last_message_at, created_at)
-        VALUES (?, ?, ?, NULL, 0, ?, ?, ?)
+        VALUES (?, ?, ?, NULL, 0, ?, NULL, ?)
         "#,
     )
     .bind(entity_id_bytes(&session_id).as_slice())
@@ -88,19 +409,12 @@ async fn create_session(
     .bind(entity_id_bytes(&bot).as_slice())
     .bind(entity_id_bytes(&continuation_token).as_slice())
     .bind(now_ts)
-    .bind(now_ts)
     .execute(&state.pool)
     .await
     .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
     if let Some(message) = body.message {
-        let _ = append_user_message(
-            &state,
-            &session_id,
-            &body.model,
-            &message,
-        )
-        .await;
+        let _ = append_user_message(&state, &session_id, &body.model, &message, &[]).await;
     }
 
     Ok(Json(CreateSessionResponse {
@@ -146,21 +460,38 @@ async fn post_message(
         return Err(axum::http::StatusCode::CONFLICT);
     }
 
-    let seq = append_user_message(&state, &session, &body.model, &body.message)
+    let images = validate_images(body.images)?;
+    let trimmed_message = body.message.trim();
+    if trimmed_message.is_empty() && images.is_empty() {
+        return Err(axum::http::StatusCode::BAD_REQUEST);
+    }
+    let stored_message = if trimmed_message.is_empty() {
+        PLACEHOLDER_IMAGE_TEXT
+    } else {
+        trimmed_message
+    };
+
+    let seq = append_user_message(&state, &session, &body.model, stored_message, &images)
         .await
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let model = if let Some(m) = body.model.as_deref() {
         m.to_string()
+    } else if !images.is_empty() {
+        state
+            .role_model_for_bot(&bot_bytes, ModelRole::Vision)
+            .await
+            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
     } else {
         state
             .chat_model_for_bot(&bot_bytes)
             .await
             .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
     };
-    let history = load_chat_history(&state.pool, &session_bytes).await?;
+    let history = load_chat_history(&state.pool, &session_bytes, &bot_bytes).await?;
 
-    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel();
     let pool = state.pool.clone();
     let sid = session_bytes.clone();
     let assistant_seq = seq + 1;
@@ -176,48 +507,67 @@ async fn post_message(
                     tracing::error!(%e, "openrouter failed, falling back to mock");
                     openrouter::mock_stream(format!(
                         "(OpenRouter error — mock reply) You said: {}",
-                        body.message
+                        stored_message
                     ))
                 }
             }
         }
         None => openrouter::mock_stream(format!(
-            "[mock stream] Boots received: {}",
-            body.message
+            "[mock stream] Boots received: {stored_message}{}",
+            if images.is_empty() {
+                String::new()
+            } else {
+                format!(" ({} image{})", images.len(), if images.len() == 1 { "" } else { "s" })
+            }
         )),
     };
 
     tokio::spawn(async move {
         if let Ok(full) = rx.await {
-            let _ = sqlx::query(
-                "INSERT INTO messages (session_id, seq, role, content, created_at) VALUES (?, ?, 'assistant', ?, ?)",
-            )
-            .bind(&sid)
-            .bind(assistant_seq)
-            .bind(&full)
-            .bind(now_unix())
-            .execute(&pool)
-            .await;
+            let now_ts = now_unix();
+            let mut inserted = false;
+            if !full.is_empty() {
+                match sqlx::query(
+                    "INSERT INTO messages (session_id, seq, role, content, created_at) VALUES (?, ?, 'assistant', ?, ?)",
+                )
+                .bind(&sid)
+                .bind(assistant_seq)
+                .bind(&full)
+                .bind(now_ts)
+                .execute(&pool)
+                .await
+                {
+                    Ok(_) => inserted = true,
+                    Err(e) => tracing::warn!(%e, "failed to persist assistant message"),
+                }
+            }
 
-            let _ = sqlx::query(
+            let count_delta: i64 = if inserted { 1 } else { 0 };
+            if let Err(e) = sqlx::query(
                 r#"
                 UPDATE sessions
-                SET continuation_token = ?, message_count = message_count + 2, last_message_at = ?
+                SET continuation_token = ?, message_count = message_count + ?, last_message_at = ?
                 WHERE id = ?
                 "#,
             )
             .bind(entity_id_bytes(&new_token).as_slice())
-            .bind(now_unix())
+            .bind(count_delta)
+            .bind(now_ts)
             .bind(&sid)
             .execute(&pool)
-            .await;
+            .await
+            {
+                tracing::warn!(%e, "failed to update session after assistant turn");
+            }
         }
+        let _ = done_tx.send(());
         memory::schedule_post_turn_jobs(&memory_state, &sid, &bot_for_memory).await;
     });
 
     Ok(into_ndjson_response(
         token_stream,
         tx,
+        done_rx,
         new_token.to_string(),
     ))
 }
@@ -227,6 +577,7 @@ async fn append_user_message(
     session_id: &Uuid,
     override_model: &Option<String>,
     content: &str,
+    images: &[MessageImage],
 ) -> sqlx::Result<i64> {
     let _ = override_model;
     let session_bytes = entity_id_bytes(session_id);
@@ -237,15 +588,52 @@ async fn append_user_message(
     .fetch_one(&state.pool)
     .await?;
 
+    let images_json = (!images.is_empty())
+        .then(|| serde_json::to_string(images).ok())
+        .flatten();
+    let now_ts = now_unix();
     sqlx::query(
-        "INSERT INTO messages (session_id, seq, role, content, created_at) VALUES (?, ?, 'user', ?, ?)",
+        "INSERT INTO messages (session_id, seq, role, content, images_json, created_at) VALUES (?, ?, 'user', ?, ?, ?)",
     )
     .bind(session_bytes.as_slice())
     .bind(seq)
     .bind(content)
-    .bind(now_unix())
+    .bind(&images_json)
+    .bind(now_ts)
     .execute(&state.pool)
     .await?;
+
+    // Set a human-readable session title from the first user message and track activity immediately.
+    let title_source = if content == PLACEHOLDER_IMAGE_TEXT {
+        images.first().map(|i| i.name.as_str()).unwrap_or("Image")
+    } else {
+        content
+    };
+    let title: String = title_source
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(64)
+        .collect();
+    if !title.is_empty() {
+        let _ = sqlx::query(
+            "UPDATE sessions SET title = COALESCE(title, ?), message_count = message_count + 1, last_message_at = ? WHERE id = ?",
+        )
+        .bind(&title)
+        .bind(now_ts)
+        .bind(session_bytes.as_slice())
+        .execute(&state.pool)
+        .await;
+    } else {
+        let _ = sqlx::query(
+            "UPDATE sessions SET message_count = message_count + 1, last_message_at = ? WHERE id = ?",
+        )
+        .bind(now_ts)
+        .bind(session_bytes.as_slice())
+        .execute(&state.pool)
+        .await;
+    }
 
     Ok(seq)
 }
@@ -253,17 +641,50 @@ async fn append_user_message(
 async fn load_chat_history(
     pool: &sqlx::SqlitePool,
     session_id: &[u8],
+    bot_id: &[u8],
 ) -> Result<Vec<ChatMessage>, axum::http::StatusCode> {
-    let rows = sqlx::query_as::<_, (String, String)>(
-        "SELECT role, content FROM messages WHERE session_id = ? ORDER BY seq ASC LIMIT 40",
+    let instructions: Option<String> =
+        sqlx::query_scalar("SELECT instructions FROM bots WHERE id = ?")
+            .bind(bot_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let rows = sqlx::query_as::<_, (String, String, Option<String>)>(
+        "SELECT role, content, images_json FROM messages WHERE session_id = ? ORDER BY seq ASC LIMIT 40",
     )
     .bind(session_id)
     .fetch_all(pool)
     .await
     .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    Ok(rows
-        .into_iter()
-        .map(|(role, content)| ChatMessage { role, content })
-        .collect())
+    let mut messages = Vec::with_capacity(rows.len() + 1);
+    if let Some(sys) = instructions.filter(|s| !s.trim().is_empty()) {
+        messages.push(ChatMessage::text("system", sys));
+    }
+    messages.extend(rows.into_iter().map(|(role, content, images_json)| {
+        let images = images_json
+            .as_deref()
+            .and_then(|j| serde_json::from_str::<Vec<MessageImage>>(j).ok())
+            .unwrap_or_default();
+        if images.is_empty() || role != "user" {
+            return ChatMessage::text(role, content);
+        }
+        let mut parts = Vec::with_capacity(images.len() + 1);
+        if !content.trim().is_empty() && content != PLACEHOLDER_IMAGE_TEXT {
+            parts.push(ContentPart::Text { text: content });
+        }
+        for img in images {
+            parts.push(ContentPart::ImageUrl {
+                image_url: ImageUrl {
+                    url: format!("data:{};base64,{}", img.mime_type, img.data_base64),
+                },
+            });
+        }
+        ChatMessage {
+            role,
+            content: MessageContent::Parts(parts),
+        }
+    }));
+    Ok(messages)
 }

@@ -3,9 +3,37 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize)]
+pub struct ImageUrl {
+    pub url: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ContentPart {
+    Text { text: String },
+    ImageUrl { image_url: ImageUrl },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum MessageContent {
+    Text(String),
+    Parts(Vec<ContentPart>),
+}
+
+#[derive(Debug, Serialize)]
 pub struct ChatMessage {
     pub role: String,
-    pub content: String,
+    pub content: MessageContent,
+}
+
+impl ChatMessage {
+    pub fn text(role: impl Into<String>, content: impl Into<String>) -> Self {
+        Self {
+            role: role.into(),
+            content: MessageContent::Text(content.into()),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -118,10 +146,7 @@ pub async fn complete_once(
         .header("X-Title", "Boots")
         .json(&ChatRequest {
             model,
-            messages: vec![ChatMessage {
-                role: "user".into(),
-                content: prompt.into(),
-            }],
+            messages: vec![ChatMessage::text("user", prompt)],
             stream: false,
         })
         .send()

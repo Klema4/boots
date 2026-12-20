@@ -1,7 +1,7 @@
 use axum::{
     Json, Router,
     extract::{Path, State},
-    routing::{get, patch, post},
+    routing::get,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -15,7 +15,10 @@ use crate::state::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/bots", get(list_bots).post(create_bot))
-        .route("/v1/bots/{bot_id}", get(get_bot).patch(update_bot))
+        .route(
+            "/v1/bots/{bot_id}",
+            get(get_bot).patch(update_bot).delete(archive_bot),
+        )
 }
 
 #[derive(Serialize)]
@@ -32,6 +35,7 @@ struct BotRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     role_overrides: Option<HashMap<String, String>>,
     accent_color: Option<String>,
+    avatar_shape: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +51,10 @@ struct CreateBotBody {
     sub_agent_model: Option<String>,
     #[serde(default)]
     role_overrides: Option<HashMap<String, String>>,
+    #[serde(default)]
+    accent_color: Option<String>,
+    #[serde(default)]
+    avatar_shape: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +69,29 @@ struct UpdateBotBody {
     sub_agent_model: Option<String>,
     #[serde(default)]
     role_overrides: Option<HashMap<String, String>>,
+    #[serde(default)]
+    accent_color: Option<String>,
+    #[serde(default)]
+    avatar_shape: Option<String>,
+}
+
+fn normalize_hex_color(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(format!("#{}", hex.to_ascii_lowercase()))
+    } else {
+        None
+    }
+}
+
+fn normalize_optional_field(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    if t.is_empty() {
+        None
+    } else {
+        Some(t.to_string())
+    }
 }
 
 async fn list_bots(
@@ -72,7 +103,7 @@ async fn list_bots(
 
     let rows = sqlx::query_as::<_, BotDbRow>(
         r#"
-        SELECT id, name, slug, instructions, default_model, chat_model, sub_agent_model, role_overrides_json, accent_color
+        SELECT id, name, slug, instructions, default_model, chat_model, sub_agent_model, role_overrides_json, accent_color, avatar_shape
         FROM bots
         WHERE owner_principal_id = ? AND archived_at IS NULL
         ORDER BY created_at ASC
@@ -102,10 +133,33 @@ async fn create_bot(
     let principal = parse_entity_id(&auth.principal_id)
         .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
     let id = new_entity_id();
+    let name = body.name.trim();
+    if name.is_empty() {
+        return Err(axum::http::StatusCode::BAD_REQUEST);
+    }
     let instructions = body
         .instructions
+        .as_deref()
+        .and_then(normalize_optional_field)
         .unwrap_or_else(|| "You are a helpful Boots assistant.".into());
-    let chat_model = body.chat_model.or(body.default_model);
+    let chat_model = body
+        .chat_model
+        .or(body.default_model)
+        .as_deref()
+        .and_then(normalize_optional_field);
+    let sub_agent_model = body
+        .sub_agent_model
+        .as_deref()
+        .and_then(normalize_optional_field);
+    let accent_color = body
+        .accent_color
+        .as_deref()
+        .and_then(normalize_hex_color)
+        .unwrap_or_else(|| "#ff9310".into());
+    let avatar_shape = body
+        .avatar_shape
+        .as_deref()
+        .and_then(normalize_optional_field);
     let role_json = role_overrides_json(&body.role_overrides);
 
     sqlx::query(
@@ -113,19 +167,21 @@ async fn create_bot(
         INSERT INTO bots (
             id, owner_principal_id, name, slug, instructions,
             default_model, chat_model, sub_agent_model, role_overrides_json,
-            accent_color, created_at
+            accent_color, avatar_shape, created_at
         )
-        VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, '#6366f1', ?)
+        VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
         "#,
     )
     .bind(entity_id_bytes(&id).as_slice())
     .bind(entity_id_bytes(&principal).as_slice())
-    .bind(&body.name)
+    .bind(name)
     .bind(&instructions)
     .bind(&chat_model)
     .bind(&chat_model)
-    .bind(&body.sub_agent_model)
+    .bind(&sub_agent_model)
     .bind(&role_json)
+    .bind(&accent_color)
+    .bind(&avatar_shape)
     .bind(now_unix())
     .execute(&state.pool)
     .await
@@ -158,33 +214,63 @@ async fn update_bot(
     }
 
     if let Some(name) = &body.name {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(axum::http::StatusCode::BAD_REQUEST);
+        }
         sqlx::query("UPDATE bots SET name = ? WHERE id = ?")
-            .bind(name)
+            .bind(trimmed)
             .bind(entity_id_bytes(&bot).as_slice())
             .execute(&state.pool)
             .await
             .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
     }
     if let Some(instructions) = &body.instructions {
+        let trimmed = instructions.trim();
+        if trimmed.is_empty() {
+            return Err(axum::http::StatusCode::BAD_REQUEST);
+        }
         sqlx::query("UPDATE bots SET instructions = ? WHERE id = ?")
-            .bind(instructions)
+            .bind(trimmed)
             .bind(entity_id_bytes(&bot).as_slice())
             .execute(&state.pool)
             .await
             .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
     }
     if let Some(chat_model) = &body.chat_model {
+        let value = normalize_optional_field(chat_model);
         sqlx::query("UPDATE bots SET chat_model = ?, default_model = ? WHERE id = ?")
-            .bind(chat_model)
-            .bind(chat_model)
+            .bind(&value)
+            .bind(&value)
             .bind(entity_id_bytes(&bot).as_slice())
             .execute(&state.pool)
             .await
             .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
     }
     if let Some(sub) = &body.sub_agent_model {
+        let value = normalize_optional_field(sub);
         sqlx::query("UPDATE bots SET sub_agent_model = ? WHERE id = ?")
-            .bind(sub)
+            .bind(&value)
+            .bind(entity_id_bytes(&bot).as_slice())
+            .execute(&state.pool)
+            .await
+            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    if let Some(color) = &body.accent_color {
+        let Some(hex) = normalize_hex_color(color) else {
+            return Err(axum::http::StatusCode::BAD_REQUEST);
+        };
+        sqlx::query("UPDATE bots SET accent_color = ? WHERE id = ?")
+            .bind(hex)
+            .bind(entity_id_bytes(&bot).as_slice())
+            .execute(&state.pool)
+            .await
+            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    if let Some(shape) = &body.avatar_shape {
+        let value = normalize_optional_field(shape);
+        sqlx::query("UPDATE bots SET avatar_shape = ? WHERE id = ?")
+            .bind(&value)
             .bind(entity_id_bytes(&bot).as_slice())
             .execute(&state.pool)
             .await
@@ -203,6 +289,31 @@ async fn update_bot(
     fetch_bot(&state, &auth, &bot_id).await
 }
 
+async fn archive_bot(
+    State(state): State<AppState>,
+    auth: AuthPrincipal,
+    Path(bot_id): Path<String>,
+) -> Result<axum::http::StatusCode, axum::http::StatusCode> {
+    let principal = parse_entity_id(&auth.principal_id)
+        .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
+    let bot = parse_entity_id(&bot_id).map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
+
+    let res = sqlx::query(
+        "UPDATE bots SET archived_at = ? WHERE id = ? AND owner_principal_id = ? AND archived_at IS NULL",
+    )
+    .bind(now_unix())
+    .bind(entity_id_bytes(&bot).as_slice())
+    .bind(entity_id_bytes(&principal).as_slice())
+    .execute(&state.pool)
+    .await
+    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if res.rows_affected() == 0 {
+        return Err(axum::http::StatusCode::NOT_FOUND);
+    }
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
 async fn fetch_bot(
     state: &AppState,
     auth: &AuthPrincipal,
@@ -214,7 +325,7 @@ async fn fetch_bot(
 
     let row = sqlx::query_as::<_, BotDbRow>(
         r#"
-        SELECT id, name, slug, instructions, default_model, chat_model, sub_agent_model, role_overrides_json, accent_color
+        SELECT id, name, slug, instructions, default_model, chat_model, sub_agent_model, role_overrides_json, accent_color, avatar_shape
         FROM bots
         WHERE id = ? AND owner_principal_id = ? AND archived_at IS NULL
         "#,
@@ -247,6 +358,7 @@ struct BotDbRow {
     sub_agent_model: Option<String>,
     role_overrides_json: Option<String>,
     accent_color: Option<String>,
+    avatar_shape: Option<String>,
 }
 
 impl BotDbRow {
@@ -266,6 +378,7 @@ impl BotDbRow {
             sub_agent_model: self.sub_agent_model,
             role_overrides,
             accent_color: self.accent_color,
+            avatar_shape: self.avatar_shape,
         })
     }
 }

@@ -57,6 +57,7 @@ pub fn error_event(message: &str) -> StreamEvent {
 pub fn into_ndjson_response(
     mut token_stream: BoxStream<'static, String>,
     full_reply_sink: tokio::sync::oneshot::Sender<String>,
+    persisted_rx: tokio::sync::oneshot::Receiver<()>,
     continuation_token: String,
 ) -> axum::response::Response {
     use axum::body::Body;
@@ -70,6 +71,7 @@ pub fn into_ndjson_response(
             yield Ok(ndjson_line(&text_delta(&delta)));
         }
         let _ = full_reply_sink.send(full);
+        let _ = persisted_rx.await;
         yield Ok(ndjson_line(&turn_completed(&continuation_token)));
     };
 
