@@ -1,91 +1,168 @@
-use gpui::{Hsla, Pixels, px, rgb};
+use gpui::{Hsla, Pixels, hsla, px, rgb, rgba};
 
-// Background layers
+// Dimensions in logical pixels, shared by the chat, composer and both panels.
+pub const GUTTER: f32 = 16.;
+pub const TOOLBAR_HEIGHT: f32 = 60.;
+pub const TOOL_BUTTON: f32 = 36.;
+pub const TOOL_ICON: f32 = 19.;
+pub const COMPOSER_HEIGHT: f32 = 44.;
+pub const COMPOSER_BOTTOM: f32 = 14.;
+pub const ROW_HEIGHT: f32 = 54.;
+pub const CHAT_TEXT: f32 = 15.;
+pub const CHAT_LINE: f32 = 22.;
+pub const LABEL: f32 = 14.;
+pub const CAPTION: f32 = 13.;
+
 pub fn app_bg() -> Hsla {
-    rgb(0x050505).into()
+    rgb(0x121212).into()
 }
 
 pub fn sidebar_bg() -> Hsla {
-    rgb(0x0a0a0a).into()
+    rgb(0x0e0e0e).into()
 }
 
 pub fn chat_bg() -> Hsla {
     rgb(0x121212).into()
 }
 
-pub fn panel_bg() -> Hsla {
-    rgb(0x141414).into()
+pub fn rail_bg() -> Hsla {
+    rgb(0x121212).into()
+}
+
+pub fn surface_card() -> Hsla {
+    rgb(0x202020).into()
+}
+
+pub fn surface_card_hover() -> Hsla {
+    rgb(0x292929).into()
+}
+
+pub fn surface_recessed() -> Hsla {
+    rgb(0x191919).into()
 }
 
 pub fn input_bg() -> Hsla {
-    rgb(0x1a1a1a).into()
+    rgb(0x202020).into()
 }
 
 pub fn elevated() -> Hsla {
-    rgb(0x1f1f1f).into()
+    rgb(0x303030).into()
 }
 
 pub fn hover_bg() -> Hsla {
-    rgb(0x222222).into()
-}
-
-pub fn selected_bg() -> Hsla {
-    rgb(0x2a2a2a).into()
-}
-
-// Text
-pub fn text_primary() -> Hsla {
-    rgb(0xf4f4f5).into()
-}
-
-pub fn text_secondary() -> Hsla {
-    rgb(0xa1a1aa).into()
-}
-
-pub fn text_muted() -> Hsla {
-    rgb(0x71717a).into()
-}
-
-// Brand / bubbles
-pub fn accent_primary() -> Hsla {
-    rgb(0x3b82f6).into()
-}
-
-pub fn user_bubble() -> Hsla {
-    rgb(0xea580c).into()
-}
-
-pub fn user_bubble_text() -> Hsla {
-    rgb(0xfff7ed).into()
-}
-
-pub fn assistant_bubble() -> Hsla {
-    rgb(0x1e1e1e).into()
-}
-
-pub fn composer_bar_bg() -> Hsla {
     rgb(0x1a1a1a).into()
 }
 
+pub fn hover_strong() -> Hsla {
+    rgb(0x343434).into()
+}
+
+pub fn selected_bg() -> Hsla {
+    rgb(0x202020).into()
+}
+
+pub fn control_icon() -> Hsla {
+    rgb(0xe4e4e4).into()
+}
+
+pub fn divider() -> Hsla {
+    rgb(0x202020).into()
+}
+
 pub fn border_subtle() -> Hsla {
-    rgb(0x27272a).into()
+    rgb(0x393939).into()
+}
+
+pub fn border_card() -> Hsla {
+    rgb(0x2d2d2d).into()
 }
 
 pub fn border_focus() -> Hsla {
-    rgb(0x52525b).into()
+    rgb(0x595959).into()
 }
 
-// Legacy aliases (line_input)
-#[allow(dead_code)]
-pub fn bg() -> Hsla {
-    app_bg()
+// Text — stronger readability hierarchy
+pub fn text_primary() -> Hsla {
+    rgb(0xf5f5f5).into()
 }
 
-#[allow(dead_code)]
-pub fn surface() -> Hsla {
-    panel_bg()
+pub fn text_secondary() -> Hsla {
+    rgb(0xafafaf).into()
 }
 
+pub fn text_muted() -> Hsla {
+    rgb(0x969696).into()
+}
+
+pub fn text_faint() -> Hsla {
+    rgb(0x808080).into()
+}
+
+// Chat bubbles & composer
+pub fn assistant_bubble() -> Hsla {
+    rgb(0x202020).into()
+}
+
+pub fn composer_bar_bg() -> Hsla {
+    rgb(0x202020).into()
+}
+
+pub fn composer_border() -> Hsla {
+    rgb(0x404040).into()
+}
+
+pub fn code_chip_bg() -> Hsla {
+    rgb(0x292929).into()
+}
+
+pub fn code_chip_text() -> Hsla {
+    rgb(0xc0c0c0).into()
+}
+
+pub fn code_block_bg() -> Hsla {
+    rgb(0x171717).into()
+}
+
+// Brand & status accents
+pub fn accent_primary() -> Hsla {
+    rgb(0xff9310).into()
+}
+
+pub fn user_bubble_text() -> Hsla {
+    rgb(0xfafafa).into()
+}
+
+pub fn pr_merged_purple() -> Hsla {
+    rgb(0xa78bfa).into()
+}
+
+pub fn pr_open_green() -> Hsla {
+    rgb(0x34d399).into()
+}
+
+pub fn unread_blue() -> Hsla {
+    rgb(0x6eafff).into()
+}
+
+pub fn switch_off_bg() -> Hsla {
+    rgb(0x343434).into()
+}
+
+pub fn thumb_white() -> Hsla {
+    rgb(0xf5f5f5).into()
+}
+
+// Palette for bots without a custom accent color (matching swatch hexes)
+const BOT_PALETTE_HEX: [&str; 6] = [
+    "#ff9310", // Orange
+    "#2086ff", // Blue
+    "#10c96f", // Green
+    "#ec3589", // Pink
+    "#11bca6", // Teal
+    "#9353f8", // Violet
+];
+
+/// Legacy aliases for `line_input`
 pub fn muted() -> Hsla {
     text_muted()
 }
@@ -98,93 +175,145 @@ pub fn on_surface() -> Hsla {
     text_primary()
 }
 
-// Spacing scale (px)
-#[allow(dead_code)]
-pub fn space_1() -> Pixels {
-    px(4.)
-}
-
-#[allow(dead_code)]
-pub fn space_2() -> Pixels {
-    px(8.)
-}
-
-#[allow(dead_code)]
-pub fn space_3() -> Pixels {
-    px(12.)
-}
-
-#[allow(dead_code)]
-pub fn space_4() -> Pixels {
-    px(16.)
-}
-
-#[allow(dead_code)]
-pub fn space_5() -> Pixels {
-    px(20.)
-}
-
-#[allow(dead_code)]
-pub fn space_6() -> Pixels {
-    px(24.)
-}
-
-#[allow(dead_code)]
-pub fn radius_sm() -> Pixels {
-    px(6.)
-}
+// ---------------------------------------------------------------------------
+// Radii
+// ---------------------------------------------------------------------------
 
 pub fn radius_md() -> Pixels {
-    px(8.)
+    px(10.)
 }
 
 pub fn radius_lg() -> Pixels {
     px(12.)
 }
 
-pub fn sidebar_width() -> Pixels {
-    px(300.)
+pub fn radius_card() -> Pixels {
+    px(14.)
 }
 
-pub fn right_rail_width() -> Pixels {
-    px(280.)
+pub fn radius_bubble() -> Pixels {
+    px(20.)
+}
+
+pub fn radius_user_bubble() -> Pixels {
+    px(20.)
 }
 
 pub fn pairing_card_width() -> Pixels {
-    px(420.)
+    px(400.)
 }
 
-/// Parse `#RRGGBB` bot accent from API; fallback indigo.
-pub fn bot_accent(hex: Option<&str>) -> Hsla {
-    let Some(raw) = hex else {
-        return rgb(0x6366f1).into();
-    };
+// ---------------------------------------------------------------------------
+// Surfaces & helpers
+// ---------------------------------------------------------------------------
+
+pub fn danger_bg() -> Hsla {
+    rgb(0x3f2222).into()
+}
+
+pub fn danger_text() -> Hsla {
+    rgb(0xf87171).into()
+}
+
+pub fn modal_backdrop() -> Hsla {
+    rgba(0x000000a8).into()
+}
+
+pub fn modal_bg() -> Hsla {
+    rgb(0x121212).into()
+}
+
+pub fn cover_color(accent: Hsla, brightness: f32) -> Hsla {
+    hsla(
+        accent.h,
+        accent.s,
+        accent.l.clamp(0.42, 0.64) * brightness,
+        1.,
+    )
+}
+
+pub fn popover_bg() -> Hsla {
+    rgb(0x202020).into()
+}
+
+pub fn parse_hex_color(raw: &str) -> Option<Hsla> {
     let h = raw.trim().trim_start_matches('#');
-    if h.len() != 6 {
-        return rgb(0x6366f1).into();
+    if h.len() != 6 || !h.is_ascii() {
+        return None;
     }
-    let parse = |s: &str| u8::from_str_radix(s, 16).ok();
-    let r = parse(&h[0..2]).unwrap_or(99);
-    let g = parse(&h[2..4]).unwrap_or(102);
-    let b = parse(&h[4..6]).unwrap_or(241);
-    rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)).into()
+    let r = u8::from_str_radix(&h[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&h[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&h[4..6], 16).ok()?;
+    Some(rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)).into())
+}
+
+pub fn relative_time(unix_ts: i64) -> String {
+    let now = chrono::Utc::now().timestamp();
+    let diff = (now - unix_ts).max(0);
+    if diff < 60 {
+        "just now".into()
+    } else if diff < 3600 {
+        format!("{}m ago", diff / 60)
+    } else if diff < 86400 {
+        format!("{}h ago", diff / 3600)
+    } else {
+        format!("{}d ago", diff / 86400)
+    }
+}
+
+pub fn accent_from_mode(bot_accent: Hsla, mode: crate::prefs::AccentMode) -> Hsla {
+    mode.override_hex()
+        .map(|hex| rgb(hex).into())
+        .unwrap_or(bot_accent)
+}
+
+pub fn bot_accent_hex_for_index(index: usize, hex: Option<&str>) -> String {
+    if let Some(raw) = hex {
+        let h = raw.trim().trim_start_matches('#');
+        if h.len() == 6 && !h.eq_ignore_ascii_case("6366f1") {
+            return format!("#{}", h.to_ascii_lowercase());
+        }
+    }
+    BOT_PALETTE_HEX[index % BOT_PALETTE_HEX.len()].to_string()
+}
+
+pub fn bot_accent_for_index(index: usize, hex: Option<&str>) -> Hsla {
+    let resolved = bot_accent_hex_for_index(index, hex);
+    parse_hex_color(&resolved).unwrap_or_else(accent_primary)
+}
+
+pub fn accent_surface(accent: Hsla) -> Hsla {
+    if accent.s < 0.08 {
+        return rgb(0x535353).into();
+    }
+    let l = (accent.l * 0.74).clamp(0.30, 0.45);
+    let s = (accent.s * 0.92).clamp(0.45, 0.92);
+    hsla(accent.h, s, l, 1.0)
+}
+
+pub fn accent_button(accent: Hsla) -> Hsla {
+    if accent.s < 0.08 {
+        return rgb(0x646464).into();
+    }
+    let l = (accent.l * 0.82).clamp(0.34, 0.50);
+    let s = accent.s.clamp(0.55, 0.98);
+    hsla(accent.h, s, l, 1.0)
+}
+
+pub fn accent_selection(accent: Hsla) -> Hsla {
+    hsla(accent.h, accent.s.min(0.9), 0.52, 0.28)
 }
 
 pub fn truncate_preview(text: &str, max_chars: usize) -> String {
-    let t = text.trim();
-    if t.is_empty() {
+    let single_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single_line.is_empty() {
         return String::new();
     }
-    if t.chars().count() <= max_chars {
-        return t.to_string();
+    if single_line.chars().count() <= max_chars {
+        return single_line;
     }
-    format!("{}…", t.chars().take(max_chars).collect::<String>())
-}
-
-pub fn bot_initials(name: &str) -> String {
-    name.split_whitespace()
-        .filter_map(|w| w.chars().next())
-        .take(2)
-        .collect::<String>()
-        .to_uppercase()
+    format!(
+        "{}…",
+        single_line.chars().take(max_chars).collect::<String>()
+    )
 }

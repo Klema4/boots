@@ -1,0 +1,221 @@
+use std::fs;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+pub const DEFAULT_SIDEBAR_WIDTH: f32 = 276.0;
+pub const MIN_SIDEBAR_WIDTH: f32 = 200.0;
+pub const MAX_SIDEBAR_WIDTH: f32 = 420.0;
+
+pub const DEFAULT_RIGHT_RAIL_WIDTH: f32 = 318.0;
+pub const MIN_RIGHT_RAIL_WIDTH: f32 = 228.0;
+pub const MAX_RIGHT_RAIL_WIDTH: f32 = 440.0;
+const MIN_CHAT_WIDTH: f32 = 390.0;
+
+/// Use saved panel widths whenever possible. A temporary resize of the window
+/// must not overwrite those preferences or push message actions out of view.
+pub struct PaneWidths {
+    pub sidebar: f32,
+    pub chat: f32,
+    pub rail: f32,
+}
+
+impl PaneWidths {
+    pub fn fit(window: f32, sidebar: f32, rail: f32) -> Self {
+        let rail_min = if rail > 0. { MIN_RIGHT_RAIL_WIDTH } else { 0. };
+        let dividers = if rail > 0. { 2. } else { 1. };
+        let panel_budget = window - dividers - MIN_CHAT_WIDTH;
+        let (sidebar, rail) = if sidebar + rail > panel_budget {
+            // Share the space above both minimums proportionally. Round only
+            // one side so the two panels never take a pixel from the chat.
+            let extra = sidebar + rail - MIN_SIDEBAR_WIDTH - rail_min;
+            let available = (panel_budget - MIN_SIDEBAR_WIDTH - rail_min).max(0.);
+            let share = (sidebar - MIN_SIDEBAR_WIDTH) / extra.max(1.);
+            let left = (available * share).round();
+            (MIN_SIDEBAR_WIDTH + left, rail_min + available - left)
+        } else {
+            (sidebar, rail)
+        };
+        Self {
+            sidebar,
+            rail,
+            chat: window - dividers - sidebar - rail,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum AccentMode {
+    #[default]
+    BotColor,
+    Orange,
+    Blue,
+    Green,
+    Pink,
+    Purple,
+}
+
+impl AccentMode {
+    pub const ALL: [AccentMode; 6] = [
+        AccentMode::BotColor,
+        AccentMode::Orange,
+        AccentMode::Blue,
+        AccentMode::Green,
+        AccentMode::Pink,
+        AccentMode::Purple,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AccentMode::BotColor => "Bot color",
+            AccentMode::Orange => "Orange",
+            AccentMode::Blue => "Blue",
+            AccentMode::Green => "Green",
+            AccentMode::Pink => "Pink",
+            AccentMode::Purple => "Purple",
+        }
+    }
+
+    pub fn override_hex(self) -> Option<u32> {
+        match self {
+            AccentMode::BotColor => None,
+            AccentMode::Orange => Some(0xff9310),
+            AccentMode::Blue => Some(0x2086ff),
+            AccentMode::Green => Some(0x11c973),
+            AccentMode::Pink => Some(0xec3589),
+            AccentMode::Purple => Some(0xa855f7),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedPrompt {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiPrefs {
+    pub sidebar_width: f32,
+    pub right_rail_width: f32,
+    pub right_rail_open: bool,
+    pub accent_mode: AccentMode,
+    pub send_with_cmd_enter: bool,
+    pub compact_messages: bool,
+    pub display_name: String,
+    pub pinned_bot_ids: Vec<String>,
+    pub saved_prompts: Vec<SavedPrompt>,
+}
+
+impl Default for UiPrefs {
+    fn default() -> Self {
+        Self {
+            sidebar_width: DEFAULT_SIDEBAR_WIDTH,
+            right_rail_width: DEFAULT_RIGHT_RAIL_WIDTH,
+            right_rail_open: true,
+            accent_mode: AccentMode::BotColor,
+            send_with_cmd_enter: false,
+            compact_messages: false,
+            display_name: "You".into(),
+            pinned_bot_ids: Vec::new(),
+            saved_prompts: vec![
+                SavedPrompt {
+                    id: "p-summary".into(),
+                    title: "Summarize status".into(),
+                    body: "Summarize the current status and next priorities.".into(),
+                },
+                SavedPrompt {
+                    id: "p-review".into(),
+                    title: "Review changes".into(),
+                    body: "Review the latest changes and highlight any risks or bugs.".into(),
+                },
+                SavedPrompt {
+                    id: "p-notes".into(),
+                    title: "Draft release notes".into(),
+                    body: "Draft concise release notes for our recent updates.".into(),
+                },
+            ],
+        }
+    }
+}
+
+impl UiPrefs {
+    pub fn default_path() -> PathBuf {
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home)
+                .join(".config")
+                .join("boots")
+                .join("ui_prefs.json");
+        }
+        PathBuf::from("./data/ui_prefs.json")
+    }
+
+    pub fn load() -> Self {
+        let path = Self::default_path();
+        let Ok(raw) = fs::read_to_string(path) else {
+            return Self::default();
+        };
+        let mut prefs: Self = serde_json::from_str(&raw).unwrap_or_default();
+        prefs.sidebar_width = prefs
+            .sidebar_width
+            .clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
+        prefs.right_rail_width = prefs
+            .right_rail_width
+            .clamp(MIN_RIGHT_RAIL_WIDTH, MAX_RIGHT_RAIL_WIDTH);
+        if prefs.display_name.trim().is_empty() {
+            prefs.display_name = "You".into();
+        }
+        prefs
+    }
+
+    pub fn save(&self) {
+        let path = Self::default_path();
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(self) {
+            let _ = fs::write(path, json);
+        }
+    }
+
+    pub fn user_initials(&self) -> String {
+        let initials: String = self
+            .display_name
+            .split_whitespace()
+            .filter_map(|w| w.chars().next())
+            .take(2)
+            .collect::<String>()
+            .to_uppercase();
+        if initials.is_empty() {
+            "U".into()
+        } else {
+            initials
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_requested_widths_when_there_is_room() {
+        let panes = PaneWidths::fit(1140., DEFAULT_SIDEBAR_WIDTH, DEFAULT_RIGHT_RAIL_WIDTH);
+        assert_eq!((panes.sidebar, panes.chat, panes.rail), (276., 544., 318.));
+        let closed = PaneWidths::fit(820., MAX_SIDEBAR_WIDTH, 0.);
+        assert_eq!((closed.sidebar, closed.chat, closed.rail), (420., 399., 0.));
+    }
+
+    #[test]
+    fn shrinking_the_window_preserves_the_chat_and_both_panel_minimums() {
+        for width in 820..=1280 {
+            let panes = PaneWidths::fit(width as f32, MAX_SIDEBAR_WIDTH, MAX_RIGHT_RAIL_WIDTH);
+            assert!(panes.sidebar >= MIN_SIDEBAR_WIDTH);
+            assert!(panes.rail >= MIN_RIGHT_RAIL_WIDTH);
+            assert!(panes.chat >= MIN_CHAT_WIDTH);
+            assert_eq!(panes.sidebar + panes.chat + panes.rail + 2., width as f32);
+        }
+    }
+}

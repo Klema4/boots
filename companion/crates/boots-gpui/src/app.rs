@@ -1,101 +1,390 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
 use anyhow::Context as _;
-use boots_client::{Bot, BootsClient, ModelSettingsView, StreamItem};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use boots_client::{
+    BootsClient, Bot, CreateBotRequest, MessageImage, ModelSettingsView, SessionSummary,
+    StreamItem, UpdateBotRequest,
+};
 use boots_credentials::StoredCredentials;
 use gpui::{
-    App, Bounds, Context, Entity, IntoElement, KeyBinding, SharedString, StatefulInteractiveElement,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
+    App, Bounds, ClipboardItem, Context, CursorStyle, Entity, ExternalPaths, FocusHandle,
+    Focusable, FontWeight, Image, ImageFormat, IntoElement, KeyBinding, MouseButton,
+    MouseMoveEvent, MouseUpEvent, PathPromptOptions, ScrollHandle, SharedString,
+    StatefulInteractiveElement, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div,
+    point, prelude::*, px, size,
 };
 use gpui_platform::application;
 
+use crate::avatars::{Avatar, AvatarMotion, BOT_COLOR_SWATCHES, BlobShape};
+use crate::icons;
 use crate::line_input::{self, LineInput};
+use crate::prefs::{
+    DEFAULT_RIGHT_RAIL_WIDTH, DEFAULT_SIDEBAR_WIDTH, MAX_RIGHT_RAIL_WIDTH, MAX_SIDEBAR_WIDTH,
+    MIN_RIGHT_RAIL_WIDTH, MIN_SIDEBAR_WIDTH, PaneWidths, SavedPrompt, UiPrefs,
+};
 use crate::runtime;
 use crate::theme;
 use crate::widgets::{
-    activity_row, bot_list_row, chat_bubble, chat_header, composer_bar, ghost_button,
-    pinned_bot_circle, primary_button, profile_footer, rail_header, rail_tabs, sidebar_toolbar,
+    AttachedFile, AttachmentKind, ChatImage, MessageRow, active_bot_status_card, bot_list_row,
+    chat_message_row, compact_button, composer_bar, composer_plus_menu, composer_prompts_popover,
+    context_divider, empty_chat_hero, fade_bottom, fade_top, floating_chat_header, floating_toast,
+    library_prompt_card, panel, pinned_bot_tile, pinned_hover_popover, primary_button,
+    profile_footer, profile_popover_menu, rail_action_row, rail_card, rail_kv_row,
+    rail_section_header, rail_segmented_tabs, resize_handle, right_rail_top_bar, session_row,
+    sidebar_search_input, sidebar_section_label, sidebar_top_bar,
 };
 
-actions!(boots_app, [FormTab, FormTabPrev, SendMessage, PairSubmit]);
+const MAX_IMAGES_PER_MESSAGE: usize = 4;
+const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+const PLACEHOLDER_IMAGE_TEXT: &str = "[Image]";
+
+fn detect_image_format(bytes: &[u8]) -> Option<ImageFormat> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some(ImageFormat::Png)
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some(ImageFormat::Jpeg)
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some(ImageFormat::Gif)
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some(ImageFormat::Webp)
+    } else {
+        None
+    }
+}
+
+fn is_image_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "gif"
+            )
+        })
+}
+
+fn build_image_attachment(name: String, format: ImageFormat, bytes: Vec<u8>) -> AttachedFile {
+    let data_base64 = BASE64.encode(&bytes);
+    let preview = Arc::new(Image::from_bytes(format, bytes));
+    AttachedFile {
+        name,
+        kind: AttachmentKind::Image {
+            mime_type: format.mime_type().to_string(),
+            data_base64,
+            preview,
+        },
+    }
+}
+
+fn chat_images_from_records(records: Vec<MessageImage>) -> Vec<ChatImage> {
+    records
+        .into_iter()
+        .filter_map(|rec| {
+            let format = ImageFormat::from_mime_type(&rec.mime_type)?;
+            let bytes = BASE64.decode(rec.data_base64.as_bytes()).ok()?;
+            Some(ChatImage {
+                preview: Arc::new(Image::from_bytes(format, bytes)),
+            })
+        })
+        .collect()
+}
+
+actions!(
+    boots_app,
+    [
+        FormTab,
+        FormTabPrev,
+        SendMessage,
+        SendMessageCmd,
+        PairSubmit,
+        CancelOverlay
+    ]
+);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Screen {
+pub(crate) enum Screen {
     Pairing,
     Main,
-    Settings,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RightRailTab {
-    Activity,
+pub(crate) enum RightRailTab {
+    Sessions,
     Library,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Role {
+pub(crate) enum BotProfileTab {
+    Settings,
+    Knowledge,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SettingsTab {
+    General,
+    Account,
+    Models,
+    Bot,
+    Usage,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Overlay {
+    None,
+    CreateBot,
+    Settings(SettingsTab),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Role {
     User,
     Assistant,
 }
 
 #[derive(Clone)]
-struct ChatLine {
-    role: Role,
-    text: String,
+pub(crate) struct ChatLine {
+    pub(crate) seq: Option<i64>,
+    pub(crate) role: Role,
+    pub(crate) text: String,
+    pub(crate) images: Vec<ChatImage>,
+    pub(crate) reactions: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResizeSide {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ResizeDrag {
+    pub(crate) side: ResizeSide,
+    pub(crate) start_x: f32,
+    pub(crate) start_width: f32,
 }
 
 pub struct BootsApp {
-    screen: Screen,
-    creds: Option<StoredCredentials>,
-    url_field: Entity<LineInput>,
-    code_field: Entity<LineInput>,
-    composer_field: Entity<LineInput>,
-    settings_chat_field: Entity<LineInput>,
-    status_line: SharedString,
-    bots: Vec<Bot>,
-    selected_bot_id: Option<String>,
-    session_id: Option<String>,
-    continuation_token: Option<String>,
-    messages: Vec<ChatLine>,
-    streaming: bool,
-    settings_view: Option<ModelSettingsView>,
-    right_rail_tab: RightRailTab,
+    pub(crate) screen: Screen,
+    pub(crate) creds: Option<StoredCredentials>,
+    pub(crate) prefs: UiPrefs,
+
+    // Inputs
+    pub(crate) url_field: Entity<LineInput>,
+    pub(crate) code_field: Entity<LineInput>,
+    pub(crate) composer_field: Entity<LineInput>,
+    pub(crate) search_field: Entity<LineInput>,
+    pub(crate) display_name_field: Entity<LineInput>,
+    pub(crate) settings_chat_field: Entity<LineInput>,
+    pub(crate) settings_sub_field: Entity<LineInput>,
+
+    // Create bot modal fields
+    pub(crate) create_name_field: Entity<LineInput>,
+    pub(crate) create_instructions_field: Entity<LineInput>,
+    pub(crate) create_shape: BlobShape,
+    pub(crate) create_color_hex: &'static str,
+    pub(crate) creating_bot: bool,
+
+    // Active bot editor fields (shared by Bot Profile & Settings -> Bot)
+    pub(crate) edit_name_field: Entity<LineInput>,
+    pub(crate) edit_instructions_field: Entity<LineInput>,
+    pub(crate) edit_chat_model_field: Entity<LineInput>,
+    pub(crate) edit_sub_model_field: Entity<LineInput>,
+    pub(crate) edit_shape: BlobShape,
+    pub(crate) edit_color_hex: String,
+    pub(crate) saving_bot: bool,
+    pub(crate) confirm_archive_bot_id: Option<String>,
+
+    // Library new-prompt form
+    pub(crate) adding_prompt: bool,
+    pub(crate) prompt_title_field: Entity<LineInput>,
+    pub(crate) prompt_body_field: Entity<LineInput>,
+
+    // Core data
+    pub(crate) status_line: SharedString,
+    pub(crate) health_status: Option<SharedString>,
+    pub(crate) toast_message: Option<SharedString>,
+    pub(crate) toast_seq: u64,
+    pub(crate) bots: Vec<Bot>,
+    pub(crate) sessions: Vec<SessionSummary>,
+    pub(crate) all_sessions_count: usize,
+    pub(crate) selected_bot_id: Option<String>,
+    pub(crate) session_id: Option<String>,
+    pub(crate) continuation_token: Option<String>,
+    pub(crate) messages: Vec<ChatLine>,
+    pub(crate) streaming: bool,
+    pub(crate) settings_view: Option<ModelSettingsView>,
+
+    // UI chrome state
+    pub(crate) right_rail_tab: RightRailTab,
+    pub(crate) bot_profile_open: bool,
+    pub(crate) bot_profile_tab: BotProfileTab,
+    pub(crate) overlay: Overlay,
+    pub(crate) profile_menu_open: bool,
+    pub(crate) composer_plus_open: bool,
+    pub(crate) composer_prompts_open: bool,
+    pub(crate) reply_preview: Option<String>,
+    pub(crate) attachments: Vec<AttachedFile>,
+    pub(crate) react_menu_idx: Option<usize>,
+    pub(crate) more_menu_idx: Option<usize>,
+    pub(crate) speech_child: Option<(usize, std::process::Child)>,
+    pub(crate) search_open: bool,
+    pub(crate) show_all_sessions: bool,
+    pub(crate) hovered_pinned_bot_id: Option<String>,
+    pub(crate) resize_drag: Option<ResizeDrag>,
+    pub(crate) chat_scroll: ScrollHandle,
+    pub(crate) settings_focus: FocusHandle,
+    pub(crate) last_session_by_bot: std::collections::HashMap<String, String>,
+    session_request_seq: u64,
+    shape_patch_seq: u64,
+    color_patch_seq: u64,
 }
 
 impl BootsApp {
     fn new(cx: &mut Context<Self>) -> Self {
         let creds = boots_pairing::load_paired().ok().flatten();
         let paired = creds.is_some();
-        let screen = if paired { Screen::Main } else { Screen::Pairing };
+        let prefs = UiPrefs::load();
+
+        let weak_self = cx.weak_entity();
+        let composer_field = cx.new(|cx| {
+            let mut input = LineInput::composer("Message", cx);
+            input.set_on_paste_image(move |image, _, cx| {
+                let _ = weak_self.update(cx, |app, cx| {
+                    app.attach_pasted_image(image, cx);
+                });
+            });
+            input
+        });
+        let search_field = cx.new(|cx| LineInput::search("Search bots…", cx));
+        let create_name_field = cx.new(|cx| LineInput::new("", "Name your Bot", cx));
+        let create_instructions_field =
+            cx.new(|cx| LineInput::new("", "How should this bot help?", cx));
+        let display_name_field =
+            cx.new(|cx| LineInput::new(prefs.display_name.clone(), "Your name", cx));
+
+        cx.observe(&composer_field, |_, _, cx| cx.notify()).detach();
+        cx.observe(&search_field, |_, _, cx| cx.notify()).detach();
+        cx.observe(&create_name_field, |_, _, cx| cx.notify())
+            .detach();
+
         let mut app = Self {
-            screen,
+            screen: if paired {
+                Screen::Main
+            } else {
+                Screen::Pairing
+            },
             creds,
+            prefs,
             url_field: cx.new(|cx| {
-                LineInput::new(
-                    "http://127.0.0.1:8080",
-                    "https://your-server.example",
-                    cx,
-                )
+                LineInput::new("http://127.0.0.1:8080", "https://your-server.example", cx)
             }),
             code_field: cx.new(LineInput::pairing_code),
-            composer_field: cx.new(|cx| LineInput::composer("Message", cx)),
-            settings_chat_field: cx.new(|cx| LineInput::new("", "Global chat model", cx)),
+            composer_field,
+            search_field,
+            display_name_field,
+            settings_chat_field: cx.new(|cx| LineInput::new("", "e.g. openai/gpt-4.1", cx)),
+            settings_sub_field: cx.new(|cx| LineInput::new("", "Use default", cx)),
+            create_name_field,
+            create_instructions_field,
+            create_shape: BlobShape::Drop,
+            create_color_hex: BOT_COLOR_SWATCHES[2],
+            creating_bot: false,
+            edit_name_field: cx.new(|cx| LineInput::new("", "Bot name", cx)),
+            edit_instructions_field: cx.new(|cx| LineInput::new("", "Instructions", cx)),
+            edit_chat_model_field: cx.new(|cx| LineInput::new("", "Use default", cx)),
+            edit_sub_model_field: cx.new(|cx| LineInput::new("", "Use default", cx)),
+            edit_shape: BlobShape::Hexagon,
+            edit_color_hex: "#ff9310".into(),
+            saving_bot: false,
+            confirm_archive_bot_id: None,
+            adding_prompt: false,
+            prompt_title_field: cx.new(|cx| LineInput::new("", "Short title", cx)),
+            prompt_body_field: cx.new(|cx| LineInput::new("", "Prompt text to insert", cx)),
             status_line: if paired {
-                "Loading bots…".into()
+                "Loading…".into()
             } else {
-                "Enter your server URL and the 6-character pairing code from setup.".into()
+                "Enter your server address and 6-character code.".into()
             },
+            health_status: None,
+            toast_message: None,
+            toast_seq: 0,
             bots: Vec::new(),
+            sessions: Vec::new(),
+            all_sessions_count: 0,
             selected_bot_id: None,
             session_id: None,
             continuation_token: None,
             messages: Vec::new(),
             streaming: false,
             settings_view: None,
-            right_rail_tab: RightRailTab::Activity,
+            right_rail_tab: RightRailTab::Sessions,
+            bot_profile_open: false,
+            bot_profile_tab: BotProfileTab::Settings,
+            overlay: Overlay::None,
+            profile_menu_open: false,
+            composer_plus_open: false,
+            composer_prompts_open: false,
+            reply_preview: None,
+            attachments: Vec::new(),
+            react_menu_idx: None,
+            more_menu_idx: None,
+            speech_child: None,
+            search_open: false,
+            show_all_sessions: false,
+            hovered_pinned_bot_id: None,
+            resize_drag: None,
+            chat_scroll: ScrollHandle::new(),
+            settings_focus: cx.focus_handle(),
+            last_session_by_bot: std::collections::HashMap::new(),
+            session_request_seq: 0,
+            shape_patch_seq: 0,
+            color_patch_seq: 0,
         };
+
         if app.creds.is_some() {
             app.start_load_bots(cx);
+            app.fetch_model_settings(cx);
         }
         app
+    }
+
+    pub(crate) fn show_toast(&mut self, msg: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.toast_seq = self.toast_seq.wrapping_add(1);
+        let seq = self.toast_seq;
+        self.toast_message = Some(msg.into());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(2400))
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if app.toast_seq == seq {
+                    app.toast_message = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn client(&self) -> anyhow::Result<BootsClient> {
+        let creds = self.creds.as_ref().context("not paired")?;
+        Ok(BootsClient::new(&creds.base_url).with_token(&creds.device_token))
+    }
+
+    pub(crate) fn server_host(&self) -> String {
+        self.creds
+            .as_ref()
+            .map(|c| {
+                c.base_url
+                    .trim_start_matches("https://")
+                    .trim_start_matches("http://")
+                    .to_string()
+            })
+            .unwrap_or_else(|| "Not connected".into())
     }
 
     fn on_form_tab(&mut self, _: &FormTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -106,35 +395,533 @@ impl BootsApp {
         window.focus_prev(cx);
     }
 
-    fn client(&self) -> anyhow::Result<BootsClient> {
-        let creds = self.creds.as_ref().context("not paired")?;
-        Ok(BootsClient::new(&creds.base_url).with_token(&creds.device_token))
+    fn on_escape(&mut self, _: &CancelOverlay, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.overlay != Overlay::None {
+            self.overlay = Overlay::None;
+            self.confirm_archive_bot_id = None;
+            cx.notify();
+        } else if self.react_menu_idx.take().is_some() || self.more_menu_idx.take().is_some() {
+            cx.notify();
+        } else if self.profile_menu_open {
+            self.profile_menu_open = false;
+            cx.notify();
+        } else if self.composer_plus_open || self.composer_prompts_open {
+            self.composer_plus_open = false;
+            self.composer_prompts_open = false;
+            cx.notify();
+        } else if self.reply_preview.take().is_some() {
+            self.sync_composer_theme(cx);
+            cx.notify();
+        } else if self.bot_profile_open {
+            self.bot_profile_open = false;
+            self.confirm_archive_bot_id = None;
+            cx.notify();
+        } else if self.search_open {
+            self.search_open = false;
+            self.search_field.update(cx, |f, cx| f.clear(cx));
+            cx.notify();
+        } else if self.speech_child.is_some() {
+            self.stop_speaking();
+            cx.notify();
+        }
     }
 
-    fn start_load_bots(&mut self, cx: &mut Context<Self>) {
+    fn stop_speaking(&mut self) {
+        if let Some((_, mut child)) = self.speech_child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    fn toggle_speak_message(&mut self, idx: usize, text: &str, cx: &mut Context<Self>) {
+        self.more_menu_idx = None;
+        if let Some((active_idx, mut child)) = self.speech_child.take() {
+            let still_running = child.try_wait().ok().flatten().is_none();
+            let _ = child.kill();
+            let _ = child.wait();
+            if active_idx == idx && still_running {
+                self.show_toast("Stopped reading", cx);
+                cx.notify();
+                return;
+            }
+        }
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        match std::process::Command::new("/usr/bin/say")
+            .arg(trimmed)
+            .spawn()
+        {
+            Ok(child) => {
+                self.speech_child = Some((idx, child));
+                self.show_toast("Reading aloud…", cx);
+            }
+            Err(e) => {
+                self.show_toast(format!("Speech unavailable: {e}"), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn toggle_message_reaction(&mut self, idx: usize, emoji: &'static str, cx: &mut Context<Self>) {
+        self.react_menu_idx = None;
+        let Some(session_id) = self.session_id.clone() else {
+            return;
+        };
+        let Some(line) = self.messages.get_mut(idx) else {
+            return;
+        };
+        let Some(seq) = line.seq else {
+            self.show_toast("Message is still saving…", cx);
+            cx.notify();
+            return;
+        };
+        // Optimistic toggle
+        if let Some(pos) = line.reactions.iter().position(|r| r == emoji) {
+            line.reactions.remove(pos);
+        } else {
+            line.reactions.push(emoji.to_string());
+        }
+        cx.notify();
+
+        let Ok(client) = self.client() else {
+            return;
+        };
+        let emoji_str = emoji.to_string();
+        cx.spawn(async move |this, cx| {
+            match runtime::block_on(client.toggle_reaction(&session_id, seq, &emoji_str)) {
+                Ok(resp) => {
+                    let _ = this.update(cx, |app, cx| {
+                        if let Some(target) =
+                            app.messages.iter_mut().find(|m| m.seq == Some(resp.seq))
+                        {
+                            target.reactions = resp.reactions;
+                            cx.notify();
+                        }
+                    });
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.show_toast(format!("Reaction failed: {e}"), cx);
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn attach_pasted_image(&mut self, image: Image, cx: &mut Context<Self>) {
+        if !matches!(
+            image.format,
+            ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Webp | ImageFormat::Gif
+        ) {
+            self.show_toast("Unsupported image format", cx);
+            return;
+        }
+        let current_images = self
+            .attachments
+            .iter()
+            .filter(|a| matches!(a.kind, AttachmentKind::Image { .. }))
+            .count();
+        if current_images >= MAX_IMAGES_PER_MESSAGE {
+            self.show_toast(
+                format!("Up to {MAX_IMAGES_PER_MESSAGE} images per message"),
+                cx,
+            );
+            return;
+        }
+        if image.bytes.len() > MAX_IMAGE_BYTES {
+            self.show_toast("Image is too large (max 5 MB)", cx);
+            return;
+        }
+        let name = format!("image-{}.{}", current_images + 1, image.format.extension());
+        self.attachments
+            .push(build_image_attachment(name, image.format, image.bytes));
+        self.show_toast("Image attached", cx);
+        cx.notify();
+    }
+
+    fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let existing_images = self
+            .attachments
+            .iter()
+            .filter(|a| matches!(a.kind, AttachmentKind::Image { .. }))
+            .count();
+        cx.spawn(async move |this, cx| {
+            let mut added = Vec::new();
+            let mut image_count = existing_images;
+            let mut skipped_notice: Option<&'static str> = None;
+            for path in paths.into_iter().take(5) {
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("file")
+                    .to_string();
+                let Ok(bytes) = std::fs::read(&path) else {
+                    continue;
+                };
+                if let Some(format) = detect_image_format(&bytes) {
+                    if image_count >= MAX_IMAGES_PER_MESSAGE {
+                        skipped_notice = Some("Up to 4 images per message");
+                        continue;
+                    }
+                    if bytes.len() > MAX_IMAGE_BYTES {
+                        skipped_notice = Some("Image skipped (max 5 MB)");
+                        continue;
+                    }
+                    image_count += 1;
+                    added.push(build_image_attachment(name, format, bytes));
+                } else if is_image_extension(&path) {
+                    skipped_notice = Some("Unsupported or invalid image file");
+                } else {
+                    let clipped = if bytes.len() > 65_536 {
+                        &bytes[..65_536]
+                    } else {
+                        &bytes
+                    };
+                    let content = String::from_utf8_lossy(clipped).to_string();
+                    added.push(AttachedFile {
+                        name,
+                        kind: AttachmentKind::Text { content },
+                    });
+                }
+            }
+            if !added.is_empty() || skipped_notice.is_some() {
+                let count = added.len();
+                let added_images = added
+                    .iter()
+                    .filter(|a| matches!(a.kind, AttachmentKind::Image { .. }))
+                    .count();
+                let _ = this.update(cx, |app, cx| {
+                    app.attachments.extend(added);
+                    if count > 0 {
+                        let msg = if added_images == count {
+                            format!(
+                                "Attached {count} image{}",
+                                if count == 1 { "" } else { "s" }
+                            )
+                        } else {
+                            format!("Attached {count} file{}", if count == 1 { "" } else { "s" })
+                        };
+                        app.show_toast(msg, cx);
+                    } else if let Some(notice) = skipped_notice {
+                        app.show_toast(notice, cx);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn prompt_attach_files(&mut self, cx: &mut Context<Self>) {
+        self.composer_plus_open = false;
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Attach images or files".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |app, cx| {
+                app.attach_paths(paths, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn on_root_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.resize_drag else {
+            return;
+        };
+        let dx = event.position.x.as_f32() - drag.start_x;
+        match drag.side {
+            ResizeSide::Left => {
+                self.prefs.sidebar_width =
+                    (drag.start_width + dx).clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
+            }
+            ResizeSide::Right => {
+                self.prefs.right_rail_width =
+                    (drag.start_width - dx).clamp(MIN_RIGHT_RAIL_WIDTH, MAX_RIGHT_RAIL_WIDTH);
+            }
+        }
+        cx.notify();
+    }
+
+    fn on_root_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.resize_drag.take().is_some() {
+            self.prefs.save();
+            cx.notify();
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Backend loaders & actions
+    // -----------------------------------------------------------------------
+
+    pub(crate) fn start_load_bots(&mut self, cx: &mut Context<Self>) {
         let Ok(client) = self.client() else {
             return;
         };
         cx.spawn(async move |this, cx| {
-            match runtime::block_on(client.list_bots()) {
+            let bots_res = runtime::block_on(client.list_bots());
+            let all_sessions_len = runtime::block_on(client.list_sessions(None))
+                .map(|v| v.len())
+                .unwrap_or(0);
+            match bots_res {
                 Ok(bots) => {
                     let _ = this.update(cx, |app, cx| {
                         app.bots = bots;
-                        if app.selected_bot_id.is_none() {
+                        app.all_sessions_count = all_sessions_len;
+                        let valid = app
+                            .selected_bot_id
+                            .as_deref()
+                            .is_some_and(|id| app.bots.iter().any(|b| b.id == id));
+                        if !valid {
                             app.selected_bot_id = app.bots.first().map(|b| b.id.clone());
                         }
-                        app.status_line = "Select a bot and send a message.".into();
+                        app.status_line = "Ready.".into();
+                        app.sync_edit_fields_from_selected_bot(cx);
+                        app.sync_composer_theme(cx);
                         if let Some(id) = app.selected_bot_id.clone() {
-                            app.open_session_for_bot(&id, cx);
+                            app.load_sessions_for_bot(&id, app.session_id.is_none(), cx);
                         }
-                        app.update_composer_placeholder(cx);
                         cx.notify();
                     });
                 }
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
                         app.status_line = format!("Failed to load bots: {e}").into();
+                        app.show_toast(format!("Failed to load bots: {e}"), cx);
                         cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn load_sessions_for_bot(
+        &mut self,
+        bot_id: &str,
+        auto_open_latest: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(client) = self.client() else {
+            return;
+        };
+        let bot_id = bot_id.to_string();
+        let req_seq = self.session_request_seq;
+        cx.spawn(async move |this, cx| {
+            match runtime::block_on(client.list_sessions(Some(&bot_id))) {
+                Ok(sessions) => {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.selected_bot_id.as_deref() != Some(bot_id.as_str()) {
+                            return;
+                        }
+                        if auto_open_latest && app.session_request_seq != req_seq {
+                            return;
+                        }
+                        let remembered_id = app
+                            .last_session_by_bot
+                            .get(&bot_id)
+                            .filter(|rid| sessions.iter().any(|s| &s.id == *rid))
+                            .cloned();
+                        let latest_non_empty = sessions
+                            .iter()
+                            .find(|s| s.message_count > 0)
+                            .map(|s| s.id.clone());
+                        let fallback_id = sessions.first().map(|s| s.id.clone());
+                        let target_id = remembered_id.or(latest_non_empty).or(fallback_id);
+                        app.sessions = sessions;
+                        if auto_open_latest {
+                            if let Some(sid) = target_id {
+                                app.open_existing_session(&sid, cx);
+                            } else {
+                                app.create_new_session_for_bot(&bot_id, cx);
+                            }
+                        }
+                        cx.notify();
+                    });
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.selected_bot_id.as_deref() != Some(bot_id.as_str()) {
+                            return;
+                        }
+                        if auto_open_latest && app.session_request_seq != req_seq {
+                            return;
+                        }
+                        app.status_line = format!("Failed to load chats: {e}").into();
+                        app.show_toast(format!("Failed to load chats: {e}"), cx);
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn open_existing_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if self.streaming {
+            self.show_toast("Wait for current reply to finish", cx);
+            return;
+        }
+        let Ok(client) = self.client() else {
+            return;
+        };
+        self.session_request_seq = self.session_request_seq.wrapping_add(1);
+        let req_seq = self.session_request_seq;
+        let expected_bot_id = self.selected_bot_id.clone();
+        let sid = session_id.to_string();
+        cx.spawn(
+            async move |this, cx| match runtime::block_on(client.list_messages(&sid)) {
+                Ok(resp) => {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.session_request_seq != req_seq
+                            || app.selected_bot_id != expected_bot_id
+                        {
+                            return;
+                        }
+                        if let Some(bid) = expected_bot_id {
+                            app.last_session_by_bot.insert(bid, resp.session_id.clone());
+                        }
+                        app.session_id = Some(resp.session_id);
+                        app.continuation_token = Some(resp.continuation_token);
+                        app.messages = resp
+                            .messages
+                            .into_iter()
+                            .filter(|m| m.role == "user" || m.role == "assistant")
+                            .map(|m| ChatLine {
+                                seq: Some(m.seq),
+                                role: if m.role == "user" {
+                                    Role::User
+                                } else {
+                                    Role::Assistant
+                                },
+                                text: m.content,
+                                images: chat_images_from_records(m.images),
+                                reactions: m.reactions,
+                            })
+                            .collect();
+                        app.react_menu_idx = None;
+                        app.more_menu_idx = None;
+                        app.reply_preview = None;
+                        app.bot_profile_open = false;
+                        app.status_line = "Ready.".into();
+                        app.chat_scroll.scroll_to_bottom();
+                        cx.notify();
+                    });
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.session_request_seq != req_seq
+                            || app.selected_bot_id != expected_bot_id
+                        {
+                            return;
+                        }
+                        app.show_toast(format!("Failed to load messages: {e}"), cx);
+                    });
+                }
+            },
+        )
+        .detach();
+    }
+
+    pub(crate) fn create_new_session_for_bot(&mut self, bot_id: &str, cx: &mut Context<Self>) {
+        if self.streaming {
+            self.show_toast("Wait for current reply to finish", cx);
+            return;
+        }
+        let Ok(client) = self.client() else {
+            return;
+        };
+        self.session_request_seq = self.session_request_seq.wrapping_add(1);
+        let req_seq = self.session_request_seq;
+        let bot_id = bot_id.to_string();
+        cx.spawn(
+            async move |this, cx| match runtime::block_on(client.create_session(&bot_id)) {
+                Ok(session) => {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.session_request_seq != req_seq
+                            || app.selected_bot_id.as_deref() != Some(bot_id.as_str())
+                        {
+                            return;
+                        }
+                        app.last_session_by_bot
+                            .insert(bot_id.clone(), session.session_id.clone());
+                        app.session_id = Some(session.session_id.clone());
+                        app.continuation_token = Some(session.continuation_token.clone());
+                        app.messages.clear();
+                        app.bot_profile_open = false;
+                        app.status_line = "Ready.".into();
+                        app.load_sessions_for_bot(&bot_id, false, cx);
+                        app.all_sessions_count = app.all_sessions_count.saturating_add(1);
+                        cx.notify();
+                    });
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.session_request_seq != req_seq
+                            || app.selected_bot_id.as_deref() != Some(bot_id.as_str())
+                        {
+                            return;
+                        }
+                        app.status_line = format!("Session error: {e}").into();
+                        app.show_toast(format!("Session error: {e}"), cx);
+                        cx.notify();
+                    });
+                }
+            },
+        )
+        .detach();
+    }
+
+    pub(crate) fn delete_session_by_id(&mut self, session_id: String, cx: &mut Context<Self>) {
+        let Ok(client) = self.client() else {
+            return;
+        };
+        let was_active = self.session_id.as_deref() == Some(session_id.as_str());
+        cx.spawn(async move |this, cx| {
+            match runtime::block_on(client.delete_session(&session_id)) {
+                Ok(()) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.sessions.retain(|s| s.id != session_id);
+                        app.last_session_by_bot.retain(|_, v| v != &session_id);
+                        app.all_sessions_count = app.all_sessions_count.saturating_sub(1);
+                        if was_active {
+                            app.session_request_seq = app.session_request_seq.wrapping_add(1);
+                            app.session_id = None;
+                            app.continuation_token = None;
+                            app.messages.clear();
+                            if let Some(next_id) = app
+                                .sessions
+                                .iter()
+                                .find(|s| s.message_count > 0)
+                                .or_else(|| app.sessions.first())
+                                .map(|s| s.id.clone())
+                            {
+                                app.open_existing_session(&next_id, cx);
+                            } else if let Some(bot_id) = app.selected_bot_id.clone() {
+                                app.create_new_session_for_bot(&bot_id, cx);
+                            }
+                        }
+                        app.show_toast("Chat deleted", cx);
+                        cx.notify();
+                    });
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.show_toast(format!("Delete failed: {e}"), cx);
                     });
                 }
             }
@@ -161,6 +948,7 @@ impl BootsApp {
                         app.screen = Screen::Main;
                         app.status_line = "Paired. Loading bots…".into();
                         app.start_load_bots(cx);
+                        app.fetch_model_settings(cx);
                     }
                     Err(e) => {
                         app.status_line = format!("Pairing failed: {e}").into();
@@ -172,38 +960,540 @@ impl BootsApp {
         .detach();
     }
 
-    fn select_bot(&mut self, bot_id: String, cx: &mut Context<Self>) {
-        if self.streaming {
+    pub(crate) fn sign_out(&mut self, cx: &mut Context<Self>) {
+        if let Err(e) = boots_pairing::clear_paired() {
+            self.show_toast(format!("Failed to clear credentials: {e}"), cx);
             return;
         }
-        self.selected_bot_id = Some(bot_id.clone());
+        self.stop_speaking();
+        self.creds = None;
+        self.bots.clear();
+        self.sessions.clear();
         self.messages.clear();
+        self.selected_bot_id = None;
         self.session_id = None;
         self.continuation_token = None;
-        self.open_session_for_bot(&bot_id, cx);
-        self.update_composer_placeholder(cx);
+        self.last_session_by_bot.clear();
+        self.session_request_seq = self.session_request_seq.wrapping_add(1);
+        self.settings_view = None;
+        self.overlay = Overlay::None;
+        self.bot_profile_open = false;
+        self.profile_menu_open = false;
+        self.composer_plus_open = false;
+        self.composer_prompts_open = false;
+        self.reply_preview = None;
+        self.attachments.clear();
+        self.react_menu_idx = None;
+        self.more_menu_idx = None;
+        self.screen = Screen::Pairing;
+        self.status_line = "Signed out. Enter your server URL and a pairing code.".into();
         cx.notify();
     }
 
-    fn open_session_for_bot(&mut self, bot_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn select_bot(&mut self, bot_id: String, cx: &mut Context<Self>) {
+        if self.streaming {
+            self.show_toast("Wait for current reply to finish", cx);
+            return;
+        }
+        if self.selected_bot_id.as_deref() == Some(bot_id.as_str()) {
+            self.profile_menu_open = false;
+            self.composer_plus_open = false;
+            self.composer_prompts_open = false;
+            self.react_menu_idx = None;
+            self.more_menu_idx = None;
+            self.hovered_pinned_bot_id = None;
+            self.bot_profile_open = false;
+            if self.session_id.is_none() {
+                self.session_request_seq = self.session_request_seq.wrapping_add(1);
+                self.load_sessions_for_bot(&bot_id, true, cx);
+            }
+            cx.notify();
+            return;
+        }
+        if let (Some(prev_bot), Some(prev_sid)) = (&self.selected_bot_id, &self.session_id) {
+            self.last_session_by_bot
+                .insert(prev_bot.clone(), prev_sid.clone());
+        }
+        self.stop_speaking();
+        self.session_request_seq = self.session_request_seq.wrapping_add(1);
+        self.selected_bot_id = Some(bot_id.clone());
+        self.messages.clear();
+        self.sessions.clear();
+        self.session_id = None;
+        self.continuation_token = None;
+        self.confirm_archive_bot_id = None;
+        self.profile_menu_open = false;
+        self.composer_plus_open = false;
+        self.composer_prompts_open = false;
+        self.reply_preview = None;
+        self.attachments.clear();
+        self.react_menu_idx = None;
+        self.more_menu_idx = None;
+        self.hovered_pinned_bot_id = None;
+        self.sync_edit_fields_from_selected_bot(cx);
+        self.sync_composer_theme(cx);
+        self.load_sessions_for_bot(&bot_id, true, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_pin_bot(&mut self, bot_id: String, cx: &mut Context<Self>) {
+        if let Some(pos) = self
+            .prefs
+            .pinned_bot_ids
+            .iter()
+            .position(|id| id == &bot_id)
+        {
+            self.prefs.pinned_bot_ids.remove(pos);
+            self.show_toast("Bot unpinned", cx);
+        } else {
+            self.prefs.pinned_bot_ids.push(bot_id);
+            self.show_toast("Bot pinned", cx);
+        }
+        self.prefs.save();
+        cx.notify();
+    }
+
+    pub(crate) fn open_create_bot_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.profile_menu_open = false;
+        self.composer_plus_open = false;
+        self.composer_prompts_open = false;
+        self.create_name_field.update(cx, |f, cx| f.clear(cx));
+        self.create_instructions_field
+            .update(cx, |f, cx| f.clear(cx));
+        self.create_shape = BlobShape::Drop;
+        self.create_color_hex = BOT_COLOR_SWATCHES[2];
+        self.creating_bot = false;
+        self.overlay = Overlay::CreateBot;
+        window.focus(&self.create_name_field.read(cx).focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    pub(crate) fn submit_create_bot(&mut self, cx: &mut Context<Self>) {
+        if self.creating_bot {
+            return;
+        }
+        let name = self.create_name_field.read(cx).text().trim().to_string();
+        if name.is_empty() {
+            self.show_toast("Enter a name for your bot", cx);
+            return;
+        }
+        let instructions_raw = self
+            .create_instructions_field
+            .read(cx)
+            .text()
+            .trim()
+            .to_string();
+        let req = CreateBotRequest {
+            name,
+            instructions: (!instructions_raw.is_empty()).then_some(instructions_raw),
+            accent_color: Some(self.create_color_hex.to_string()),
+            avatar_shape: Some(self.create_shape.as_slug().to_string()),
+            ..Default::default()
+        };
         let Ok(client) = self.client() else {
             return;
         };
-        let bot_id = bot_id.to_string();
-        cx.spawn(async move |this, cx| {
-            match runtime::block_on(client.create_session(&bot_id)) {
-                Ok(session) => {
+        self.creating_bot = true;
+        cx.notify();
+        cx.spawn(
+            async move |this, cx| match runtime::block_on(client.create_bot(&req)) {
+                Ok(bot) => {
                     let _ = this.update(cx, |app, cx| {
-                        app.session_id = Some(session.session_id);
-                        app.continuation_token = Some(session.continuation_token);
-                        app.status_line = "Ready.".into();
+                        let new_id = bot.id.clone();
+                        let new_name = bot.name.clone();
+                        app.bots.push(bot);
+                        app.creating_bot = false;
+                        app.overlay = Overlay::None;
+                        app.select_bot(new_id, cx);
+                        app.show_toast(format!("Created {new_name}"), cx);
                         cx.notify();
                     });
                 }
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
-                        app.status_line = format!("Session error: {e}").into();
+                        app.creating_bot = false;
+                        app.show_toast(format!("Create bot failed: {e}"), cx);
                         cx.notify();
+                    });
+                }
+            },
+        )
+        .detach();
+    }
+
+    pub(crate) fn sync_edit_fields_from_selected_bot(&mut self, cx: &mut Context<Self>) {
+        let Some(bot) = self.selected_bot().cloned() else {
+            return;
+        };
+        let idx = self.selected_bot_index();
+        self.edit_name_field
+            .update(cx, |f, cx| f.set_content(bot.name.clone(), cx));
+        self.edit_instructions_field
+            .update(cx, |f, cx| f.set_content(bot.instructions.clone(), cx));
+        self.edit_chat_model_field.update(cx, |f, cx| {
+            f.set_content(bot.chat_model.clone().unwrap_or_default(), cx)
+        });
+        self.edit_sub_model_field.update(cx, |f, cx| {
+            f.set_content(bot.sub_agent_model.clone().unwrap_or_default(), cx)
+        });
+        self.edit_shape = BlobShape::from_bot(bot.avatar_shape.as_deref(), &bot.id, idx);
+        self.edit_color_hex = theme::bot_accent_hex_for_index(idx, bot.accent_color.as_deref());
+    }
+
+    pub(crate) fn set_active_bot_shape(&mut self, shape: BlobShape, cx: &mut Context<Self>) {
+        let Some(bot_id) = self.selected_bot_id.clone() else {
+            return;
+        };
+        let Some(bot_idx) = self.bots.iter().position(|b| b.id == bot_id) else {
+            return;
+        };
+        let Ok(client) = self.client() else {
+            return;
+        };
+        let prev_shape = self.bots[bot_idx].avatar_shape.clone();
+        let slug = shape.as_slug().to_string();
+        self.edit_shape = shape;
+        self.bots[bot_idx].avatar_shape = Some(slug.clone());
+        self.shape_patch_seq = self.shape_patch_seq.wrapping_add(1);
+        let seq = self.shape_patch_seq;
+        cx.notify();
+
+        let req = UpdateBotRequest {
+            avatar_shape: Some(slug),
+            ..Default::default()
+        };
+        cx.spawn(
+            async move |this, cx| match runtime::block_on(client.update_bot(&bot_id, &req)) {
+                Ok(updated) => {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.shape_patch_seq != seq {
+                            return;
+                        }
+                        if updated.avatar_shape.is_none() {
+                            if let Some(slot) = app.bots.iter_mut().find(|b| b.id == bot_id) {
+                                slot.avatar_shape = prev_shape.clone();
+                            }
+                            if app.selected_bot_id.as_deref() == Some(bot_id.as_str()) {
+                                let idx = app.selected_bot_index();
+                                app.edit_shape =
+                                    BlobShape::from_bot(prev_shape.as_deref(), &bot_id, idx);
+                            }
+                            app.show_toast("Restart boots-server to save avatar shape", cx);
+                            cx.notify();
+                            return;
+                        }
+                        if let Some(slot) = app.bots.iter_mut().find(|b| b.id == updated.id) {
+                            slot.avatar_shape = updated.avatar_shape.clone();
+                        }
+                        if app.selected_bot_id.as_deref() == Some(updated.id.as_str()) {
+                            let idx = app.selected_bot_index();
+                            app.edit_shape = BlobShape::from_bot(
+                                updated.avatar_shape.as_deref(),
+                                &updated.id,
+                                idx,
+                            );
+                        }
+                        cx.notify();
+                    });
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.shape_patch_seq != seq {
+                            return;
+                        }
+                        if let Some(slot) = app.bots.iter_mut().find(|b| b.id == bot_id) {
+                            slot.avatar_shape = prev_shape.clone();
+                        }
+                        if app.selected_bot_id.as_deref() == Some(bot_id.as_str()) {
+                            let idx = app.selected_bot_index();
+                            app.edit_shape =
+                                BlobShape::from_bot(prev_shape.as_deref(), &bot_id, idx);
+                        }
+                        app.show_toast(format!("Failed to save avatar shape: {e}"), cx);
+                        cx.notify();
+                    });
+                }
+            },
+        )
+        .detach();
+    }
+
+    pub(crate) fn set_active_bot_color(&mut self, hex: &'static str, cx: &mut Context<Self>) {
+        let Some(bot_id) = self.selected_bot_id.clone() else {
+            return;
+        };
+        let Some(bot_idx) = self.bots.iter().position(|b| b.id == bot_id) else {
+            return;
+        };
+        let Ok(client) = self.client() else {
+            return;
+        };
+        let prev_color = self.bots[bot_idx].accent_color.clone();
+        self.edit_color_hex = hex.to_string();
+        self.bots[bot_idx].accent_color = Some(hex.to_string());
+        self.color_patch_seq = self.color_patch_seq.wrapping_add(1);
+        let seq = self.color_patch_seq;
+        self.sync_composer_theme(cx);
+        cx.notify();
+
+        let req = UpdateBotRequest {
+            accent_color: Some(hex.to_string()),
+            ..Default::default()
+        };
+        cx.spawn(
+            async move |this, cx| match runtime::block_on(client.update_bot(&bot_id, &req)) {
+                Ok(updated) => {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.color_patch_seq != seq {
+                            return;
+                        }
+                        if let Some(slot) = app.bots.iter_mut().find(|b| b.id == updated.id) {
+                            slot.accent_color = updated.accent_color.clone();
+                        }
+                        if app.selected_bot_id.as_deref() == Some(updated.id.as_str()) {
+                            let idx = app.selected_bot_index();
+                            app.edit_color_hex = theme::bot_accent_hex_for_index(
+                                idx,
+                                updated.accent_color.as_deref(),
+                            );
+                            app.sync_composer_theme(cx);
+                        }
+                        cx.notify();
+                    });
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.color_patch_seq != seq {
+                            return;
+                        }
+                        if let Some(slot) = app.bots.iter_mut().find(|b| b.id == bot_id) {
+                            slot.accent_color = prev_color.clone();
+                        }
+                        if app.selected_bot_id.as_deref() == Some(bot_id.as_str()) {
+                            let idx = app.selected_bot_index();
+                            app.edit_color_hex =
+                                theme::bot_accent_hex_for_index(idx, prev_color.as_deref());
+                            app.sync_composer_theme(cx);
+                        }
+                        app.show_toast(format!("Failed to save color: {e}"), cx);
+                        cx.notify();
+                    });
+                }
+            },
+        )
+        .detach();
+    }
+
+    pub(crate) fn save_active_bot(&mut self, cx: &mut Context<Self>) {
+        if self.saving_bot {
+            return;
+        }
+        let Some(bot_id) = self.selected_bot_id.clone() else {
+            return;
+        };
+        let name = self.edit_name_field.read(cx).text().trim().to_string();
+        if name.is_empty() {
+            self.show_toast("Bot name cannot be empty", cx);
+            return;
+        }
+        let instructions = self
+            .edit_instructions_field
+            .read(cx)
+            .text()
+            .trim()
+            .to_string();
+        let req = UpdateBotRequest {
+            name: Some(name),
+            instructions: (!instructions.is_empty()).then_some(instructions),
+            chat_model: Some(
+                self.edit_chat_model_field
+                    .read(cx)
+                    .text()
+                    .trim()
+                    .to_string(),
+            ),
+            sub_agent_model: Some(self.edit_sub_model_field.read(cx).text().trim().to_string()),
+            accent_color: Some(self.edit_color_hex.clone()),
+            avatar_shape: Some(self.edit_shape.as_slug().to_string()),
+        };
+        let Ok(client) = self.client() else {
+            return;
+        };
+        self.saving_bot = true;
+        cx.notify();
+        cx.spawn(
+            async move |this, cx| match runtime::block_on(client.update_bot(&bot_id, &req)) {
+                Ok(updated) => {
+                    let _ = this.update(cx, |app, cx| {
+                        let shape_missing = updated.avatar_shape.is_none();
+                        if let Some(slot) = app.bots.iter_mut().find(|b| b.id == updated.id) {
+                            *slot = updated;
+                        }
+                        app.saving_bot = false;
+                        app.sync_edit_fields_from_selected_bot(cx);
+                        app.sync_composer_theme(cx);
+                        if shape_missing {
+                            app.show_toast(
+                                "Bot updated (restart boots-server to save avatar shape)",
+                                cx,
+                            );
+                        } else {
+                            app.show_toast("Bot updated", cx);
+                        }
+                        cx.notify();
+                    });
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.saving_bot = false;
+                        app.show_toast(format!("Update failed: {e}"), cx);
+                        cx.notify();
+                    });
+                }
+            },
+        )
+        .detach();
+    }
+
+    pub(crate) fn archive_active_bot(&mut self, cx: &mut Context<Self>) {
+        let Some(bot_id) = self.selected_bot_id.clone() else {
+            return;
+        };
+        if self.confirm_archive_bot_id.as_deref() != Some(bot_id.as_str()) {
+            self.confirm_archive_bot_id = Some(bot_id);
+            self.show_toast("Click Archive again to confirm", cx);
+            cx.notify();
+            return;
+        }
+        let Ok(client) = self.client() else {
+            return;
+        };
+        self.confirm_archive_bot_id = None;
+        cx.spawn(
+            async move |this, cx| match runtime::block_on(client.archive_bot(&bot_id)) {
+                Ok(()) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.bots.retain(|b| b.id != bot_id);
+                        app.prefs.pinned_bot_ids.retain(|id| id != &bot_id);
+                        app.prefs.save();
+                        app.bot_profile_open = false;
+                        app.overlay = Overlay::None;
+                        app.last_session_by_bot.remove(&bot_id);
+                        app.session_request_seq = app.session_request_seq.wrapping_add(1);
+                        app.selected_bot_id = app.bots.first().map(|b| b.id.clone());
+                        app.messages.clear();
+                        app.sessions.clear();
+                        app.session_id = None;
+                        app.continuation_token = None;
+                        if let Some(next_id) = app.selected_bot_id.clone() {
+                            app.sync_edit_fields_from_selected_bot(cx);
+                            app.sync_composer_theme(cx);
+                            app.load_sessions_for_bot(&next_id, true, cx);
+                        }
+                        app.show_toast("Bot archived", cx);
+                        cx.notify();
+                    });
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.show_toast(format!("Archive failed: {e}"), cx);
+                    });
+                }
+            },
+        )
+        .detach();
+    }
+
+    pub(crate) fn open_settings(
+        &mut self,
+        tab: SettingsTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.profile_menu_open = false;
+        self.composer_plus_open = false;
+        self.composer_prompts_open = false;
+        self.react_menu_idx = None;
+        self.more_menu_idx = None;
+        self.hovered_pinned_bot_id = None;
+        self.resize_drag = None;
+        self.confirm_archive_bot_id = None;
+        self.display_name_field.update(cx, |f, cx| {
+            f.set_content(self.prefs.display_name.clone(), cx)
+        });
+        self.sync_edit_fields_from_selected_bot(cx);
+        self.overlay = Overlay::Settings(tab);
+        window.focus(&self.settings_focus, cx);
+        self.fetch_model_settings(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn open_bot_profile(&mut self, cx: &mut Context<Self>) {
+        self.profile_menu_open = false;
+        self.composer_plus_open = false;
+        self.composer_prompts_open = false;
+        self.confirm_archive_bot_id = None;
+        self.sync_edit_fields_from_selected_bot(cx);
+        self.bot_profile_open = true;
+        if let Some(id) = self.selected_bot_id.clone() {
+            self.load_sessions_for_bot(&id, false, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn fetch_model_settings(&mut self, cx: &mut Context<Self>) {
+        let Ok(client) = self.client() else {
+            return;
+        };
+        cx.spawn(
+            async move |this, cx| match runtime::block_on(client.get_model_settings()) {
+                Ok(view) => {
+                    let chat = view.global.chat_model.clone().unwrap_or_default();
+                    let sub = view.global.sub_agent_model.clone().unwrap_or_default();
+                    let _ = this.update(cx, |app, cx| {
+                        app.settings_chat_field
+                            .update(cx, |field, cx| field.set_content(chat, cx));
+                        app.settings_sub_field
+                            .update(cx, |field, cx| field.set_content(sub, cx));
+                        app.settings_view = Some(view);
+                        cx.notify();
+                    });
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.status_line = format!("Settings load failed: {e}").into();
+                        cx.notify();
+                    });
+                }
+            },
+        )
+        .detach();
+    }
+
+    pub(crate) fn save_model_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(mut view) = self.settings_view.clone() else {
+            return;
+        };
+        let chat = self.settings_chat_field.read(cx).text().trim().to_string();
+        let sub = self.settings_sub_field.read(cx).text().trim().to_string();
+        view.global.chat_model = (!chat.is_empty()).then_some(chat);
+        view.global.sub_agent_model = (!sub.is_empty()).then_some(sub);
+        let patch = view.global;
+        let Ok(client) = self.client() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            match runtime::block_on(client.patch_model_settings(patch)) {
+                Ok(updated) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.settings_view = Some(updated);
+                        app.show_toast("Model settings saved", cx);
+                        cx.notify();
+                    });
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.show_toast(format!("Save failed: {e}"), cx);
                     });
                 }
             }
@@ -211,42 +1501,138 @@ impl BootsApp {
         .detach();
     }
 
-    fn send_message(&mut self, cx: &mut Context<Self>) {
-        if self.streaming {
-            return;
+    pub(crate) fn toggle_one_model_for_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.settings_view.as_mut() {
+            view.global.use_one_model_for_all = !view.global.use_one_model_for_all;
+            cx.notify();
         }
-        let text = self.composer_field.read(cx).text().trim().to_string();
-        if text.is_empty() {
+    }
+
+    pub(crate) fn check_server_health(&mut self, cx: &mut Context<Self>) {
+        let Ok(client) = self.client() else {
             return;
-        }
-        let session_id = match &self.session_id {
-            Some(id) => id.clone(),
-            None => {
-                self.status_line = "No active session yet.".into();
-                cx.notify();
-                return;
-            }
         };
-        let continuation = match &self.continuation_token {
-            Some(t) => t.clone(),
-            None => {
-                self.status_line = "Missing continuation token.".into();
-                cx.notify();
-                return;
+        self.health_status = Some("Checking…".into());
+        cx.notify();
+        cx.spawn(
+            async move |this, cx| match runtime::block_on(client.health()) {
+                Ok(()) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.health_status = Some("Online".into());
+                        app.show_toast("Connected", cx);
+                        cx.notify();
+                    });
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.health_status = Some(format!("Offline: {e}").into());
+                        app.show_toast(format!("Couldn't reach server: {e}"), cx);
+                        cx.notify();
+                    });
+                }
+            },
+        )
+        .detach();
+    }
+
+    pub(crate) fn save_display_name(&mut self, cx: &mut Context<Self>) {
+        let name = self.display_name_field.read(cx).text().trim().to_string();
+        if name.is_empty() {
+            self.show_toast("Display name cannot be empty", cx);
+            return;
+        }
+        self.prefs.display_name = name;
+        self.prefs.save();
+        self.show_toast("Display name saved", cx);
+        cx.notify();
+    }
+
+    fn send_message(&mut self, cx: &mut Context<Self>) {
+        if self.streaming || self.overlay != Overlay::None {
+            return;
+        }
+        let raw_text = self.composer_field.read(cx).text().trim().to_string();
+        if raw_text.is_empty() && self.attachments.is_empty() {
+            return;
+        }
+        let Some(session_id) = self.session_id.clone() else {
+            self.show_toast("Still connecting…", cx);
+            return;
+        };
+        let Some(continuation) = self.continuation_token.clone() else {
+            self.show_toast("Start a new chat to continue", cx);
+            return;
+        };
+        let bot_id_for_refresh = self.selected_bot_id.clone();
+
+        let mut payload = String::new();
+        if let Some(quote) = self.reply_preview.take() {
+            let short = theme::truncate_preview(&quote, 220);
+            payload.push_str(&format!("> {short}\n\n"));
+        }
+        let mut outgoing_images: Vec<MessageImage> = Vec::new();
+        let mut local_images: Vec<ChatImage> = Vec::new();
+        for file in self.attachments.drain(..) {
+            match file.kind {
+                AttachmentKind::Text { content } => {
+                    payload.push_str(&format!("[File: {}]\n```\n{}\n```\n\n", file.name, content));
+                }
+                AttachmentKind::Image {
+                    mime_type,
+                    data_base64,
+                    preview,
+                } => {
+                    outgoing_images.push(MessageImage {
+                        name: file.name.clone(),
+                        mime_type,
+                        data_base64,
+                    });
+                    local_images.push(ChatImage { preview });
+                }
+            }
+        }
+        if !raw_text.is_empty() {
+            payload.push_str(&raw_text);
+        }
+        let text = {
+            let t = payload.trim().to_string();
+            if t.is_empty() && !outgoing_images.is_empty() {
+                PLACEHOLDER_IMAGE_TEXT.to_string()
+            } else {
+                t
             }
         };
 
+        let next_seq = self
+            .messages
+            .iter()
+            .filter_map(|m| m.seq)
+            .max()
+            .unwrap_or(0)
+            + 1;
+
         self.composer_field.update(cx, |field, cx| field.clear(cx));
+        self.composer_plus_open = false;
+        self.composer_prompts_open = false;
+        self.react_menu_idx = None;
+        self.more_menu_idx = None;
+        self.sync_composer_theme(cx);
         self.messages.push(ChatLine {
+            seq: Some(next_seq),
             role: Role::User,
             text: text.clone(),
+            images: local_images,
+            reactions: Vec::new(),
         });
         self.messages.push(ChatLine {
+            seq: Some(next_seq + 1),
             role: Role::Assistant,
             text: String::new(),
+            images: Vec::new(),
+            reactions: Vec::new(),
         });
         self.streaming = true;
-        self.status_line = "Assistant is typing…".into();
+        self.chat_scroll.scroll_to_bottom();
         cx.notify();
 
         let Ok(client) = self.client() else {
@@ -255,14 +1641,18 @@ impl BootsApp {
         };
 
         cx.spawn(async move |this, cx| {
-            let stream_result =
-                runtime::block_on(client.post_message_stream(&session_id, &continuation, &text));
+            let stream_result = runtime::block_on(client.post_message_stream(
+                &session_id,
+                &continuation,
+                &text,
+                outgoing_images,
+            ));
             let mut stream = match stream_result {
                 Ok(s) => s,
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
                         app.streaming = false;
-                        app.status_line = format!("Send failed: {e}").into();
+                        app.show_toast(format!("Send failed: {e}"), cx);
                         cx.notify();
                     });
                     return;
@@ -279,6 +1669,7 @@ impl BootsApp {
                                     last.text.push_str(&delta);
                                 }
                             }
+                            app.chat_scroll.scroll_to_bottom();
                             cx.notify();
                         });
                     }
@@ -286,7 +1677,9 @@ impl BootsApp {
                         let _ = this.update(cx, |app, cx| {
                             app.continuation_token = Some(continuation_token);
                             app.streaming = false;
-                            app.status_line = "Ready.".into();
+                            if let Some(bid) = bot_id_for_refresh.clone() {
+                                app.load_sessions_for_bot(&bid, false, cx);
+                            }
                             cx.notify();
                         });
                         break;
@@ -294,7 +1687,7 @@ impl BootsApp {
                     Err(e) => {
                         let _ = this.update(cx, |app, cx| {
                             app.streaming = false;
-                            app.status_line = format!("Stream error: {e}").into();
+                            app.show_toast(format!("Stream error: {e}"), cx);
                             cx.notify();
                         });
                         break;
@@ -304,7 +1697,6 @@ impl BootsApp {
             let _ = this.update(cx, |app, cx| {
                 if app.streaming {
                     app.streaming = false;
-                    app.status_line = "Stream ended.".into();
                     cx.notify();
                 }
             });
@@ -312,115 +1704,180 @@ impl BootsApp {
         .detach();
     }
 
-    fn open_settings(&mut self, cx: &mut Context<Self>) {
-        self.screen = Screen::Settings;
-        self.status_line = "Loading model settings…".into();
-        cx.notify();
-        let Ok(client) = self.client() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            match runtime::block_on(client.get_model_settings()) {
-                Ok(view) => {
-                    let chat = view
-                        .global
-                        .chat_model
-                        .clone()
-                        .unwrap_or_else(|| "—".into());
-                    let _ = this.update(cx, |app, cx| {
-                        app.settings_chat_field
-                            .update(cx, |field, cx| field.set_content(chat, cx));
-                        app.settings_view = Some(view);
-                        app.status_line =
-                            "Edit global chat model and save (requires device token).".into();
-                        cx.notify();
-                    });
-                }
-                Err(e) => {
-                    let _ = this.update(cx, |app, cx| {
-                        app.status_line = format!("Settings load failed: {e}").into();
-                        cx.notify();
-                    });
-                }
-            }
-        })
-        .detach();
-    }
+    // -----------------------------------------------------------------------
+    // Library CRUD (persisted locally)
+    // -----------------------------------------------------------------------
 
-    fn save_settings(&mut self, cx: &mut Context<Self>) {
-        let Some(mut view) = self.settings_view.clone() else {
+    fn save_new_prompt(&mut self, cx: &mut Context<Self>) {
+        let title = self.prompt_title_field.read(cx).text().trim().to_string();
+        let body = self.prompt_body_field.read(cx).text().trim().to_string();
+        if title.is_empty() || body.is_empty() {
+            self.show_toast("Enter both a title and prompt text", cx);
             return;
-        };
-        let chat = self.settings_chat_field.read(cx).text();
-        let chat = chat.trim();
-        if chat.is_empty() || chat == "—" {
-            view.global.chat_model = None;
-        } else {
-            view.global.chat_model = Some(chat.to_string());
         }
-        let patch = view.global.clone();
-        let Ok(client) = self.client() else {
-            self.status_line =
-                "PATCH requires a paired device token; showing read-only values.".into();
-            cx.notify();
-            return;
-        };
-        self.status_line = "Saving…".into();
+        let id = format!("p-{}", chrono::Utc::now().timestamp_millis());
+        self.prefs
+            .saved_prompts
+            .insert(0, SavedPrompt { id, title, body });
+        self.prefs.save();
+        self.prompt_title_field.update(cx, |f, cx| f.clear(cx));
+        self.prompt_body_field.update(cx, |f, cx| f.clear(cx));
+        self.adding_prompt = false;
+        self.show_toast("Prompt saved", cx);
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            match runtime::block_on(client.patch_model_settings(patch)) {
-                Ok(updated) => {
-                    let _ = this.update(cx, |app, cx| {
-                        app.settings_view = Some(updated);
-                        app.status_line = "Settings saved.".into();
-                        cx.notify();
-                    });
-                }
-                Err(e) => {
-                    let _ = this.update(cx, |app, cx| {
-                        app.status_line = format!(
-                            "Save failed (need valid device auth): {e}. Values remain read-only."
-                        )
-                        .into();
-                        cx.notify();
-                    });
-                }
-            }
-        })
-        .detach();
     }
 
-    fn selected_bot_name(&self) -> SharedString {
+    fn delete_prompt(&mut self, id: String, cx: &mut Context<Self>) {
+        self.prefs.saved_prompts.retain(|p| p.id != id);
+        self.prefs.save();
+        cx.notify();
+    }
+
+    // -----------------------------------------------------------------------
+    // Active bot helpers
+    // -----------------------------------------------------------------------
+
+    pub(crate) fn selected_bot_index(&self) -> usize {
+        self.selected_bot_id
+            .as_ref()
+            .and_then(|id| self.bots.iter().position(|b| &b.id == id))
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn selected_bot(&self) -> Option<&Bot> {
         self.selected_bot_id
             .as_ref()
             .and_then(|id| self.bots.iter().find(|b| &b.id == id))
+    }
+
+    pub(crate) fn selected_bot_name(&self) -> SharedString {
+        self.selected_bot()
             .map(|b| b.name.clone().into())
             .unwrap_or_else(|| "Boots".into())
     }
 
-    fn selected_bot_accent(&self) -> gpui::Hsla {
-        self.selected_bot_id
-            .as_ref()
-            .and_then(|id| self.bots.iter().find(|b| &b.id == id))
-            .map(|b| theme::bot_accent(b.accent_color.as_deref()))
-            .unwrap_or_else(theme::accent_primary)
+    pub(crate) fn selected_bot_instructions(&self) -> String {
+        self.selected_bot()
+            .map(|b| b.instructions.clone())
+            .unwrap_or_default()
     }
 
-    fn update_composer_placeholder(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn selected_bot_raw_accent(&self) -> gpui::Hsla {
+        let idx = self.selected_bot_index();
+        let hex = self.selected_bot().and_then(|b| b.accent_color.as_deref());
+        theme::bot_accent_for_index(idx, hex)
+    }
+
+    pub(crate) fn effective_accent(&self) -> gpui::Hsla {
+        theme::accent_from_mode(self.selected_bot_raw_accent(), self.prefs.accent_mode)
+    }
+
+    pub(crate) fn selected_bot_shape(&self) -> BlobShape {
+        let idx = self.selected_bot_index();
+        let (id, shape_opt) = self
+            .selected_bot()
+            .map(|b| (b.id.as_str(), b.avatar_shape.as_deref()))
+            .unwrap_or(("", None));
+        BlobShape::from_bot(shape_opt, id, idx)
+    }
+
+    pub(crate) fn effective_chat_model(&self) -> String {
+        if let Some(m) = self.selected_bot().and_then(|b| b.chat_model.clone()) {
+            return m;
+        }
+        if let Some(m) = self
+            .settings_view
+            .as_ref()
+            .and_then(|v| v.effective_global.get("chat"))
+        {
+            return m.clone();
+        }
+        "Server default".into()
+    }
+
+    pub(crate) fn sync_composer_theme(&mut self, cx: &mut Context<Self>) {
         let name = self.selected_bot_name();
-        let placeholder = format!("Message to {name}");
+        let accent = self.effective_accent();
+        let hint = if self.reply_preview.is_some() {
+            "Reply…".to_string()
+        } else if self.prefs.send_with_cmd_enter {
+            format!("Message {name} (⌘↩ to send)")
+        } else {
+            format!("Message {name}")
+        };
         self.composer_field.update(cx, |field, cx| {
-            field.set_placeholder(placeholder, cx);
+            field.set_placeholder(hint, cx);
+            field.set_caret_color(accent, cx);
         });
     }
 
     fn bot_preview(&self, bot: &Bot) -> String {
-        if self.selected_bot_id.as_deref() == Some(bot.id.as_str()) {
-            if let Some(last) = self.messages.last() {
-                return theme::truncate_preview(&last.text, 42);
+        if self.selected_bot_id.as_deref() == Some(bot.id.as_str())
+            && let Some(last) = self.messages.last()
+            && !last.text.trim().is_empty()
+        {
+            return theme::truncate_preview(&last.text, 100);
+        }
+        theme::truncate_preview(&bot.instructions, 100)
+    }
+
+    pub(crate) fn copy_conversation(&mut self, cx: &mut Context<Self>) {
+        if self.messages.is_empty() {
+            self.show_toast("Nothing to copy yet", cx);
+            return;
+        }
+        let bot_name = self.selected_bot_name();
+        let transcript = self
+            .messages
+            .iter()
+            .map(|m| {
+                let who = if m.role == Role::User {
+                    self.prefs.display_name.as_str()
+                } else {
+                    bot_name.as_ref()
+                };
+                format!("{who}: {}", m.text)
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        cx.write_to_clipboard(ClipboardItem::new_string(transcript));
+        self.show_toast("Conversation copied", cx);
+    }
+
+    fn insert_prompt(&mut self, prompt: String, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.composer_field.read(cx).focus_handle(cx);
+        self.composer_field
+            .update(cx, |f, cx| f.set_content(prompt, cx));
+        self.composer_prompts_open = false;
+        self.bot_profile_open = false;
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    fn pinned_bots_list(&self) -> Vec<(usize, &Bot)> {
+        if !self.prefs.pinned_bot_ids.is_empty() {
+            let pinned: Vec<(usize, &Bot)> = self
+                .prefs
+                .pinned_bot_ids
+                .iter()
+                .filter_map(|pid| self.bots.iter().enumerate().find(|(_, b)| &b.id == pid))
+                .take(3)
+                .collect();
+            if !pinned.is_empty() {
+                return pinned;
             }
         }
-        theme::truncate_preview(&bot.instructions, 42)
+        if self.bots.len() > 1 {
+            self.bots.iter().enumerate().take(3).collect()
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+impl Drop for BootsApp {
+    fn drop(&mut self) {
+        self.stop_speaking();
     }
 }
 
@@ -428,8 +1885,7 @@ impl Render for BootsApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.screen {
             Screen::Pairing => self.render_pairing(window, cx).into_any_element(),
-            Screen::Main => self.render_main(cx).into_any_element(),
-            Screen::Settings => self.render_settings(cx).into_any_element(),
+            Screen::Main => self.render_main(window, cx).into_any_element(),
         }
     }
 }
@@ -438,8 +1894,13 @@ impl BootsApp {
     fn render_pairing(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let url_field = self.url_field.clone();
         let code_field = self.code_field.clone();
+        let accent = theme::accent_primary();
+
         div()
             .size_full()
+            .when(cfg!(target_os = "macos"), |s| s.font_family("Avenir Next"))
+            .text_size(px(theme::LABEL))
+            .line_height(px(20.))
             .bg(theme::app_bg())
             .flex()
             .flex_col()
@@ -454,46 +1915,67 @@ impl BootsApp {
             }))
             .child(
                 div()
+                    .mb(px(22.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(Avatar::new(
+                        BlobShape::Cloud,
+                        gpui::rgb(0xf4f4f5).into(),
+                        42.,
+                        AvatarMotion::Idle,
+                    ))
+                    .child(Avatar::new(
+                        BlobShape::Hexagon,
+                        accent,
+                        56.,
+                        AvatarMotion::Active,
+                    ))
+                    .child(Avatar::new(
+                        BlobShape::RoundedSquare,
+                        gpui::rgb(0x2086ff).into(),
+                        42.,
+                        AvatarMotion::Idle,
+                    )),
+            )
+            .child(
+                div()
                     .w_full()
                     .max_w(theme::pairing_card_width())
                     .flex()
                     .flex_col()
-                    .gap_4()
-                    .p_6()
-                    .rounded(theme::radius_lg())
-                    .bg(theme::panel_bg())
+                    .gap(px(16.))
+                    .p(px(22.))
+                    .rounded(px(18.))
+                    .bg(theme::surface_card())
                     .border_1()
-                    .border_color(theme::border_subtle())
+                    .border_color(theme::border_card())
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap_1()
+                            .gap(px(4.))
                             .child(
                                 div()
-                                    .text_size(px(15.))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_size(px(19.))
+                                    .line_height(px(26.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme::text_primary())
                                     .child("Pair with Boots"),
                             )
                             .child(
                                 div()
                                     .text_size(px(13.))
                                     .text_color(theme::text_secondary())
-                                    .child("Connect this device to your server."),
+                                    .child("Sign in to your Boots server."),
                             ),
                     )
-                    .child(line_input::labeled_field("Server URL", url_field))
+                    .child(line_input::labeled_field("Server", url_field))
                     .child(line_input::labeled_field("Pairing code", code_field))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(theme::text_muted())
-                            .child(
-                                "Use the URL and code from `boots-server setup`. HTTP is fine for local dev.",
-                            ),
-                    )
                     .child(primary_button(
-                        "Pair device",
+                        "Connect",
+                        accent,
                         true,
                         cx.listener(|this, _, _, cx| {
                             this.pair(cx);
@@ -501,47 +1983,164 @@ impl BootsApp {
                     ))
                     .child(
                         div()
-                            .text_size(px(12.))
-                            .text_color(theme::text_muted())
+                            .text_size(px(theme::CAPTION))
+                            .text_center()
+                            .text_color(theme::text_secondary())
                             .child(self.status_line.clone()),
                     ),
             )
     }
 
-    fn render_main(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.selected_bot_id.clone();
         let composer_field = self.composer_field.clone();
+        let search_field = self.search_field.clone();
         let streaming = self.streaming;
-        let activity_tab = self.right_rail_tab == RightRailTab::Activity;
+        let has_text = !composer_field.read(cx).content.trim().is_empty();
+        let composer_focused = composer_field.read(cx).focus_handle(cx).is_focused(window);
+        let sessions_tab = self.right_rail_tab == RightRailTab::Sessions;
+        let rail_open = self.prefs.right_rail_open;
+        let search_open = self.search_open;
+        let query = search_field.read(cx).text().trim().to_lowercase();
+        let viewport = window.viewport_size();
+        let sidebar_pref = if self.bot_profile_open {
+            self.prefs.sidebar_width.min(viewport.width.as_f32() - 460.)
+        } else {
+            self.prefs.sidebar_width
+        };
+        let panes = PaneWidths::fit(
+            viewport.width.as_f32(),
+            sidebar_pref,
+            if rail_open && !self.bot_profile_open {
+                self.prefs.right_rail_width
+            } else {
+                0.
+            },
+        );
+        let sidebar_w = panes.sidebar;
+        let right_w = panes.rail;
+        let tile_width = ((sidebar_w - 24.) / 3.).floor().min(100.);
+        let chat_inset = theme::GUTTER.max(((panes.chat - 880.) / 2.).floor());
+        let message_width = panes.chat - 2. * chat_inset;
+        let accent = self.effective_accent();
+        let compact = self.prefs.compact_messages;
 
+        let filtered_bots: Vec<(usize, &Bot)> = self
+            .bots
+            .iter()
+            .enumerate()
+            .filter(|(_, bot)| {
+                if query.is_empty() {
+                    return true;
+                }
+                bot.name.to_lowercase().contains(&query)
+                    || bot.instructions.to_lowercase().contains(&query)
+            })
+            .collect();
+
+        let pinned_bots = self.pinned_bots_list();
+        let tile_right = self
+            .hovered_pinned_bot_id
+            .as_ref()
+            .and_then(|id| pinned_bots.iter().position(|(_, bot)| &bot.id == id))
+            .map(|i| 8. + (i + 1) as f32 * (tile_width + 4.));
+        let hovered_pinned = self.hovered_pinned_bot_id.as_deref().and_then(|hid| {
+            self.bots
+                .iter()
+                .enumerate()
+                .find(|(_, b)| b.id == hid)
+                .map(|(idx, b)| {
+                    (
+                        b.name.clone(),
+                        BlobShape::from_bot(b.avatar_shape.as_deref(), &b.id, idx),
+                        theme::bot_accent_for_index(idx, b.accent_color.as_deref()),
+                        self.bot_preview(b),
+                    )
+                })
+        });
+
+        // -------------------------------------------------------------------
+        // Left sidebar
+        // -------------------------------------------------------------------
         let sidebar = div()
-            .w(theme::sidebar_width())
+            .relative()
+            .w(px(sidebar_w))
+            .flex_shrink_0()
             .h_full()
             .flex()
             .flex_col()
             .bg(theme::sidebar_bg())
-            .border_r_1()
-            .border_color(theme::border_subtle())
-            .child(div().px_3().pt_4().pb_2().child(sidebar_toolbar()))
-            .when(!self.bots.is_empty(), |col| {
+            .child(sidebar_top_bar(
+                search_open,
+                cx.listener(|this, _, window, cx| {
+                    this.search_open = !this.search_open;
+                    if this.search_open {
+                        let focus = this.search_field.read(cx).focus_handle(cx);
+                        window.focus(&focus, cx);
+                    } else {
+                        this.search_field.update(cx, |f, cx| f.clear(cx));
+                    }
+                    cx.notify();
+                }),
+                cx.listener(|this, _, window, cx| {
+                    this.open_create_bot_modal(window, cx);
+                }),
+            ))
+            .when(search_open, |col| {
+                col.child(sidebar_search_input(
+                    search_field,
+                    cx.listener(|this, _, _, cx| {
+                        this.search_field.update(cx, |f, cx| f.clear(cx));
+                        this.search_open = false;
+                        cx.notify();
+                    }),
+                ))
+            })
+            .when(!pinned_bots.is_empty() && query.is_empty(), |col| {
                 col.child(
                     div()
-                        .px_3()
-                        .py_2()
+                        .px(px(8.))
+                        .py(px(8.))
+                        .flex_shrink_0()
                         .flex()
                         .flex_row()
-                        .gap_3()
-                        .children(self.bots.iter().take(4).map(|bot| {
+                        .items_start()
+                        .justify_start()
+                        .gap(px(4.))
+                        .children(pinned_bots.iter().map(|(orig_idx, bot)| {
                             let active = selected.as_deref() == Some(bot.id.as_str());
                             let bot_id = bot.id.clone();
+                            let hover_id = bot.id.clone();
                             let name = bot.name.clone();
-                            let accent = theme::bot_accent(bot.accent_color.as_deref());
-                            pinned_bot_circle(
+                            let shape = BlobShape::from_bot(
+                                bot.avatar_shape.as_deref(),
+                                &bot.id,
+                                *orig_idx,
+                            );
+                            let color =
+                                theme::bot_accent_for_index(*orig_idx, bot.accent_color.as_deref());
+                            let show_dot =
+                                active && self.bots.len() > 1 && self.session_id.is_some();
+                            pinned_bot_tile(
+                                bot_id.clone(),
                                 name,
-                                accent,
+                                tile_width,
+                                shape,
+                                color,
                                 active,
+                                show_dot,
                                 cx.listener(move |this, _, _, cx| {
                                     this.select_bot(bot_id.clone(), cx);
+                                }),
+                                cx.listener(move |this, is_hovered: &bool, _, cx| {
+                                    if *is_hovered {
+                                        this.hovered_pinned_bot_id = Some(hover_id.clone());
+                                    } else if this.hovered_pinned_bot_id.as_deref()
+                                        == Some(hover_id.as_str())
+                                    {
+                                        this.hovered_pinned_bot_id = None;
+                                    }
+                                    cx.notify();
                                 }),
                             )
                         })),
@@ -549,120 +2148,410 @@ impl BootsApp {
             })
             .child(
                 div()
-                    .px_3()
-                    .pt_2()
-                    .pb_1()
-                    .text_size(px(11.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme::text_muted())
-                    .child("Workspace"),
-            )
-            .child(
-                div()
-                    .id("bot-list-scroll")
+                    .relative()
                     .flex_1()
-                    .overflow_y_scroll()
-                    .px_2()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .children(self.bots.iter().map(|bot| {
-                        let active = selected.as_deref() == Some(bot.id.as_str());
-                        let bot_id = bot.id.clone();
-                        let name = bot.name.clone();
-                        let preview = self.bot_preview(bot);
-                        let accent = theme::bot_accent(bot.accent_color.as_deref());
-                        bot_list_row(
-                            name,
-                            preview,
-                            accent,
-                            active,
-                            cx.listener(move |this, _, _, cx| {
-                                this.select_bot(bot_id.clone(), cx);
-                            }),
-                        )
-                    })),
+                    .min_h(px(0.))
+                    .child(
+                        div()
+                            .id("bot-list-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .px(px(8.))
+                            .pb(px(28.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(sidebar_section_label("Workspace"))
+                            .when(filtered_bots.is_empty(), |el| {
+                                el.child(
+                                    div()
+                                        .px(px(12.))
+                                        .py(px(10.))
+                                        .text_size(px(12.5))
+                                        .text_color(theme::text_muted())
+                                        .child(if self.bots.is_empty() {
+                                            "No bots yet. Click + to create one."
+                                        } else {
+                                            "No matching bots."
+                                        }),
+                                )
+                            })
+                            .children(filtered_bots.iter().map(|(orig_idx, bot)| {
+                                let active = selected.as_deref() == Some(bot.id.as_str());
+                                let pinned = self.prefs.pinned_bot_ids.contains(&bot.id);
+                                let bot_id = bot.id.clone();
+                                let pin_id = bot.id.clone();
+                                let name = bot.name.clone();
+                                let preview = self.bot_preview(bot);
+                                let shape = BlobShape::from_bot(
+                                    bot.avatar_shape.as_deref(),
+                                    &bot.id,
+                                    *orig_idx,
+                                );
+                                let color = theme::bot_accent_for_index(
+                                    *orig_idx,
+                                    bot.accent_color.as_deref(),
+                                );
+                                bot_list_row(
+                                    bot_id.clone(),
+                                    name,
+                                    preview,
+                                    shape,
+                                    color,
+                                    active,
+                                    pinned,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.select_bot(bot_id.clone(), cx);
+                                    }),
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.toggle_pin_bot(pin_id.clone(), cx);
+                                    }),
+                                )
+                            })),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .child(fade_bottom(theme::sidebar_bg(), 34.)),
+                    ),
             )
-            .child(profile_footer());
+            .child(profile_footer(
+                self.prefs.user_initials(),
+                self.prefs.display_name.clone(),
+                self.profile_menu_open,
+                cx.listener(|this, _, _, cx| {
+                    this.profile_menu_open = !this.profile_menu_open;
+                    this.composer_plus_open = false;
+                    this.composer_prompts_open = false;
+                    cx.notify();
+                }),
+                cx.listener(|this, _, window, cx| {
+                    this.open_settings(SettingsTab::Models, window, cx);
+                }),
+            ));
 
-        let messages = self.messages.clone();
-        let chat_body = div()
-            .id("chat-messages")
-            .flex_1()
-            .overflow_y_scroll()
-            .px_5()
-            .py_4()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .when(messages.is_empty(), |el| {
-                el.child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(13.))
-                        .text_color(theme::text_muted())
-                        .child("Send a message to start the conversation."),
+        // -------------------------------------------------------------------
+        // Center chat pane
+        // -------------------------------------------------------------------
+        let bot_name = self.selected_bot_name();
+        let bot_instructions = self.selected_bot_instructions();
+        let shape = self.selected_bot_shape();
+        let raw_bot_accent = self.selected_bot_raw_accent();
+        let effective_model = self.effective_chat_model();
+        let messages = &self.messages;
+        let last_assistant_idx = messages.iter().rposition(|m| m.role == Role::Assistant);
+        let react_idx = self.react_menu_idx;
+        let more_idx = self.more_menu_idx;
+        let speaking_idx = self.speech_child.as_ref().map(|(i, _)| *i);
+        let active_sid_copy = self.session_id.clone().unwrap_or_default();
+        let session_label = self
+            .session_id
+            .as_deref()
+            .and_then(|sid| self.sessions.iter().find(|s| s.id == sid))
+            .and_then(|s| s.title.clone())
+            .unwrap_or_else(|| format!("Conversation with {bot_name}"));
+
+        let message_rows: Vec<_> = messages
+            .iter()
+            .enumerate()
+            .map(|(idx, line)| {
+                let is_user = line.role == Role::User;
+                let grouped_prev = idx > 0 && messages[idx - 1].role == line.role;
+                let show_actions = Some(idx) == last_assistant_idx && !streaming;
+                let reply_text = line.text.clone();
+                let copy_text = line.text.clone();
+                let speak_text = line.text.clone();
+                let msg_id_str = format!(
+                    "{active_sid_copy}:{}",
+                    line.seq
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| format!("local-{idx}"))
+                );
+                let view_rx = cx.entity();
+                chat_message_row(
+                    MessageRow {
+                        idx,
+                        available_width: message_width,
+                        is_user,
+                        text: line.text.clone(),
+                        images: &line.images,
+                        reactions: &line.reactions,
+                        accent,
+                        grouped_with_prev: grouped_prev,
+                        grouped_with_next: messages
+                            .get(idx + 1)
+                            .is_some_and(|next| next.role == line.role),
+                        show_actions,
+                        compact,
+                        react_menu_open: react_idx == Some(idx),
+                        more_menu_open: more_idx == Some(idx),
+                        speaking_this: speaking_idx == Some(idx),
+                    },
+                    cx.listener(move |this, _, _, cx| {
+                        this.more_menu_idx = None;
+                        this.react_menu_idx = if this.react_menu_idx == Some(idx) {
+                            None
+                        } else {
+                            Some(idx)
+                        };
+                        cx.notify();
+                    }),
+                    move |emoji, _, cx| {
+                        view_rx.update(cx, |this, cx| {
+                            this.toggle_message_reaction(idx, emoji, cx);
+                        });
+                    },
+                    cx.listener(move |this, _, window, cx| {
+                        this.react_menu_idx = None;
+                        this.more_menu_idx = None;
+                        this.reply_preview = Some(reply_text.clone());
+                        this.sync_composer_theme(cx);
+                        let focus = this.composer_field.read(cx).focus_handle(cx);
+                        window.focus(&focus, cx);
+                        cx.notify();
+                    }),
+                    cx.listener(move |this, _, _, cx| {
+                        this.react_menu_idx = None;
+                        this.more_menu_idx = if this.more_menu_idx == Some(idx) {
+                            None
+                        } else {
+                            Some(idx)
+                        };
+                        cx.notify();
+                    }),
+                    cx.listener(move |this, _, _, cx| {
+                        this.more_menu_idx = None;
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                        this.show_toast("Message copied", cx);
+                    }),
+                    cx.listener(move |this, _, _, cx| {
+                        this.more_menu_idx = None;
+                        cx.write_to_clipboard(ClipboardItem::new_string(msg_id_str.clone()));
+                        this.show_toast("Message ID copied", cx);
+                    }),
+                    cx.listener(move |this, _, _, cx| {
+                        this.toggle_speak_message(idx, &speak_text, cx);
+                    }),
                 )
             })
-            .children(messages.iter().map(|line| {
-                chat_bubble(line.role == Role::User, line.text.clone())
-            }));
+            .collect();
 
-        let bot_name = self.selected_bot_name();
-        let accent = self.selected_bot_accent();
-        let status = self.status_line.clone();
-        let chat = div()
+        let chat_body = div()
+            .id("chat-messages")
+            .track_scroll(&self.chat_scroll)
             .flex_1()
-            .min_w(px(0.))
-            .h_full()
+            .min_h(px(0.))
+            .w_full()
+            .overflow_y_scroll()
+            .px(px(chat_inset))
+            .pt(px(theme::TOOLBAR_HEIGHT + 12.))
+            .pb(px(38.))
             .flex()
             .flex_col()
+            .when(messages.is_empty(), |el| {
+                el.child(empty_chat_hero(
+                    bot_name.clone(),
+                    bot_instructions,
+                    shape,
+                    raw_bot_accent,
+                    Some(effective_model.clone()),
+                ))
+            })
+            .when(!messages.is_empty(), |el| {
+                el.child(context_divider(shape, raw_bot_accent, session_label))
+                    .children(message_rows)
+            });
+
+        let plus_menu_open = self.composer_plus_open;
+        let prompts_open = self.composer_prompts_open;
+        let saved_prompts = &self.prefs.saved_prompts;
+        let reply_preview = self.reply_preview.clone();
+        let attachments = &self.attachments;
+        let view_att = cx.entity();
+
+        let chat = div()
+            .id("chat-pane")
+            .relative()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .h_full()
             .bg(theme::chat_bg())
+            .drag_over::<ExternalPaths>(move |s, _, _, _| {
+                s.border_1().border_color(accent)
+            })
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.attach_paths(paths.0.iter().cloned().collect(), cx);
+            }))
             .on_action(cx.listener(|this, _: &SendMessage, _, cx| {
+                if !this.prefs.send_with_cmd_enter {
+                    this.send_message(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SendMessageCmd, _, cx| {
                 this.send_message(cx);
             }))
-            .child(chat_header(
-                bot_name,
-                accent,
+            .child(chat_body)
+            .child(floating_chat_header(
+                bot_name.clone(),
+                shape,
+                raw_bot_accent,
+                streaming,
+                rail_open,
                 cx.listener(|this, _, _, cx| {
-                    this.open_settings(cx);
+                    this.open_bot_profile(cx);
+                }),
+                cx.listener(|this, _, _, cx| {
+                    if let Some(bid) = this.selected_bot_id.clone() {
+                        this.create_new_session_for_bot(&bid, cx);
+                    }
+                }),
+                cx.listener(|this, _, _, cx| {
+                    this.copy_conversation(cx);
+                }),
+                cx.listener(|this, _, _, cx| {
+                    this.prefs.right_rail_open = true;
+                    this.prefs.save();
+                    cx.notify();
                 }),
             ))
             .child(
                 div()
-                    .px_5()
-                    .pb_1()
-                    .text_size(px(12.))
-                    .text_color(theme::text_muted())
-                    .child(status),
-            )
-            .child(chat_body)
-            .child(composer_bar(
-                composer_field,
-                streaming,
-                cx.listener(|this, _, _, cx| {
-                    this.send_message(cx);
-                }),
-            ));
+                    .relative()
+                    .flex_shrink_0()
+                    .mx(px(chat_inset))
+                    .mb(px(theme::COMPOSER_BOTTOM))
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom(gpui::relative(1.))
+                            .left(px(-chat_inset))
+                            .right(px(-chat_inset))
+                            .child(fade_bottom(theme::chat_bg(), 28.)),
+                    )
+                    .when(plus_menu_open, |el| {
+                        el.child(composer_plus_menu(
+                            cx.listener(|this, _, _, cx| {
+                                this.prompt_attach_files(cx);
+                            }),
+                            cx.listener(|this, _, _, cx| {
+                                this.composer_plus_open = false;
+                                this.composer_prompts_open = true;
+                                cx.notify();
+                            }),
+                            cx.listener(|this, _, _, cx| {
+                                this.composer_plus_open = false;
+                                if let Some(bid) = this.selected_bot_id.clone() {
+                                    this.create_new_session_for_bot(&bid, cx);
+                                }
+                            }),
+                        ))
+                    })
+                    .when(prompts_open, |el| {
+                        let view = cx.entity();
+                        el.child(composer_prompts_popover(
+                            saved_prompts,
+                            move |body: String, w, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.insert_prompt(body, w, cx);
+                                });
+                            },
+                            cx.listener(|this, _, _, cx| {
+                                this.composer_prompts_open = false;
+                                this.prefs.right_rail_open = true;
+                                this.right_rail_tab = RightRailTab::Library;
+                                this.prefs.save();
+                                cx.notify();
+                            }),
+                        ))
+                    })
+                    .child(composer_bar(
+                        composer_field,
+                        accent,
+                        has_text,
+                        streaming,
+                        composer_focused,
+                        plus_menu_open || prompts_open,
+                        reply_preview,
+                        attachments,
+                        cx.listener(|this, _, _, cx| {
+                            this.reply_preview = None;
+                            this.sync_composer_theme(cx);
+                            cx.notify();
+                        }),
+                        move |idx, _, cx| {
+                            view_att.update(cx, |this, cx| {
+                                if idx < this.attachments.len() {
+                                    this.attachments.remove(idx);
+                                    cx.notify();
+                                }
+                            });
+                        },
+                        cx.listener(|this, _, _, cx| {
+                            if this.composer_prompts_open {
+                                this.composer_prompts_open = false;
+                                this.composer_plus_open = false;
+                            } else {
+                                this.composer_plus_open = !this.composer_plus_open;
+                            }
+                            this.profile_menu_open = false;
+                            this.react_menu_idx = None;
+                            this.more_menu_idx = None;
+                            cx.notify();
+                        }),
+                        cx.listener(|this, _, _, cx| {
+                            this.send_message(cx);
+                        }),
+                    )),
+            );
+
+        // -------------------------------------------------------------------
+        // Right panel
+        // -------------------------------------------------------------------
+        let visible_sessions = if self.show_all_sessions {
+            self.sessions.len()
+        } else {
+            4
+        };
+        let has_more_sessions = self.sessions.len() > 4;
+        let show_all = self.show_all_sessions;
+        let active_session_id = self.session_id.clone();
+        let server_host = self.server_host();
+        let sub_override = self
+            .selected_bot()
+            .and_then(|b| b.sub_agent_model.clone())
+            .unwrap_or_else(|| "Global".into());
+        let session_count = self.sessions.len();
+        let adding_prompt = self.adding_prompt;
+        let p_title_field = self.prompt_title_field.clone();
+        let p_body_field = self.prompt_body_field.clone();
+        let prompts_clone = self.prefs.saved_prompts.clone();
 
         let right_rail = div()
-            .w(theme::right_rail_width())
+            .w(px(right_w))
+            .flex_shrink_0()
             .h_full()
             .flex()
             .flex_col()
-            .bg(theme::sidebar_bg())
-            .border_l_1()
-            .border_color(theme::border_subtle())
-            .p_4()
-            .gap_3()
-            .child(rail_header())
-            .child(rail_tabs(
-                activity_tab,
+            .bg(theme::rail_bg())
+            .child(right_rail_top_bar(
+                cx.listener(|this, _, window, cx| {
+                    this.open_settings(SettingsTab::General, window, cx);
+                }),
                 cx.listener(|this, _, _, cx| {
-                    this.right_rail_tab = RightRailTab::Activity;
+                    this.prefs.right_rail_open = false;
+                    this.prefs.save();
+                    cx.notify();
+                }),
+            ))
+            .child(rail_segmented_tabs(
+                sessions_tab,
+                cx.listener(|this, _, _, cx| {
+                    this.right_rail_tab = RightRailTab::Sessions;
                     cx.notify();
                 }),
                 cx.listener(|this, _, _, cx| {
@@ -672,161 +2561,448 @@ impl BootsApp {
             ))
             .child(
                 div()
-                    .id("rail-scroll")
+                    .relative()
                     .flex_1()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .when(activity_tab, |panel| {
-                        panel
-                            .child(activity_row("Merged PR #853"))
-                            .child(activity_row("Session started"))
-                            .child(activity_row("Model settings viewed"))
-                            .child(
-                                div()
-                                    .pt_2()
-                                    .text_size(px(12.))
-                                    .text_color(theme::text_muted())
-                                    .cursor_pointer()
-                                    .child("Show more"),
-                            )
-                    })
-                    .when(!activity_tab, |panel| {
-                        panel.child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(theme::text_secondary())
-                                .child("Saved prompts and files will appear here."),
-                        )
-                    }),
+                    .min_h(px(0.))
+                    .child(
+                        div()
+                            .id(if sessions_tab {
+                                "chats-scroll"
+                            } else {
+                                "library-scroll"
+                            })
+                            .size_full()
+                            .overflow_y_scroll()
+                            .px(px(theme::GUTTER))
+                            .pt(px(10.))
+                            .pb(px(28.))
+                            .flex()
+                            .flex_col()
+                            .when(sessions_tab, |panel_view| {
+                                panel_view
+                                    .child(
+                                        panel()
+                                            .when(self.sessions.is_empty(), |el| {
+                                                el.child(
+                                                    div()
+                                                        .px(px(8.))
+                                                        .py(px(10.))
+                                                        .text_size(px(theme::CAPTION))
+                                                        .text_color(theme::text_muted())
+                                                        .child("No chats yet."),
+                                                )
+                                            })
+                                            .children(
+                                                self.sessions.iter().take(visible_sessions).map(
+                                                    |sess| {
+                                                        let is_active = active_session_id
+                                                            .as_deref()
+                                                            == Some(sess.id.as_str());
+                                                        let open_id = sess.id.clone();
+                                                        let del_id = sess.id.clone();
+                                                        session_row(
+                                                            sess,
+                                                            is_active,
+                                                            accent,
+                                                            cx.listener(move |this, _, _, cx| {
+                                                                this.open_existing_session(
+                                                                    &open_id, cx,
+                                                                );
+                                                            }),
+                                                            cx.listener(move |this, _, _, cx| {
+                                                                this.delete_session_by_id(
+                                                                    del_id.clone(),
+                                                                    cx,
+                                                                );
+                                                            }),
+                                                        )
+                                                    },
+                                                ),
+                                            )
+                                            .when(has_more_sessions, |el| {
+                                                el.child(
+                                                    div()
+                                                        .id("sessions-show-more")
+                                                        .flex_shrink_0()
+                                                        .w_full()
+                                                        .py(px(7.))
+                                                        .flex()
+                                                        .justify_center()
+                                                        .text_size(px(theme::CAPTION))
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(theme::text_muted())
+                                                        .cursor_pointer()
+                                                        .hover(|s| {
+                                                            s.text_color(theme::text_secondary())
+                                                        })
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.show_all_sessions =
+                                                                !this.show_all_sessions;
+                                                            cx.notify();
+                                                        }))
+                                                        .child(if show_all {
+                                                            "Show less"
+                                                        } else {
+                                                            "Show more"
+                                                        }),
+                                                )
+                                            }),
+                                    )
+                                    .child(rail_section_header("Active bot", None))
+                                    .child(active_bot_status_card(
+                                        bot_name.to_string(),
+                                        streaming,
+                                        shape,
+                                        raw_bot_accent,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.open_bot_profile(cx);
+                                        }),
+                                    ))
+                                    .child(rail_section_header("Details", None))
+                                    .child(rail_card(vec![
+                                        rail_kv_row("Model", effective_model.clone(), false),
+                                        rail_kv_row("Helper", sub_override, true),
+                                        rail_kv_row("Server", server_host.clone(), true),
+                                        rail_kv_row("Chats", session_count.to_string(), true),
+                                    ]))
+                                    .child(rail_section_header("Actions", None))
+                                    .child(rail_card(vec![
+                                        rail_action_row(
+                                            "rail-act-new",
+                                            icons::ICON_CHAT_NEW,
+                                            "New chat",
+                                            false,
+                                            cx.listener(|this, _, _, cx| {
+                                                if let Some(bid) = this.selected_bot_id.clone() {
+                                                    this.create_new_session_for_bot(&bid, cx);
+                                                }
+                                            }),
+                                        ),
+                                        rail_action_row(
+                                            "rail-act-edit",
+                                            icons::ICON_EDIT,
+                                            "Edit bot",
+                                            true,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.open_bot_profile(cx);
+                                            }),
+                                        ),
+                                        rail_action_row(
+                                            "rail-act-copy",
+                                            icons::ICON_COPY,
+                                            "Copy transcript",
+                                            true,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.copy_conversation(cx);
+                                            }),
+                                        ),
+                                    ]))
+                            })
+                            .when(!sessions_tab, |panel_view| {
+                                panel_view
+                                    .child(rail_section_header(
+                                        "Quick prompts",
+                                        Some(
+                                            div()
+                                                .id("lib-add-toggle")
+                                                .text_size(px(theme::CAPTION))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(accent)
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.adding_prompt = !this.adding_prompt;
+                                                    cx.notify();
+                                                }))
+                                                .child(if adding_prompt {
+                                                    "Cancel"
+                                                } else {
+                                                    "+ Add"
+                                                })
+                                                .into_any_element(),
+                                        ),
+                                    ))
+                                    .when(adding_prompt, |el| {
+                                        el.child(
+                                            panel()
+                                                .p(px(12.))
+                                                .gap(px(8.))
+                                                .child(line_input::labeled_field(
+                                                    "Title",
+                                                    p_title_field,
+                                                ))
+                                                .child(line_input::labeled_field(
+                                                    "Prompt",
+                                                    p_body_field,
+                                                ))
+                                                .child(compact_button(
+                                                    "lib-save-prompt",
+                                                    "Save prompt",
+                                                    Some(accent),
+                                                    true,
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.save_new_prompt(cx);
+                                                    }),
+                                                )),
+                                        )
+                                    })
+                                    .when(prompts_clone.is_empty(), |el| {
+                                        el.child(
+                                            div()
+                                                .px(px(6.))
+                                                .py(px(8.))
+                                                .text_size(px(theme::CAPTION))
+                                                .text_color(theme::text_muted())
+                                                .child("No saved prompts yet."),
+                                        )
+                                    })
+                                    .when(!prompts_clone.is_empty(), |el| {
+                                        el.child(
+                                            panel()
+                                                .when(adding_prompt, |s| s.mt(px(10.)))
+                                                .children(prompts_clone.iter().map(|p| {
+                                                    let body = p.body.clone();
+                                                    let del_id = p.id.clone();
+                                                    library_prompt_card(
+                                                        p,
+                                                        cx.listener(move |this, _, window, cx| {
+                                                            this.insert_prompt(
+                                                                body.clone(),
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        }),
+                                                        cx.listener(move |this, _, _, cx| {
+                                                            this.delete_prompt(del_id.clone(), cx);
+                                                        }),
+                                                    )
+                                                })),
+                                        )
+                                    })
+                            }),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .child(fade_top(theme::rail_bg(), 10.)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .child(fade_bottom(theme::rail_bg(), 28.)),
+                    ),
             );
 
+        // -------------------------------------------------------------------
+        // Compose main shell + drag handles + popovers + overlays
+        // -------------------------------------------------------------------
+        let left_dragging = self.resize_drag.is_some_and(|d| d.side == ResizeSide::Left);
+        let right_dragging = self
+            .resize_drag
+            .is_some_and(|d| d.side == ResizeSide::Right);
+
+        let right_side = if self.bot_profile_open {
+            self.render_bot_profile(cx).into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .h_full()
+                .flex()
+                .flex_row()
+                .child(chat)
+                .when(rail_open, |el| {
+                    el.child(resize_handle(
+                        "resize-right",
+                        right_dragging,
+                        accent,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            this.resize_drag = Some(ResizeDrag {
+                                side: ResizeSide::Right,
+                                start_x: ev.position.x.as_f32(),
+                                start_width: right_w,
+                            });
+                            cx.notify();
+                        }),
+                        cx.listener(|this, _, _, cx| {
+                            this.prefs.right_rail_width = DEFAULT_RIGHT_RAIL_WIDTH;
+                            this.prefs.save();
+                            cx.notify();
+                        }),
+                    ))
+                    .child(right_rail)
+                })
+                .into_any_element()
+        };
+
+        let toast = self.toast_message.clone();
+        let profile_menu_open = self.profile_menu_open;
+        let overlay = self.overlay;
+        let total_bots = self.bots.len();
+        let total_sessions = self.all_sessions_count;
+
         div()
+            .id("boots-main")
+            .relative()
             .size_full()
             .flex()
             .flex_row()
+            .when(cfg!(target_os = "macos"), |s| s.font_family("Avenir Next"))
+            .text_size(px(theme::LABEL))
+            .line_height(px(20.))
             .bg(theme::app_bg())
-            .child(sidebar)
-            .child(chat)
-            .child(right_rail)
-    }
-
-    fn render_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let settings_chat_field = self.settings_chat_field.clone();
-        let effective = self
-            .settings_view
-            .as_ref()
-            .map(|v| {
-                v.effective_global
-                    .iter()
-                    .map(|(k, val)| format!("{k}: {val}"))
-                    .collect::<Vec<_>>()
-                    .join("\n")
+            .when(self.resize_drag.is_some(), |el| {
+                el.cursor(CursorStyle::ResizeLeftRight)
             })
-            .unwrap_or_else(|| "No settings loaded.".to_string());
-
-        div()
-            .size_full()
-            .bg(theme::app_bg())
-            .flex()
-            .flex_col()
-            .p_6()
-            .gap_4()
-            .text_color(theme::text_primary())
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Model settings"),
-                    )
-                    .child(ghost_button(
-                        "Back to chat",
-                        cx.listener(|this, _, _, cx| {
-                            this.screen = Screen::Main;
-                            cx.notify();
-                        }),
-                    )),
+            .on_mouse_move(cx.listener(Self::on_root_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_root_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_root_mouse_up))
+            .on_action(cx.listener(Self::on_escape))
+            .when(
+                profile_menu_open
+                    || plus_menu_open
+                    || prompts_open
+                    || react_idx.is_some()
+                    || more_idx.is_some(),
+                |el| {
+                    // Dismiss only the menu that was open before this click. Its
+                    // action may have opened another menu in the meantime.
+                    el.on_click(cx.listener(move |this, _, _, cx| {
+                        if profile_menu_open {
+                            this.profile_menu_open = false;
+                        }
+                        if plus_menu_open {
+                            this.composer_plus_open = false;
+                        }
+                        if prompts_open {
+                            this.composer_prompts_open = false;
+                        }
+                        if react_idx == this.react_menu_idx {
+                            this.react_menu_idx = None;
+                        }
+                        if more_idx == this.more_menu_idx {
+                            this.more_menu_idx = None;
+                        }
+                        cx.notify();
+                    }))
+                },
             )
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(theme::text_secondary())
-                    .child(self.status_line.clone()),
-            )
-            .child(line_input::labeled_field(
-                "Global chat model",
-                settings_chat_field,
-            ))
-            .child(primary_button(
-                "Save global chat model",
-                true,
+            .child(sidebar)
+            .child(resize_handle(
+                "resize-left",
+                left_dragging,
+                accent,
+                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                    this.resize_drag = Some(ResizeDrag {
+                        side: ResizeSide::Left,
+                        start_x: ev.position.x.as_f32(),
+                        start_width: sidebar_w,
+                    });
+                    cx.notify();
+                }),
                 cx.listener(|this, _, _, cx| {
-                    this.save_settings(cx);
+                    this.prefs.sidebar_width = DEFAULT_SIDEBAR_WIDTH;
+                    this.prefs.save();
+                    cx.notify();
                 }),
             ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(theme::text_muted())
-                            .child("Effective roles (read-only)"),
-                    )
-                    .child(
-                        div()
-                            .id("settings-effective")
-                            .p_3()
-                            .rounded(theme::radius_lg())
-                            .bg(theme::panel_bg())
-                            .border_1()
-                            .border_color(theme::border_subtle())
-                            .text_size(px(13.))
-                            .overflow_y_scroll()
-                            .max_h(px(320.))
-                            .child(effective),
-                    ),
+            .child(right_side)
+            .when_some(hovered_pinned, |el, (name, p_shape, p_accent, preview)| {
+                el.when(!profile_menu_open && overlay == Overlay::None, |el| {
+                    el.child(pinned_hover_popover(
+                        name,
+                        p_shape,
+                        p_accent,
+                        preview,
+                        tile_right.unwrap_or(sidebar_w) + 4.,
+                        theme::TOOLBAR_HEIGHT + 14. + if search_open { 42. } else { 0. },
+                    ))
+                })
+            })
+            .when(profile_menu_open, |el| {
+                el.child(profile_popover_menu(
+                    sidebar_w,
+                    server_host.clone(),
+                    total_bots,
+                    total_sessions,
+                    cx.listener(|this, _, window, cx| {
+                        this.open_settings(SettingsTab::General, window, cx);
+                    }),
+                    cx.listener(|this, _, window, cx| {
+                        this.open_create_bot_modal(window, cx);
+                    }),
+                    cx.listener(|this, _, _, cx| {
+                        this.profile_menu_open = false;
+                        this.start_load_bots(cx);
+                        this.show_toast("Refreshing…", cx);
+                    }),
+                    cx.listener(|this, _, _, cx| {
+                        this.sign_out(cx);
+                    }),
+                ))
+            })
+            .when(overlay == Overlay::CreateBot, |el| {
+                el.child(self.render_create_bot_modal(viewport.height < px(612.), cx))
+            })
+            .when_some(
+                match overlay {
+                    Overlay::Settings(tab) => Some(tab),
+                    _ => None,
+                },
+                |el, tab| el.child(self.render_settings_modal(tab, cx)),
             )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(theme::text_muted())
-                    .child(
-                        "GET /v1/settings/models is public; PATCH requires your paired device token.",
-                    ),
-            )
+            .when_some(toast, |el, msg| el.child(floating_toast(msg)))
     }
 }
 
+#[cfg(target_os = "macos")]
+fn sync_motion_preference(cx: &mut App) {
+    let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+    cx.set_reduce_motion(workspace.accessibilityDisplayShouldReduceMotion());
+}
+
 pub fn init(cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    sync_motion_preference(cx);
     line_input::register_line_input_bindings(cx);
     cx.bind_keys([
         KeyBinding::new("tab", FormTab, None),
         KeyBinding::new("shift-tab", FormTabPrev, None),
         KeyBinding::new("enter", SendMessage, Some("ComposerInput")),
+        KeyBinding::new("cmd-enter", SendMessageCmd, Some("ComposerInput")),
         KeyBinding::new("enter", PairSubmit, Some("PairingInput")),
+        KeyBinding::new("escape", CancelOverlay, None),
     ]);
 
-    let bounds = Bounds::centered(None, size(px(1200.), px(780.0)), cx);
+    let bounds = Bounds::centered(None, size(px(1280.), px(800.0)), cx);
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(640.), px(480.))),
+            window_min_size: Some(size(px(820.), px(540.))),
             titlebar: Some(TitlebarOptions {
                 title: Some("Boots".into()),
-                ..Default::default()
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(14.), px(20.))),
             }),
             ..Default::default()
         },
-        |_, cx| cx.new(|cx| BootsApp::new(cx)),
+        |_window, cx| {
+            cx.new(|cx| {
+                #[cfg(target_os = "macos")]
+                cx.observe_window_activation(_window, |_, window, cx| {
+                    if window.is_window_active() {
+                        sync_motion_preference(cx);
+                    }
+                })
+                .detach();
+                BootsApp::new(cx)
+            })
+        },
     )
     .detach_and_log_err(cx);
     cx.activate(true);

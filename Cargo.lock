@@ -682,14 +682,19 @@ name = "boots-gpui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "boots-client",
  "boots-credentials",
  "boots-pairing",
+ "chrono",
  "futures",
  "gpui",
  "gpui_platform",
+ "objc2-app-kit 0.3.2",
  "serde",
+ "serde_json",
  "tokio",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -709,6 +714,7 @@ dependencies = [
  "anyhow",
  "async-stream",
  "axum",
+ "base64 0.22.1",
  "chrono",
  "clap",
  "futures",

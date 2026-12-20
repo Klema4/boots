@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+base64 = "0.22"
 boots-client = { path = "../boots-client" }
 boots-credentials = { path = "../boots-credentials" }
 boots-pairing = { path = "../boots-pairing" }
@@ -20,5 +21,10 @@ gpui = "0.3"
 # SDKROOT makes the build script hit the stub toolchain inside Xcode.app.
 gpui_platform = { version = "0.3", features = ["runtime_shaders", "font-kit"] }
 serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
 unicode-segmentation = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSWorkspace"] }
