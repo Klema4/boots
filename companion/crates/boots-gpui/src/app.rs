@@ -11,11 +11,11 @@ use crate::line_input::{self, LineInput};
 use crate::runtime;
 use crate::theme;
 use crate::widgets::{
-    bot_list_row, chat_bubble, composer_bar, ghost_button, pinned_bot_circle, primary_button,
-    rail_tabs, search_placeholder,
+    activity_row, bot_list_row, chat_bubble, chat_header, composer_bar, ghost_button,
+    pinned_bot_circle, primary_button, profile_footer, rail_header, rail_tabs, sidebar_toolbar,
 };
 
-actions!(boots_app, [FormTab, FormTabPrev]);
+actions!(boots_app, [FormTab, FormTabPrev, SendMessage, PairSubmit]);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
@@ -75,8 +75,8 @@ impl BootsApp {
                     cx,
                 )
             }),
-            code_field: cx.new(|cx| LineInput::new("", "Pairing code", cx)),
-            composer_field: cx.new(|cx| LineInput::new("", "Message", cx)),
+            code_field: cx.new(LineInput::pairing_code),
+            composer_field: cx.new(|cx| LineInput::composer("Message", cx)),
             settings_chat_field: cx.new(|cx| LineInput::new("", "Global chat model", cx)),
             status_line: if paired {
                 "Loading bots…".into()
@@ -127,6 +127,7 @@ impl BootsApp {
                         if let Some(id) = app.selected_bot_id.clone() {
                             app.open_session_for_bot(&id, cx);
                         }
+                        app.update_composer_placeholder(cx);
                         cx.notify();
                     });
                 }
@@ -180,6 +181,7 @@ impl BootsApp {
         self.session_id = None;
         self.continuation_token = None;
         self.open_session_for_bot(&bot_id, cx);
+        self.update_composer_placeholder(cx);
         cx.notify();
     }
 
@@ -395,6 +397,31 @@ impl BootsApp {
             .map(|b| b.name.clone().into())
             .unwrap_or_else(|| "Boots".into())
     }
+
+    fn selected_bot_accent(&self) -> gpui::Hsla {
+        self.selected_bot_id
+            .as_ref()
+            .and_then(|id| self.bots.iter().find(|b| &b.id == id))
+            .map(|b| theme::bot_accent(b.accent_color.as_deref()))
+            .unwrap_or_else(theme::accent_primary)
+    }
+
+    fn update_composer_placeholder(&mut self, cx: &mut Context<Self>) {
+        let name = self.selected_bot_name();
+        let placeholder = format!("Message to {name}");
+        self.composer_field.update(cx, |field, cx| {
+            field.set_placeholder(placeholder, cx);
+        });
+    }
+
+    fn bot_preview(&self, bot: &Bot) -> String {
+        if self.selected_bot_id.as_deref() == Some(bot.id.as_str()) {
+            if let Some(last) = self.messages.last() {
+                return theme::truncate_preview(&last.text, 42);
+            }
+        }
+        theme::truncate_preview(&bot.instructions, 42)
+    }
 }
 
 impl Render for BootsApp {
@@ -422,6 +449,9 @@ impl BootsApp {
             .text_color(theme::text_primary())
             .on_action(cx.listener(Self::on_form_tab))
             .on_action(cx.listener(Self::on_form_tab_prev))
+            .on_action(cx.listener(|this, _: &PairSubmit, _, cx| {
+                this.pair(cx);
+            }))
             .child(
                 div()
                     .w_full()
@@ -492,23 +522,7 @@ impl BootsApp {
             .bg(theme::sidebar_bg())
             .border_r_1()
             .border_color(theme::border_subtle())
-            .child(
-                div()
-                    .px_3()
-                    .pt_4()
-                    .pb_2()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme::text_primary())
-                            .child("Boots"),
-                    )
-                    .child(search_placeholder()),
-            )
+            .child(div().px_3().pt_4().pb_2().child(sidebar_toolbar()))
             .when(!self.bots.is_empty(), |col| {
                 col.child(
                     div()
@@ -541,7 +555,7 @@ impl BootsApp {
                     .text_size(px(11.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme::text_muted())
-                    .child("BOTS"),
+                    .child("Workspace"),
             )
             .child(
                 div()
@@ -556,9 +570,11 @@ impl BootsApp {
                         let active = selected.as_deref() == Some(bot.id.as_str());
                         let bot_id = bot.id.clone();
                         let name = bot.name.clone();
+                        let preview = self.bot_preview(bot);
                         let accent = theme::bot_accent(bot.accent_color.as_deref());
                         bot_list_row(
                             name,
+                            preview,
                             accent,
                             active,
                             cx.listener(move |this, _, _, cx| {
@@ -567,18 +583,7 @@ impl BootsApp {
                         )
                     })),
             )
-            .child(
-                div()
-                    .p_3()
-                    .border_t_1()
-                    .border_color(theme::border_subtle())
-                    .child(ghost_button(
-                        "Model settings",
-                        cx.listener(|this, _, _, cx| {
-                            this.open_settings(cx);
-                        }),
-                    )),
-            );
+            .child(profile_footer());
 
         let messages = self.messages.clone();
         let chat_body = div()
@@ -606,6 +611,9 @@ impl BootsApp {
                 chat_bubble(line.role == Role::User, line.text.clone())
             }));
 
+        let bot_name = self.selected_bot_name();
+        let accent = self.selected_bot_accent();
+        let status = self.status_line.clone();
         let chat = div()
             .flex_1()
             .min_w(px(0.))
@@ -613,35 +621,23 @@ impl BootsApp {
             .flex()
             .flex_col()
             .bg(theme::chat_bg())
+            .on_action(cx.listener(|this, _: &SendMessage, _, cx| {
+                this.send_message(cx);
+            }))
+            .child(chat_header(
+                bot_name,
+                accent,
+                cx.listener(|this, _, _, cx| {
+                    this.open_settings(cx);
+                }),
+            ))
             .child(
                 div()
                     .px_5()
-                    .py_3()
-                    .border_b_1()
-                    .border_color(theme::border_subtle())
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .text_size(px(15.))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(theme::text_primary())
-                                    .child(self.selected_bot_name()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(theme::text_muted())
-                                    .child(self.status_line.clone()),
-                            ),
-                    ),
+                    .pb_1()
+                    .text_size(px(12.))
+                    .text_color(theme::text_muted())
+                    .child(status),
             )
             .child(chat_body)
             .child(composer_bar(
@@ -652,11 +648,6 @@ impl BootsApp {
                 }),
             ));
 
-        let rail_body = if activity_tab {
-            "Session activity and tools will appear here."
-        } else {
-            "Saved prompts and files will appear here."
-        };
         let right_rail = div()
             .w(theme::right_rail_width())
             .h_full()
@@ -666,7 +657,8 @@ impl BootsApp {
             .border_l_1()
             .border_color(theme::border_subtle())
             .p_4()
-            .gap_4()
+            .gap_3()
+            .child(rail_header())
             .child(rail_tabs(
                 activity_tab,
                 cx.listener(|this, _, _, cx| {
@@ -680,15 +672,34 @@ impl BootsApp {
             ))
             .child(
                 div()
+                    .id("rail-scroll")
                     .flex_1()
-                    .rounded(theme::radius_lg())
-                    .bg(theme::panel_bg())
-                    .border_1()
-                    .border_color(theme::border_subtle())
-                    .p_4()
-                    .text_size(px(13.))
-                    .text_color(theme::text_secondary())
-                    .child(rail_body),
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .when(activity_tab, |panel| {
+                        panel
+                            .child(activity_row("Merged PR #853"))
+                            .child(activity_row("Session started"))
+                            .child(activity_row("Model settings viewed"))
+                            .child(
+                                div()
+                                    .pt_2()
+                                    .text_size(px(12.))
+                                    .text_color(theme::text_muted())
+                                    .cursor_pointer()
+                                    .child("Show more"),
+                            )
+                    })
+                    .when(!activity_tab, |panel| {
+                        panel.child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(theme::text_secondary())
+                                .child("Saved prompts and files will appear here."),
+                        )
+                    }),
             );
 
         div()
@@ -800,6 +811,8 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("tab", FormTab, None),
         KeyBinding::new("shift-tab", FormTabPrev, None),
+        KeyBinding::new("enter", SendMessage, Some("ComposerInput")),
+        KeyBinding::new("enter", PairSubmit, Some("PairingInput")),
     ]);
 
     let bounds = Bounds::centered(None, size(px(1200.), px(780.0)), cx);

@@ -10,7 +10,7 @@ pub fn sidebar_bg() -> Hsla {
 }
 
 pub fn chat_bg() -> Hsla {
-    rgb(0x111111).into()
+    rgb(0x121212).into()
 }
 
 pub fn panel_bg() -> Hsla {
@@ -60,7 +60,11 @@ pub fn user_bubble_text() -> Hsla {
 }
 
 pub fn assistant_bubble() -> Hsla {
-    rgb(0x262626).into()
+    rgb(0x1e1e1e).into()
+}
+
+pub fn composer_bar_bg() -> Hsla {
+    rgb(0x1a1a1a).into()
 }
 
 pub fn border_subtle() -> Hsla {
@@ -139,7 +143,7 @@ pub fn radius_lg() -> Pixels {
 }
 
 pub fn sidebar_width() -> Pixels {
-    px(260.)
+    px(300.)
 }
 
 pub fn right_rail_width() -> Pixels {
@@ -164,6 +168,17 @@ pub fn bot_accent(hex: Option<&str>) -> Hsla {
     let g = parse(&h[2..4]).unwrap_or(102);
     let b = parse(&h[4..6]).unwrap_or(241);
     rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)).into()
+}
+
+pub fn truncate_preview(text: &str, max_chars: usize) -> String {
+    let t = text.trim();
+    if t.is_empty() {
+        return String::new();
+    }
+    if t.chars().count() <= max_chars {
+        return t.to_string();
+    }
+    format!("{}…", t.chars().take(max_chars).collect::<String>())
 }
 
 pub fn bot_initials(name: &str) -> String {

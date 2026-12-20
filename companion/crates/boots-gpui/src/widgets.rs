@@ -1,6 +1,6 @@
 use gpui::{
     ClickEvent, Entity, FontWeight, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, Window, div, prelude::*, px, transparent_black,
+    Styled, Window, div, prelude::*, px, rgb, transparent_black,
 };
 
 use crate::line_input::LineInput;
@@ -80,20 +80,32 @@ pub fn icon_button(
         .child(label.into())
 }
 
-pub fn search_placeholder() -> impl IntoElement {
+pub fn sidebar_toolbar() -> impl IntoElement {
     div()
         .w_full()
         .flex()
+        .flex_row()
         .items_center()
-        .px_3()
-        .py_2()
-        .rounded(theme::radius_lg())
-        .bg(theme::input_bg())
-        .border_1()
-        .border_color(theme::border_subtle())
-        .text_size(px(13.))
-        .text_color(theme::text_muted())
-        .child("Search bots…")
+        .gap_2()
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded_full()
+                .bg(theme::input_bg())
+                .border_1()
+                .border_color(theme::border_subtle())
+                .text_size(px(13.))
+                .text_color(theme::text_muted())
+                .child("⌕")
+                .child("Search"),
+        )
+        .child(icon_button("new-chat", "✎", false, |_e, _w, _cx| {}))
+        .child(icon_button("sidebar-menu", "▦", false, |_e, _w, _cx| {}))
 }
 
 pub fn bot_avatar(
@@ -121,6 +133,7 @@ pub fn bot_avatar(
 
 pub fn bot_list_row(
     bot_name: String,
+    preview: String,
     accent: gpui::Hsla,
     selected: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
@@ -130,7 +143,7 @@ pub fn bot_list_row(
         .w_full()
         .flex()
         .flex_row()
-        .items_center()
+        .items_start()
         .gap_2()
         .px_2()
         .py_2()
@@ -141,24 +154,33 @@ pub fn bot_list_row(
             transparent_black()
         })
         .cursor_pointer()
+        .hover(|style| style.bg(theme::hover_bg()))
         .on_click(on_click)
-        .child(bot_avatar(&bot_name, accent, 28., false))
+        .child(bot_avatar(&bot_name, accent, 32., false))
         .child(
             div()
                 .flex_1()
-                .overflow_hidden()
-                .text_size(px(13.))
-                .font_weight(if selected {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(if selected {
-                    theme::text_primary()
-                } else {
-                    theme::text_secondary()
-                })
-                .child(bot_name),
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text_primary())
+                        .child(bot_name),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme::text_muted())
+                        .child(if preview.is_empty() {
+                            "Tap to chat".to_string()
+                        } else {
+                            preview
+                        }),
+                ),
         )
 }
 
@@ -217,16 +239,18 @@ pub fn chat_bubble(is_user: bool, text: String) -> impl IntoElement {
         .w_full()
         .flex()
         .flex_col()
+        .px_1()
         .when(align_end, |el| el.items_end())
         .when(!align_end, |el| el.items_start())
         .child(
             div()
-                .max_w(px(520.))
-                .px_3()
-                .py_2()
+                .max_w(px(560.))
+                .px_4()
+                .py_3()
                 .rounded(theme::radius_lg())
                 .bg(bg)
                 .text_size(px(13.))
+                .line_height(px(20.))
                 .text_color(fg)
                 .child(if text.is_empty() {
                     "…".to_string()
@@ -236,6 +260,71 @@ pub fn chat_bubble(is_user: bool, text: String) -> impl IntoElement {
         )
 }
 
+pub fn chat_header(
+    bot_name: SharedString,
+    accent: gpui::Hsla,
+    on_settings: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    div()
+        .px_4()
+        .py_3()
+        .border_b_1()
+        .border_color(theme::border_subtle())
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(bot_avatar(bot_name.as_ref(), accent, 28., false))
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text_primary())
+                        .child(bot_name),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(icon_button("share", "↗", false, |_e, _w, _cx| {}))
+                .child(icon_button("chat-settings", "⚙", false, on_settings)),
+        )
+}
+
+pub fn send_button(
+    enabled: bool,
+    on_send: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id("composer-send")
+        .w(px(36.))
+        .h(px(36.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(if enabled {
+            theme::user_bubble()
+        } else {
+            theme::elevated()
+        })
+        .text_color(theme::user_bubble_text())
+        .text_size(px(16.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .on_click(on_send)
+        .child("♪")
+}
+
 pub fn composer_bar(
     input: Entity<LineInput>,
     streaming: bool,
@@ -243,8 +332,8 @@ pub fn composer_bar(
 ) -> impl IntoElement {
     div()
         .w_full()
-        .px_4()
-        .pb_4()
+        .px_5()
+        .pb_5()
         .pt_2()
         .child(
             div()
@@ -253,20 +342,108 @@ pub fn composer_bar(
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .px_2()
+                .pl_3()
+                .pr_2()
                 .py_1()
-                .rounded(theme::radius_lg())
-                .bg(theme::input_bg())
+                .min_h(px(48.))
+                .rounded_full()
+                .bg(theme::composer_bar_bg())
                 .border_1()
                 .border_color(theme::border_subtle())
-                .child(icon_button("+", "+", false, |_e, _w, _cx| {}))
+                .child(icon_button("attach", "+", false, |_e, _w, _cx| {}))
                 .child(div().flex_1().min_w(px(0.)).child(input))
-                .child(icon_button(
-                    "send",
-                    "↑",
-                    !streaming,
-                    on_send,
-                )),
+                .child(
+                    div()
+                        .text_size(px(18.))
+                        .text_color(theme::text_muted())
+                        .px_2()
+                        .child("🎤"),
+                )
+                .child(send_button(!streaming, on_send)),
+        )
+}
+
+pub fn rail_header() -> impl IntoElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .text_size(px(18.))
+                .text_color(theme::text_secondary())
+                .child("⚙"),
+        )
+        .child(
+            div()
+                .text_size(px(16.))
+                .text_color(theme::text_muted())
+                .cursor_pointer()
+                .child("✕"),
+        )
+}
+
+pub fn activity_row(label: impl Into<SharedString>) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap_2()
+        .py_2()
+        .child(
+            div()
+                .text_size(px(14.))
+                .text_color(gpui::Hsla::from(rgb(0xa855f7)))
+                .child("⑂"),
+        )
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(13.))
+                .text_color(theme::text_secondary())
+                .child(label.into()),
+        )
+}
+
+pub fn profile_footer() -> impl IntoElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_3()
+        .border_t_1()
+        .border_color(theme::border_subtle())
+        .child(
+            div()
+                .w(px(32.))
+                .h(px(32.))
+                .rounded_full()
+                .bg(theme::elevated())
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(12.))
+                .text_color(theme::text_primary())
+                .child("AK"),
+        )
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::text_primary())
+                .child("You"),
+        )
+        .child(
+            div()
+                .text_color(theme::text_muted())
+                .child("▦"),
         )
 }
 

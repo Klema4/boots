@@ -31,10 +31,18 @@ actions!(
     ]
 );
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LineInputVariant {
+    Form,
+    Composer,
+}
+
 pub struct LineInput {
     focus_handle: FocusHandle,
     pub content: SharedString,
     placeholder: SharedString,
+    variant: LineInputVariant,
+    key_context: &'static str,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -53,6 +61,8 @@ impl LineInput {
             focus_handle: cx.focus_handle(),
             content: initial.into(),
             placeholder: placeholder.into(),
+            variant: LineInputVariant::Form,
+            key_context: "TextInput",
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -60,6 +70,43 @@ impl LineInput {
             last_bounds: None,
             is_selecting: false,
         }
+    }
+
+  pub fn pairing_code(cx: &mut Context<Self>) -> Self {
+        Self {
+            focus_handle: cx.focus_handle(),
+            content: "".into(),
+            placeholder: "Pairing code".into(),
+            variant: LineInputVariant::Form,
+            key_context: "PairingInput",
+            selected_range: 0..0,
+            selection_reversed: false,
+            marked_range: None,
+            last_layout: None,
+            last_bounds: None,
+            is_selecting: false,
+        }
+    }
+
+    pub fn composer(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+        Self {
+            focus_handle: cx.focus_handle(),
+            content: "".into(),
+            placeholder: placeholder.into(),
+            variant: LineInputVariant::Composer,
+            key_context: "ComposerInput",
+            selected_range: 0..0,
+            selection_reversed: false,
+            marked_range: None,
+            last_layout: None,
+            last_bounds: None,
+            is_selecting: false,
+        }
+    }
+
+    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.placeholder = placeholder.into();
+        cx.notify();
     }
 
     pub fn text(&self) -> String {
@@ -600,9 +647,15 @@ impl Render for LineInput {
         let focused = self.focus_handle.is_focused(_window);
         let entity = cx.entity().clone();
 
+        let (min_h, bg, rounded) = if self.variant == LineInputVariant::Composer {
+            (px(40.), gpui::transparent_black(), theme::radius_lg())
+        } else {
+            (px(40.), theme::input_bg(), theme::radius_lg())
+        };
+
         div()
             .id(("line-input", entity.entity_id()))
-            .key_context("TextInput")
+            .key_context(self.key_context)
             .track_focus(&self.focus_handle)
             .tab_stop(true)
             .cursor(CursorStyle::IBeam)
@@ -645,36 +698,46 @@ impl Render for LineInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
-            .min_h(px(36.))
-            .p_2()
-            .bg(theme::input_bg())
-            .border_1()
-            .border_color(if focused {
-                theme::border_focus()
-            } else {
-                theme::border_subtle()
+            .min_h(min_h)
+            .px_3()
+            .py_2()
+            .bg(bg)
+            .when(self.variant != LineInputVariant::Composer, |el| {
+                el.border_1()
+                    .border_color(if focused {
+                        theme::border_focus()
+                    } else {
+                        theme::border_subtle()
+                    })
+                    .rounded(rounded)
             })
-            .rounded(theme::radius_lg())
             .text_color(theme::text_primary())
             .child(LineInputElement { input: entity })
     }
 }
 
+const INPUT_CONTEXTS: [&str; 3] = ["TextInput", "ComposerInput", "PairingInput"];
+
 pub fn register_line_input_bindings(cx: &mut App) {
-    cx.bind_keys([
-        gpui::KeyBinding::new("backspace", Backspace, Some("TextInput")),
-        gpui::KeyBinding::new("delete", Delete, Some("TextInput")),
-        gpui::KeyBinding::new("left", Left, Some("TextInput")),
-        gpui::KeyBinding::new("right", Right, Some("TextInput")),
-        gpui::KeyBinding::new("shift-left", SelectLeft, Some("TextInput")),
-        gpui::KeyBinding::new("shift-right", SelectRight, Some("TextInput")),
-        gpui::KeyBinding::new("cmd-a", SelectAll, Some("TextInput")),
-        gpui::KeyBinding::new("cmd-v", Paste, Some("TextInput")),
-        gpui::KeyBinding::new("cmd-c", Copy, Some("TextInput")),
-        gpui::KeyBinding::new("cmd-x", Cut, Some("TextInput")),
-        gpui::KeyBinding::new("home", Home, Some("TextInput")),
-        gpui::KeyBinding::new("end", End, Some("TextInput")),
-    ]);
+    let mut bindings = Vec::new();
+    for ctx in INPUT_CONTEXTS {
+        let c = Some(ctx);
+        bindings.extend([
+            gpui::KeyBinding::new("backspace", Backspace, c),
+            gpui::KeyBinding::new("delete", Delete, c),
+            gpui::KeyBinding::new("left", Left, c),
+            gpui::KeyBinding::new("right", Right, c),
+            gpui::KeyBinding::new("shift-left", SelectLeft, c),
+            gpui::KeyBinding::new("shift-right", SelectRight, c),
+            gpui::KeyBinding::new("cmd-a", SelectAll, c),
+            gpui::KeyBinding::new("cmd-v", Paste, c),
+            gpui::KeyBinding::new("cmd-c", Copy, c),
+            gpui::KeyBinding::new("cmd-x", Cut, c),
+            gpui::KeyBinding::new("home", Home, c),
+            gpui::KeyBinding::new("end", End, c),
+        ]);
+    }
+    cx.bind_keys(bindings);
 }
 
 pub fn labeled_field(
