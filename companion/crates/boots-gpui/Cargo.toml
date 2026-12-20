@@ -1,0 +1,18 @@
+[package]
+name = "boots-gpui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "boots-companion"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+boots-client = { path = "../boots-client" }
+boots-credentials = { path = "../boots-credentials" }
+boots-pairing = { path = "../boots-pairing" }
+gpui = "0.3"
+gpui_platform = "0.3"
+serde.workspace = true

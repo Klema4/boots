@@ -1,0 +1,36 @@
+services:
+  boots-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: boots-server:local
+    restart: unless-stopped
+    volumes:
+      - boots-data:/var/lib/boots
+      - boots-config:/etc/boots
+    environment:
+      BOOTS_ENV_FILE: /etc/boots/secrets.env
+      BOOTS_DATA_DIR: /var/lib/boots
+      BOOTS_LISTEN: 0.0.0.0:8080
+    ports:
+      - "127.0.0.1:8080:8080"
+    entrypoint: ["/usr/local/bin/boots-entrypoint.sh"]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - boots-server
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  boots-data:
+  boots-config:
+  caddy-data:
+  caddy-config:

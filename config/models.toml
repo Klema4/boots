@@ -1,0 +1,16 @@
+# OpenRouter model IDs per role. Edit any time — no code changes required.
+# Slugs must match https://openrouter.ai/models
+
+[defaults]
+chat = "anthropic/claude-sonnet-4.5"
+memory_compact = "google/gemini-2.5-flash"
+memory_extract = "google/gemini-2.5-flash"
+embedding = "openai/text-embedding-3-small"
+decision = "openai/gpt-4.1-mini"
+vision = "google/gemini-2.5-flash"
+fast = "google/gemini-2.5-flash-lite"
+
+# Suggested upgrades (swap into [defaults] when you validate on your VPS):
+# [suggestions]
+# chat = "anthropic/claude-opus-4.5"
+# fast = "openai/gpt-4.1-nano"
