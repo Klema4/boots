@@ -1,5 +1,5 @@
 use gpui::{
-    ClickEvent, FocusHandle, Hsla, IntoElement, KeyDownEvent, ParentElement, StatefulInteractiveElement,
+    ClickEvent, FocusHandle, IntoElement, KeyDownEvent, ParentElement, StatefulInteractiveElement,
     Styled, Window, div, prelude::*,
 };
 
@@ -28,7 +28,12 @@ pub fn line_input(
         .flex()
         .flex_col()
         .gap_1()
-        .child(div().text_sm().child(label.into()))
+        .child(
+            div()
+                .text_sm()
+                .text_color(super::theme::on_surface())
+                .child(label.into()),
+        )
         .child(
             div()
                 .track_focus(focus)
@@ -40,9 +45,9 @@ pub fn line_input(
                 .border_color(if focused {
                     super::theme::accent()
                 } else {
-                    Hsla::default()
+                    super::theme::muted()
                 })
-                .text_color(gpui::white())
+                .text_color(super::theme::on_surface())
                 .child(if text.is_empty() {
                     " ".to_string()
                 } else {
@@ -68,7 +73,7 @@ pub fn button(
         .py_2()
         .rounded_md()
         .bg(bg)
-        .text_color(gpui::white())
+        .text_color(super::theme::on_surface())
         .cursor_pointer()
         .on_click(on_click)
         .child(label)

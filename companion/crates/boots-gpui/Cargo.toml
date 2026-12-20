@@ -18,6 +18,6 @@ gpui = "0.3"
 # Compile Metal shaders at app startup instead of in gpui_platform_apple's build.rs.
 # Avoids Xcode 16.3+ build failures when `xcrun metal` works in the shell but Cargo's
 # SDKROOT makes the build script hit the stub toolchain inside Xcode.app.
-gpui_platform = { version = "0.3", features = ["runtime_shaders"] }
+gpui_platform = { version = "0.3", features = ["runtime_shaders", "font-kit"] }
 serde.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }

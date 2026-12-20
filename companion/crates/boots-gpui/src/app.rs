@@ -3,7 +3,7 @@ use boots_client::{Bot, BootsClient, ModelSettingsView, StreamItem};
 use boots_credentials::StoredCredentials;
 use gpui::{
     AnyElement, App, Bounds, Context, FocusHandle, KeyDownEvent, SharedString, StatefulInteractiveElement,
-    Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
 use gpui_platform::application;
 
@@ -395,11 +395,12 @@ impl BootsApp {
             .items_center()
             .justify_center()
             .gap_4()
-            .text_color(theme::muted())
+            .text_color(theme::on_surface())
             .child(
                 div()
                     .text_xl()
-                    .text_color(gpui::white())
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme::on_surface())
                     .child("Pair with your Boots server"),
             )
             .child(
@@ -429,9 +430,12 @@ impl BootsApp {
                         }),
                     ))
                     .child(
-                        div().text_sm().child(
-                            "Use the URL and code printed by `boots-server setup` (HTTP is fine for local dev).",
-                        ),
+                        div()
+                            .text_sm()
+                            .text_color(theme::muted())
+                            .child(
+                                "Use the URL and pairing code from `boots-server setup` (HTTP is fine for local dev).",
+                            ),
                     )
                     .child(button(
                         "Pair device",
@@ -440,7 +444,12 @@ impl BootsApp {
                             this.pair(cx);
                         }),
                     ))
-                    .child(div().text_sm().child(self.status_line.clone())),
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(theme::muted())
+                            .child(self.status_line.clone()),
+                    ),
             )
     }
 
@@ -708,6 +717,11 @@ pub fn init(cx: &mut App) {
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(640.), px(480.))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Boots".into()),
+                ..Default::default()
+            }),
             ..Default::default()
         },
         |_, cx| cx.new(|cx| BootsApp::new(cx)),

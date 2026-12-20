@@ -15,3 +15,7 @@ pub fn muted() -> Hsla {
 pub fn accent() -> Hsla {
     rgb(0x3b82f6).into()
 }
+
+pub fn on_surface() -> Hsla {
+    rgb(0xf3f4f6).into()
+}
