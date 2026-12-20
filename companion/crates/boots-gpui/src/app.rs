@@ -2918,7 +2918,7 @@ impl BootsApp {
                                         vec![
                                             rail_action_row(
                                                 "rail-connect-apps",
-                                                icons::ICON_PLUG,
+                                                icons::IconName::Plug,
                                                 "Connect apps",
                                                 false,
                                                 cx.listener(|this, _, window, cx| {
@@ -3008,7 +3008,7 @@ impl BootsApp {
                                     .child(rail_card(vec![
                                         rail_action_row(
                                             "rail-act-new",
-                                            icons::ICON_CHAT_NEW,
+                                            icons::IconName::MessagePlus,
                                             "New chat",
                                             false,
                                             cx.listener(|this, _, _, cx| {
@@ -3019,7 +3019,7 @@ impl BootsApp {
                                         ),
                                         rail_action_row(
                                             "rail-act-edit",
-                                            icons::ICON_EDIT,
+                                            icons::IconName::Pencil,
                                             "Edit bot",
                                             true,
                                             cx.listener(|this, _, _, cx| {
@@ -3028,7 +3028,7 @@ impl BootsApp {
                                         ),
                                         rail_action_row(
                                             "rail-act-copy",
-                                            icons::ICON_COPY,
+                                            icons::IconName::Copy,
                                             "Copy transcript",
                                             true,
                                             cx.listener(|this, _, _, cx| {

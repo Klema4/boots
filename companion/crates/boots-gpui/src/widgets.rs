@@ -183,7 +183,7 @@ pub fn danger_button(
 
 pub fn circle_button(
     id: impl Into<SharedString>,
-    icon_data: &'static [u8],
+    icon: icons::IconName,
     active: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
@@ -213,7 +213,7 @@ pub fn circle_button(
         })
         .on_click(on_click)
         .child(icons::icon(
-            icon_data,
+            icon,
             theme::TOOL_ICON,
             if active {
                 theme::text_primary()
@@ -288,13 +288,13 @@ pub fn sidebar_top_bar(
         .window_control_area(WindowControlArea::Drag)
         .child(circle_button(
             "sidebar-search-toggle",
-            icons::ICON_SEARCH,
+            icons::IconName::Search,
             search_open,
             on_search,
         ))
         .child(circle_button(
             "sidebar-create-bot",
-            icons::ICON_PLUS,
+            icons::IconName::Plus,
             false,
             on_create_bot,
         ))
@@ -317,7 +317,7 @@ pub fn sidebar_search_input(
             .bg(theme::input_bg())
             .border_1()
             .border_color(theme::border_subtle())
-            .child(icons::icon(icons::ICON_SEARCH, 17., theme::text_muted()))
+            .child(icons::icon(icons::IconName::Search, 17., theme::text_muted()))
             .child(div().flex_1().min_w(px(0.)).child(input))
             .child(
                 div()
@@ -331,7 +331,7 @@ pub fn sidebar_search_input(
                     .cursor_pointer()
                     .hover(|s| s.bg(theme::hover_strong()))
                     .on_click(on_clear)
-                    .child(icons::icon(icons::ICON_CLOSE, 16., theme::text_muted())),
+                    .child(icons::icon(icons::IconName::X, 16., theme::text_muted())),
             ),
     )
 }
@@ -582,7 +582,7 @@ pub fn bot_list_row(
                     on_toggle_pin(ev, w, cx)
                 })
                 .child(icons::icon(
-                    icons::ICON_PIN,
+                    icons::IconName::Pin,
                     16.,
                     if pinned {
                         accent
@@ -660,7 +660,7 @@ pub fn profile_footer(
         )
         .child(circle_button(
             "footer-models-grid",
-            icons::ICON_GRID_PLUS,
+            icons::IconName::LayoutGrid,
             false,
             on_models_click,
         ))
@@ -668,7 +668,7 @@ pub fn profile_footer(
 
 fn popover_menu_item(
     id: &'static str,
-    icon_data: &'static [u8],
+    icon: icons::IconName,
     label: &'static str,
     danger: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
@@ -694,7 +694,7 @@ fn popover_menu_item(
         })
         .on_click(on_click)
         .child(icons::icon(
-            icon_data,
+            icon,
             17.,
             if danger {
                 theme::danger_text()
@@ -757,7 +757,7 @@ pub fn profile_popover_menu(
                         .flex_row()
                         .items_center()
                         .gap(px(8.))
-                        .child(icons::icon(icons::ICON_GAUGE, 17., theme::text_muted()))
+                        .child(icons::icon(icons::IconName::Gauge, 17., theme::text_muted()))
                         .child(
                             div()
                                 .text_size(px(12.5))
@@ -784,21 +784,21 @@ pub fn profile_popover_menu(
         )
         .child(popover_menu_item(
             "pm-settings",
-            icons::ICON_SETTINGS,
+            icons::IconName::Settings,
             "Settings",
             false,
             on_settings,
         ))
         .child(popover_menu_item(
             "pm-create-bot",
-            icons::ICON_PLUS,
+            icons::IconName::Plus,
             "Create new bot",
             false,
             on_create_bot,
         ))
         .child(popover_menu_item(
             "pm-reload",
-            icons::ICON_REFRESH,
+            icons::IconName::Refresh,
             "Refresh",
             false,
             on_reload,
@@ -812,7 +812,7 @@ pub fn profile_popover_menu(
         )
         .child(popover_menu_item(
             "pm-sign-out",
-            icons::ICON_LOGOUT,
+            icons::IconName::Logout,
             "Sign out",
             true,
             on_sign_out,
@@ -865,7 +865,7 @@ pub fn floating_chat_header(
                         .flex()
                         .child(circle_button(
                             "header-new-chat",
-                            icons::ICON_CHAT_NEW,
+                            icons::IconName::MessagePlus,
                             false,
                             on_new_chat,
                         )),
@@ -922,14 +922,14 @@ pub fn floating_chat_header(
                         .flex_shrink_0()
                         .child(circle_button(
                             "header-share",
-                            icons::ICON_SHARE,
+                            icons::IconName::Share,
                             false,
                             on_share,
                         ))
                         .when(!rail_open, |el| {
                             el.child(circle_button(
                                 "header-open-rail",
-                                icons::ICON_PANEL_RIGHT,
+                                icons::IconName::LayoutSidebarRight,
                                 false,
                                 on_toggle_rail,
                             ))
@@ -1157,9 +1157,9 @@ fn render_prose_line(line: &str, text_color: Hsla) -> AnyElement {
                             })
                             .unwrap_or(false);
                         let (pr_icon, pr_color) = if local_open {
-                            (icons::ICON_GIT_PR, theme::pr_open_green())
+                            (icons::IconName::GitPullRequest, theme::pr_open_green())
                         } else {
-                            (icons::ICON_GIT_MERGE, theme::pr_merged_purple())
+                            (icons::IconName::GitMerge, theme::pr_merged_purple())
                         };
                         nodes.push(
                             div()
@@ -1333,7 +1333,7 @@ const MESSAGE_ACTION_GAP: f32 = 6.;
 
 fn message_action(
     id: String,
-    icon: &'static [u8],
+    icon: icons::IconName,
     active: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
@@ -1517,11 +1517,11 @@ pub fn chat_message_row(
                     theme::danger_text()
                 };
                 let chip_icon = if !tc.done {
-                    icons::ICON_PLUG
+                    icons::IconName::Plug
                 } else if tc.ok {
-                    icons::ICON_CHECK
+                    icons::IconName::Check
                 } else {
-                    icons::ICON_ALERT
+                    icons::IconName::AlertCircle
                 };
                 div()
                     .px(px(8.))
@@ -1576,19 +1576,19 @@ pub fn chat_message_row(
         })
         .child(message_action(
             format!("msg-smile-{idx}"),
-            icons::ICON_SMILE,
+            icons::IconName::MoodSmile,
             react_menu_open,
             on_toggle_react_menu,
         ))
         .child(message_action(
             format!("msg-reply-{idx}"),
-            icons::ICON_REPLY,
+            icons::IconName::ArrowBackUp,
             false,
             on_reply,
         ))
         .child(message_action(
             format!("msg-more-{idx}"),
-            icons::ICON_MORE,
+            icons::IconName::Dots,
             more_menu_open,
             on_toggle_more,
         ));
@@ -1659,21 +1659,21 @@ pub fn chat_message_row(
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(popover_menu_item(
                 "mm-copy",
-                icons::ICON_COPY,
+                icons::IconName::Copy,
                 "Copy",
                 false,
                 on_copy,
             ))
             .child(popover_menu_item(
                 "mm-copy-id",
-                icons::ICON_HASH,
+                icons::IconName::Hash,
                 "Copy ID",
                 false,
                 on_copy_id,
             ))
             .child(popover_menu_item(
                 "mm-speak",
-                icons::ICON_VOLUME,
+                icons::IconName::Volume,
                 if speaking_this {
                     "Stop reading"
                 } else {
@@ -1784,9 +1784,9 @@ pub fn composer_bar(
 ) -> impl IntoElement {
     let send_active = (has_text || !attachments.is_empty()) && !streaming;
     let send_icon = if streaming {
-        icons::ICON_STOP
+        icons::IconName::PlayerStop
     } else {
-        icons::ICON_SEND_UP
+        icons::IconName::ArrowUp
     };
 
     let plus_btn = div()
@@ -1807,7 +1807,7 @@ pub fn composer_bar(
         .hover(|s| s.bg(rgb(0x414141)))
         .on_click(on_toggle_plus_menu)
         .child(icons::icon(
-            icons::ICON_PLUS,
+            icons::IconName::Plus,
             20.,
             if plus_menu_open {
                 theme::text_primary()
@@ -1869,7 +1869,7 @@ pub fn composer_bar(
                     .flex_row()
                     .items_center()
                     .gap(px(7.))
-                    .child(icons::icon(icons::ICON_QUOTE, 17., theme::text_muted()))
+                    .child(icons::icon(icons::IconName::Quote, 17., theme::text_muted()))
                     .child(
                         div()
                             .flex_1()
@@ -1891,7 +1891,7 @@ pub fn composer_bar(
                             .cursor_pointer()
                             .hover(|s| s.bg(theme::hover_strong()))
                             .on_click(on_clear_reply)
-                            .child(icons::icon(icons::ICON_CLOSE, 16., theme::text_muted())),
+                            .child(icons::icon(icons::IconName::X, 16., theme::text_muted())),
                     ),
             )
         })
@@ -1943,7 +1943,7 @@ pub fn composer_bar(
                                         .hover(|s| s.bg(rgba(0x000000e0)))
                                         .on_click(move |_, w, cx| cb(ai, w, cx))
                                         .child(icons::icon(
-                                            icons::ICON_CLOSE,
+                                            icons::IconName::X,
                                             12.,
                                             theme::text_primary(),
                                         )),
@@ -1960,7 +1960,7 @@ pub fn composer_bar(
                                 .flex_row()
                                 .items_center()
                                 .gap(px(6.))
-                                .child(icons::icon(icons::ICON_FILE, 12.5, theme::text_secondary()))
+                                .child(icons::icon(icons::IconName::File, 12.5, theme::text_secondary()))
                                 .child(
                                     div()
                                         .max_w(px(180.))
@@ -1982,7 +1982,7 @@ pub fn composer_bar(
                                         .hover(|s| s.bg(theme::hover_strong()))
                                         .on_click(move |_, w, cx| cb(ai, w, cx))
                                         .child(icons::icon(
-                                            icons::ICON_CLOSE,
+                                            icons::IconName::X,
                                             14.,
                                             theme::text_muted(),
                                         )),
@@ -2032,7 +2032,7 @@ pub fn composer_plus_menu(
         .on_click(|_, _, cx| cx.stop_propagation())
         .child(popover_menu_item(
             "cpm-attach",
-            icons::ICON_PAPERCLIP,
+            icons::IconName::Paperclip,
             "Upload image or file",
             false,
             on_attach,
@@ -2052,7 +2052,7 @@ pub fn composer_plus_menu(
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::hover_strong()))
                 .on_click(on_connectors)
-                .child(icons::icon(icons::ICON_PLUG, 17., theme::text_secondary()))
+                .child(icons::icon(icons::IconName::Plug, 17., theme::text_secondary()))
                 .child(
                     div()
                         .flex_1()
@@ -2076,14 +2076,14 @@ pub fn composer_plus_menu(
         )
         .child(popover_menu_item(
             "cpm-prompts",
-            icons::ICON_SPARK,
+            icons::IconName::Sparkles,
             "Quick prompts",
             false,
             on_prompts,
         ))
         .child(popover_menu_item(
             "cpm-new-session",
-            icons::ICON_CHAT_NEW,
+            icons::IconName::MessagePlus,
             "New chat",
             false,
             on_new_session,
@@ -2235,13 +2235,13 @@ pub fn right_rail_top_bar(
         .window_control_area(WindowControlArea::Drag)
         .child(circle_button(
             "rail-settings",
-            icons::ICON_SETTINGS,
+            icons::IconName::Settings,
             false,
             on_settings,
         ))
         .child(circle_button(
             "rail-close",
-            icons::ICON_CLOSE,
+            icons::IconName::X,
             false,
             on_close,
         ))
@@ -2392,7 +2392,7 @@ pub fn session_row(
         })
         .on_click(on_select)
         .child(icons::icon(
-            icons::ICON_CHAT,
+            icons::IconName::Message,
             17.,
             if active { accent } else { theme::text_muted() },
         ))
@@ -2443,7 +2443,7 @@ pub fn session_row(
                     cx.stop_propagation();
                     on_delete(ev, w, cx)
                 })
-                .child(icons::icon(icons::ICON_TRASH, 15., theme::text_muted())),
+                .child(icons::icon(icons::IconName::Trash, 15., theme::text_muted())),
         )
 }
 
@@ -2553,7 +2553,7 @@ pub fn active_bot_status_card(
 
 pub fn rail_action_row(
     id: &'static str,
-    icon_data: &'static [u8],
+    icon: icons::IconName,
     label: &'static str,
     show_divider: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
@@ -2573,7 +2573,7 @@ pub fn rail_action_row(
         .cursor_pointer()
         .hover(|s| s.bg(theme::surface_card_hover()).rounded(px(10.)))
         .on_click(on_click)
-        .child(icons::icon(icon_data, 17., theme::text_secondary()))
+        .child(icons::icon(icon, 17., theme::text_secondary()))
         .child(
             div()
                 .flex_1()
@@ -2583,7 +2583,7 @@ pub fn rail_action_row(
                 .child(label),
         )
         .child(icons::icon(
-            icons::ICON_CHEVRON_RIGHT,
+            icons::IconName::ChevronRight,
             16.,
             theme::text_faint(),
         ))
@@ -2642,7 +2642,7 @@ pub fn library_prompt_card(
         .cursor_pointer()
         .hover(|s| s.bg(theme::surface_card_hover()))
         .on_click(on_insert)
-        .child(icons::icon(icons::ICON_SPARK, 17., theme::text_secondary()))
+        .child(icons::icon(icons::IconName::Sparkles, 17., theme::text_secondary()))
         .child(
             div()
                 .flex_1()
@@ -2684,7 +2684,7 @@ pub fn library_prompt_card(
                     cx.stop_propagation();
                     on_delete(ev, w, cx)
                 })
-                .child(icons::icon(icons::ICON_CLOSE, 16., theme::text_secondary())),
+                .child(icons::icon(icons::IconName::X, 16., theme::text_secondary())),
         )
 }
 
@@ -2831,12 +2831,12 @@ pub fn modal_close(
         .cursor_pointer()
         .hover(|s| s.bg(theme::surface_card_hover()))
         .on_click(on_click)
-        .child(icons::icon(icons::ICON_CLOSE, 18., theme::text_secondary()))
+        .child(icons::icon(icons::IconName::X, 18., theme::text_secondary()))
 }
 
 pub fn settings_nav_item(
     id: &'static str,
-    icon_data: &'static [u8],
+    icon: icons::IconName,
     label: &'static str,
     selected: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
@@ -2854,7 +2854,7 @@ pub fn settings_nav_item(
         .cursor_pointer()
         .when(!selected, |el| el.hover(|s| s.bg(theme::hover_bg())))
         .on_click(on_click)
-        .child(icons::icon(icon_data, 18., theme::text_primary()))
+        .child(icons::icon(icon, 18., theme::text_primary()))
         .child(
             div()
                 .text_size(px(theme::LABEL))

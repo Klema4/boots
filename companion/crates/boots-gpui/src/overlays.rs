@@ -130,7 +130,7 @@ impl BootsApp {
                                     ))
                                     .child(circle_button(
                                         "bp-close",
-                                        icons::ICON_CLOSE,
+                                        icons::IconName::X,
                                         false,
                                         cx.listener(|this, _, _, cx| {
                                             this.bot_profile_open = false;
@@ -189,7 +189,7 @@ impl BootsApp {
                                             .text_size(px(theme::LABEL))
                                             .text_color(theme::text_secondary())
                                             .child(icons::icon(
-                                                icons::ICON_LOCK,
+                                                icons::IconName::Lock,
                                                 17.,
                                                 theme::text_muted(),
                                             ))
@@ -512,7 +512,7 @@ impl BootsApp {
                                                                 this.delete_memory_by_id(del_id.clone(), cx);
                                                             }))
                                                             .child(icons::icon(
-                                                                icons::ICON_TRASH,
+                                                                icons::IconName::Trash,
                                                                 14.,
                                                                 theme::text_muted(),
                                                             )),
@@ -848,7 +848,7 @@ impl BootsApp {
                             .gap(px(2.))
                             .child(settings_nav_item(
                                 "sn-general",
-                                icons::ICON_SETTINGS,
+                                icons::IconName::Settings,
                                 "General",
                                 tab == SettingsTab::General,
                                 cx.listener(|this, _, _, cx| {
@@ -858,7 +858,7 @@ impl BootsApp {
                             ))
                             .child(settings_nav_item(
                                 "sn-account",
-                                icons::ICON_USER,
+                                icons::IconName::User,
                                 "Account",
                                 tab == SettingsTab::Account,
                                 cx.listener(|this, _, _, cx| {
@@ -868,7 +868,7 @@ impl BootsApp {
                             ))
                             .child(settings_nav_item(
                                 "sn-connectors",
-                                icons::ICON_PLUG,
+                                icons::IconName::Plug,
                                 "Connectors",
                                 tab == SettingsTab::Connectors,
                                 cx.listener(|this, _, _, cx| {
@@ -879,7 +879,7 @@ impl BootsApp {
                             ))
                             .child(settings_nav_item(
                                 "sn-models",
-                                icons::ICON_CPU,
+                                icons::IconName::Cpu,
                                 "Models",
                                 tab == SettingsTab::Models,
                                 cx.listener(|this, _, _, cx| {
@@ -890,7 +890,7 @@ impl BootsApp {
                             ))
                             .child(settings_nav_item(
                                 "sn-bot",
-                                icons::ICON_BOT,
+                                icons::IconName::Robot,
                                 "Bot",
                                 tab == SettingsTab::Bot,
                                 cx.listener(|this, _, _, cx| {
@@ -901,7 +901,7 @@ impl BootsApp {
                             ))
                             .child(settings_nav_item(
                                 "sn-usage",
-                                icons::ICON_USAGE,
+                                icons::IconName::ChartBar,
                                 "Usage",
                                 tab == SettingsTab::Usage,
                                 cx.listener(|this, _, _, cx| {
