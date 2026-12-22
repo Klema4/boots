@@ -1,32 +1,26 @@
+pub mod catalog;
+pub mod crypto;
+pub mod http;
+pub mod mcp;
+pub mod oauth;
 pub mod providers;
 pub mod tools;
 
-use anyhow::Context;
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
-use ring::digest::{SHA256, digest};
-use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 
-use crate::config::Config;
 use crate::ids::entity_id_to_string;
 
-pub const ALL_PROVIDERS: [&str; 9] = [
-    "gmail",
-    "outlook",
-    "github",
-    "google_calendar",
-    "google_drive",
-    "notion",
-    "linear",
-    "slack",
-    "mcp",
-];
+// Re-export core helpers to keep existing imports across `server/src/` intact.
+pub use catalog::{catalog_entry, is_valid_provider, mcp_presets, provider_catalog};
+pub use crypto::{decrypt_json, encrypt_json};
+pub use http::validate_http_url;
+pub use mcp::directory::McpPresetEntry;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ConnectorCatalogEntry {
     pub id: String,
     pub name: String,
@@ -36,201 +30,61 @@ pub struct ConnectorCatalogEntry {
     pub auth_methods: Vec<String>,
     pub supports_write: bool,
     pub allow_multiple: bool,
+    pub requires_token: bool,
     pub token_label: String,
     pub token_placeholder: String,
+    pub requires_base_url: bool,
+    pub optional_base_url: bool,
+    pub base_url_label: Option<String>,
+    pub base_url_placeholder: Option<String>,
+    pub default_base_url: Option<String>,
+    pub requires_username: bool,
+    pub username_label: Option<String>,
+    pub username_placeholder: Option<String>,
+    pub requires_secondary_secret: bool,
+    pub secondary_secret_label: Option<String>,
+    pub secondary_secret_placeholder: Option<String>,
     pub setup_hint: String,
     pub default_scopes: Vec<String>,
     pub capabilities: Vec<String>,
     pub write_capabilities: Vec<String>,
+    pub tags: Vec<String>,
+    pub docs_url: Option<String>,
 }
 
-pub fn provider_catalog() -> Vec<ConnectorCatalogEntry> {
-    vec![
-        ConnectorCatalogEntry {
-            id: "gmail".into(),
-            name: "Gmail".into(),
-            category: "Email".into(),
-            description: "Search inbox, read email threads, create drafts, and send replies."
-                .into(),
-            accent_hex: "#ea4335".into(),
-            auth_methods: vec!["oauth".into(), "token".into()],
-            supports_write: true,
-            allow_multiple: false,
-            token_label: "OAuth access token".into(),
-            token_placeholder: "ya29.…".into(),
-            setup_hint: "Connect via Google OAuth 2.0 (Client ID + Secret with Gmail scopes) or paste a Google OAuth access token. Add the redirect URI below to your Google Cloud OAuth client.".into(),
-            default_scopes: vec![
-                "https://www.googleapis.com/auth/gmail.readonly".into(),
-                "https://www.googleapis.com/auth/gmail.compose".into(),
-                "https://www.googleapis.com/auth/gmail.send".into(),
-            ],
-            capabilities: vec![
-                "Search inbox (from:, subject:, is:unread)".into(),
-                "Read full messages".into(),
-            ],
-            write_capabilities: vec!["Create drafts".into(), "Send emails".into()],
-        },
-        ConnectorCatalogEntry {
-            id: "outlook".into(),
-            name: "Outlook".into(),
-            category: "Email".into(),
-            description: "Microsoft 365 & Outlook mail: search inbox, read threads, draft, and send."
-                .into(),
-            accent_hex: "#0078d4".into(),
-            auth_methods: vec!["oauth".into(), "token".into()],
-            supports_write: true,
-            allow_multiple: false,
-            token_label: "Microsoft Graph access token".into(),
-            token_placeholder: "eyJ0eXAiOiJKV1Qi…".into(),
-            setup_hint: "Connect via Microsoft Entra OAuth 2.0 (Mail.Read / Mail.Send) or paste a Graph API access token. Optional tenant ID defaults to 'common'.".into(),
-            default_scopes: vec![
-                "offline_access".into(),
-                "User.Read".into(),
-                "Mail.Read".into(),
-                "Mail.ReadWrite".into(),
-                "Mail.Send".into(),
-            ],
-            capabilities: vec!["Search Outlook mail".into(), "Read messages".into()],
-            write_capabilities: vec!["Create drafts".into(), "Send emails".into()],
-        },
-        ConnectorCatalogEntry {
-            id: "github".into(),
-            name: "GitHub".into(),
-            category: "Developer".into(),
-            description: "Browse repositories, search code, inspect pull requests, and manage issues."
-                .into(),
-            accent_hex: "#f0f0f0".into(),
-            auth_methods: vec!["token".into(), "oauth".into()],
-            supports_write: true,
-            allow_multiple: false,
-            token_label: "Personal Access Token".into(),
-            token_placeholder: "ghp_… or github_pat_…".into(),
-            setup_hint: "Create a fine-grained or classic GitHub PAT with repo read access (add Issues write only if you enable write actions), or connect with a GitHub OAuth app.".into(),
-            default_scopes: vec!["repo".into(), "read:user".into()],
-            capabilities: vec![
-                "List repositories".into(),
-                "List issues & pull requests".into(),
-                "Read issue/PR details".into(),
-                "Search code".into(),
-            ],
-            write_capabilities: vec!["Create issues".into()],
-        },
-        ConnectorCatalogEntry {
-            id: "google_calendar".into(),
-            name: "Google Calendar".into(),
-            category: "Productivity".into(),
-            description: "View upcoming events, check your schedule, and create calendar invites."
-                .into(),
-            accent_hex: "#4285f4".into(),
-            auth_methods: vec!["oauth".into(), "token".into()],
-            supports_write: true,
-            allow_multiple: false,
-            token_label: "OAuth access token".into(),
-            token_placeholder: "ya29.…".into(),
-            setup_hint: "Connect via Google OAuth 2.0 (Calendar API enabled) or paste an OAuth access token with calendar scopes.".into(),
-            default_scopes: vec![
-                "https://www.googleapis.com/auth/calendar.readonly".into(),
-                "https://www.googleapis.com/auth/calendar.events".into(),
-            ],
-            capabilities: vec!["List & search events".into()],
-            write_capabilities: vec!["Create calendar events".into()],
-        },
-        ConnectorCatalogEntry {
-            id: "google_drive".into(),
-            name: "Google Drive".into(),
-            category: "Productivity".into(),
-            description: "Search files and read content from Google Docs, Sheets, and Drive files."
-                .into(),
-            accent_hex: "#34a853".into(),
-            auth_methods: vec!["oauth".into(), "token".into()],
+impl Default for ConnectorCatalogEntry {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            category: "Custom".into(),
+            description: String::new(),
+            accent_hex: "#888888".into(),
+            auth_methods: vec!["token".into()],
             supports_write: false,
             allow_multiple: false,
-            token_label: "OAuth access token".into(),
-            token_placeholder: "ya29.…".into(),
-            setup_hint: "Connect via Google OAuth 2.0 (Drive API enabled, drive.readonly) or paste a Drive access token.".into(),
-            default_scopes: vec!["https://www.googleapis.com/auth/drive.readonly".into()],
-            capabilities: vec!["Search Drive files".into(), "Read Docs, Sheets & text".into()],
-            write_capabilities: vec![],
-        },
-        ConnectorCatalogEntry {
-            id: "notion".into(),
-            name: "Notion".into(),
-            category: "Productivity".into(),
-            description: "Search your workspace, read pages and wikis, and append new notes."
-                .into(),
-            accent_hex: "#e5e5e5".into(),
-            auth_methods: vec!["token".into(), "oauth".into()],
-            supports_write: true,
-            allow_multiple: false,
-            token_label: "Internal integration token".into(),
-            token_placeholder: "ntn_… or secret_…".into(),
-            setup_hint: "Create an internal integration at notion.so/profile/integrations, share the pages you want Boots to access, and paste the token.".into(),
-            default_scopes: vec![],
-            capabilities: vec!["Search pages & databases".into(), "Read page content".into()],
-            write_capabilities: vec!["Append blocks to pages".into()],
-        },
-        ConnectorCatalogEntry {
-            id: "linear".into(),
-            name: "Linear".into(),
-            category: "Productivity".into(),
-            description: "Query issues, track sprints and roadmaps, and create new tasks.".into(),
-            accent_hex: "#5e6ad2".into(),
-            auth_methods: vec!["token".into(), "oauth".into()],
-            supports_write: true,
-            allow_multiple: false,
-            token_label: "Personal API key".into(),
-            token_placeholder: "lin_api_…".into(),
-            setup_hint: "Generate a Personal API key in Linear → Settings → Account → Security & Access → API, or connect with a Linear OAuth app.".into(),
-            default_scopes: vec!["read".into(), "write".into()],
-            capabilities: vec!["List & search issues".into()],
-            write_capabilities: vec!["Create issues".into()],
-        },
-        ConnectorCatalogEntry {
-            id: "slack".into(),
-            name: "Slack".into(),
-            category: "Communication".into(),
-            description: "List channels, read recent conversation history, and post updates.".into(),
-            accent_hex: "#e01e5a".into(),
-            auth_methods: vec!["token".into(), "oauth".into()],
-            supports_write: true,
-            allow_multiple: false,
-            token_label: "Bot or user token".into(),
-            token_placeholder: "xoxb-… or xoxp-…".into(),
-            setup_hint: "Create a Slack app with channels:read, channels:history (and chat:write for posting), install it to your workspace, and paste the token.".into(),
-            default_scopes: vec![
-                "channels:read".into(),
-                "channels:history".into(),
-                "chat:write".into(),
-            ],
-            capabilities: vec!["List channels".into(), "Read channel history".into()],
-            write_capabilities: vec!["Post messages".into()],
-        },
-        ConnectorCatalogEntry {
-            id: "mcp".into(),
-            name: "Custom MCP Server".into(),
-            category: "Custom".into(),
-            description: "Connect any HTTP Model Context Protocol server (Jira, AgentMail, IMAP bridge, internal tools)."
-                .into(),
-            accent_hex: "#ff9310".into(),
-            auth_methods: vec!["mcp_http".into()],
-            supports_write: true,
-            allow_multiple: true,
-            token_label: "Bearer token (optional)".into(),
-            token_placeholder: "Optional secret token".into(),
-            setup_hint: "Enter your MCP HTTP/JSON-RPC endpoint URL (e.g. https://mcp.example.com/mcp). Boots calls initialize and tools/list to expose its tools automatically.".into(),
-            default_scopes: vec![],
-            capabilities: vec!["Auto-discover remote MCP tools".into()],
-            write_capabilities: vec!["Invoke remote tool calls".into()],
-        },
-    ]
-}
-
-pub fn catalog_entry(provider: &str) -> Option<ConnectorCatalogEntry> {
-    provider_catalog().into_iter().find(|e| e.id == provider)
-}
-
-pub fn is_valid_provider(provider: &str) -> bool {
-    ALL_PROVIDERS.contains(&provider)
+            requires_token: true,
+            token_label: "API key or token".into(),
+            token_placeholder: "Paste token…".into(),
+            requires_base_url: false,
+            optional_base_url: false,
+            base_url_label: None,
+            base_url_placeholder: None,
+            default_base_url: None,
+            requires_username: false,
+            username_label: None,
+            username_placeholder: None,
+            requires_secondary_secret: false,
+            secondary_secret_label: None,
+            secondary_secret_placeholder: None,
+            setup_hint: String::new(),
+            default_scopes: Vec::new(),
+            capabilities: Vec::new(),
+            write_capabilities: Vec::new(),
+            tags: Vec::new(),
+            docs_url: None,
+        }
+    }
 }
 
 /// Encrypted secret fields stored inside `connectors.credentials_enc`.
@@ -251,6 +105,8 @@ pub struct ConnectorSecrets {
     pub tenant_id: Option<String>,
     #[serde(default)]
     pub bearer_token: Option<String>,
+    #[serde(default)]
+    pub secondary_secret: Option<String>,
 }
 
 /// Cached discovered MCP tool definition stored inside `config_json`.
@@ -270,11 +126,19 @@ pub struct ConnectorConfig {
     #[serde(default)]
     pub mcp_tools: Vec<DiscoveredMcpTool>,
     #[serde(default)]
+    pub mcp_auth_header: Option<String>,
+    #[serde(default)]
+    pub mcp_preset_id: Option<String>,
+    #[serde(default)]
     pub tenant_id: Option<String>,
     #[serde(default)]
     pub scopes: Vec<String>,
     #[serde(default)]
     pub client_id: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -292,6 +156,9 @@ pub struct ConnectorView {
     pub supports_write: bool,
     pub tools_count: usize,
     pub mcp_url: Option<String>,
+    pub mcp_preset_id: Option<String>,
+    pub base_url: Option<String>,
+    pub username: Option<String>,
     pub last_error: Option<String>,
     pub last_checked_at: Option<i64>,
     pub created_at: i64,
@@ -348,6 +215,9 @@ impl ConnectorDbRow {
             supports_write,
             tools_count,
             mcp_url: config.mcp_url,
+            mcp_preset_id: config.mcp_preset_id,
+            base_url: config.base_url,
+            username: config.username,
             last_error: self.last_error,
             last_checked_at: self.last_checked_at,
             created_at: self.created_at,
@@ -405,93 +275,15 @@ pub async fn load_active_for_bot(
         .collect())
 }
 
-// ---------------------------------------------------------------------------
-// AES-256-GCM encryption for credentials at rest
-// ---------------------------------------------------------------------------
-
-fn derive_key(config: &Config) -> LessSafeKey {
-    let secret = config
-        .connector_secret
-        .as_deref()
-        .unwrap_or(&config.jwt_secret);
-    let mut material = Vec::with_capacity(secret.len() + 32);
-    material.extend_from_slice(b"boots-connector-aes256gcm-v1:");
-    material.extend_from_slice(secret.as_bytes());
-    let key_bytes = digest(&SHA256, &material);
-    let unbound = UnboundKey::new(&AES_256_GCM, key_bytes.as_ref()).expect("valid AES-256 key");
-    LessSafeKey::new(unbound)
-}
-
-pub fn encrypt_json<T: Serialize>(config: &Config, value: &T) -> anyhow::Result<String> {
-    let plaintext = serde_json::to_vec(value).context("serialize secret payload")?;
-    encrypt_bytes(config, &plaintext)
-}
-
-pub fn decrypt_json<T: for<'de> Deserialize<'de>>(
-    config: &Config,
-    encoded: &str,
-) -> anyhow::Result<T> {
-    let plaintext = decrypt_bytes(config, encoded)?;
-    serde_json::from_slice(&plaintext).context("decode secret payload")
-}
-
-pub fn encrypt_bytes(config: &Config, plaintext: &[u8]) -> anyhow::Result<String> {
-    let key = derive_key(config);
-    let rng = SystemRandom::new();
-    let mut nonce_bytes = [0u8; NONCE_LEN];
-    rng.fill(&mut nonce_bytes)
-        .map_err(|_| anyhow::anyhow!("CSPRNG failed"))?;
-    let nonce = Nonce::assume_unique_for_key(nonce_bytes);
-    let mut in_out = plaintext.to_vec();
-    key.seal_in_place_append_tag(nonce, Aad::empty(), &mut in_out)
-        .map_err(|_| anyhow::anyhow!("encryption failed"))?;
-    let mut combined = Vec::with_capacity(NONCE_LEN + in_out.len());
-    combined.extend_from_slice(&nonce_bytes);
-    combined.extend_from_slice(&in_out);
-    Ok(BASE64.encode(combined))
-}
-
-pub fn decrypt_bytes(config: &Config, encoded: &str) -> anyhow::Result<Vec<u8>> {
-    let combined = BASE64
-        .decode(encoded.trim().as_bytes())
-        .context("decode base64 secret")?;
-    if combined.len() <= NONCE_LEN {
-        anyhow::bail!("ciphertext too short");
-    }
-    let (nonce_slice, cipher_slice) = combined.split_at(NONCE_LEN);
-    let nonce_bytes: [u8; NONCE_LEN] = nonce_slice.try_into().context("invalid nonce")?;
-    let nonce = Nonce::assume_unique_for_key(nonce_bytes);
-    let key = derive_key(config);
-    let mut in_out = cipher_slice.to_vec();
-    let plaintext = key
-        .open_in_place(nonce, Aad::empty(), &mut in_out)
-        .map_err(|_| anyhow::anyhow!("decryption failed (wrong key or corrupted secret)"))?;
-    Ok(plaintext.to_vec())
-}
-
-pub fn validate_http_url(raw: &str) -> anyhow::Result<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
-        anyhow::bail!("URL cannot be empty or contain control characters");
-    }
-    let parsed = url::Url::parse(trimmed).context("invalid URL")?;
-    match parsed.scheme() {
-        "https" | "http" => {}
-        other => anyhow::bail!("unsupported URL scheme '{other}' (use https:// or http://)"),
-    }
-    if parsed.host_str().is_none() {
-        anyhow::bail!("URL must include a host");
-    }
-    Ok(parsed.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+    use std::collections::HashSet;
     use std::path::PathBuf;
 
-    fn test_config(secret: &str) -> Config {
-        Config {
+    fn test_config(secret: &str) -> crate::config::Config {
+        crate::config::Config {
             listen: "127.0.0.1:0".into(),
             data_dir: PathBuf::from("./data"),
             jwt_secret: secret.into(),
@@ -507,11 +299,43 @@ mod tests {
     }
 
     #[test]
-    fn catalog_covers_all_providers_uniquely() {
+    fn catalog_and_mcp_directory_have_unique_ids_and_valid_urls() {
         let cat = provider_catalog();
-        assert_eq!(cat.len(), ALL_PROVIDERS.len());
-        for p in ALL_PROVIDERS {
-            assert!(cat.iter().any(|e| e.id == p), "missing {p}");
+        assert!(cat.len() >= 80, "expected large native catalog, got {}", cat.len());
+        let mut seen = HashSet::new();
+        for entry in &cat {
+            assert!(seen.insert(entry.id.clone()), "duplicate provider id: {}", entry.id);
+            if entry.id != "mcp" {
+                let tools = providers::tools_for_provider(&entry.id);
+                assert!(!tools.is_empty(), "provider '{}' has no tools", entry.id);
+            }
+        }
+        assert!(seen.contains("mcp"));
+
+        let mut tool_names = HashSet::new();
+        for entry in &cat {
+            for t in providers::tools_for_provider(&entry.id) {
+                assert!(
+                    tool_names.insert(t.def.function.name.clone()),
+                    "duplicate tool name: {}",
+                    t.def.function.name
+                );
+            }
+        }
+
+        let presets = mcp_presets();
+        assert!(presets.len() >= 40, "expected large MCP directory, got {}", presets.len());
+        let mut preset_ids = HashSet::new();
+        for preset in &presets {
+            assert!(preset_ids.insert(preset.id.clone()), "duplicate preset id: {}", preset.id);
+            if !preset.url_template {
+                assert!(
+                    validate_http_url(&preset.url).is_ok(),
+                    "invalid preset url for {}: {}",
+                    preset.id,
+                    preset.url
+                );
+            }
         }
     }
 
@@ -521,6 +345,7 @@ mod tests {
         let payload = ConnectorSecrets {
             access_token: Some("ghp_example123".into()),
             refresh_token: Some("ref_456".into()),
+            secondary_secret: Some("sec_789".into()),
             ..Default::default()
         };
         let enc1 = encrypt_json(&cfg, &payload).unwrap();
@@ -530,6 +355,7 @@ mod tests {
         let dec: ConnectorSecrets = decrypt_json(&cfg, &enc1).unwrap();
         assert_eq!(dec.access_token.as_deref(), Some("ghp_example123"));
         assert_eq!(dec.refresh_token.as_deref(), Some("ref_456"));
+        assert_eq!(dec.secondary_secret.as_deref(), Some("sec_789"));
 
         let wrong_cfg = test_config("different-secret");
         assert!(decrypt_json::<ConnectorSecrets>(&wrong_cfg, &enc1).is_err());
@@ -537,7 +363,7 @@ mod tests {
         let mut tampered = BASE64.decode(&enc1).unwrap();
         let last = tampered.len() - 1;
         tampered[last] ^= 0x01;
-        assert!(decrypt_bytes(&cfg, &BASE64.encode(tampered)).is_err());
+        assert!(crypto::decrypt_bytes(&cfg, &BASE64.encode(tampered)).is_err());
     }
 
     #[test]
@@ -547,6 +373,49 @@ mod tests {
         assert!(validate_http_url("file:///etc/passwd").is_err());
         assert!(validate_http_url("javascript:alert(1)").is_err());
         assert!(validate_http_url("not-a-url").is_err());
+    }
+
+    #[test]
+    fn public_fetch_blocks_private_and_metadata_hosts() {
+        assert!(http::validate_public_fetch_url("https://example.com/page").is_ok());
+        assert!(http::validate_public_fetch_url("http://127.0.0.1:8080/").is_err());
+        assert!(http::validate_public_fetch_url("http://169.254.169.254/latest/meta-data/").is_err());
+        assert!(http::validate_public_fetch_url("http://10.0.0.1/").is_err());
+        assert!(http::validate_public_fetch_url("http://192.168.1.5/").is_err());
+        assert!(http::validate_public_fetch_url("http://localhost:3000/").is_err());
+        assert!(http::validate_public_fetch_url("http://[::1]/").is_err());
+    }
+
+    #[test]
+    fn mcp_sse_and_oauth_and_xml_helpers_work() {
+        let direct = mcp::parse_json_or_sse_json(r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#).unwrap();
+        assert_eq!(direct.pointer("/result/ok").and_then(|v| v.as_bool()), Some(true));
+
+        let sse = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[]}}\n\n";
+        assert!(mcp::parse_json_or_sse_json(sse).unwrap().pointer("/result/tools").is_some());
+
+        let url = oauth::build_oauth_authorize_url(
+            "google_tasks",
+            "cid-123",
+            "https://bot.example.com/v1/connectors/oauth/callback",
+            "state-xyz",
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"));
+        assert!(url.contains("tasks.readonly"));
+
+        assert_eq!(providers::project_mgmt::linear_auth_header("lin_api_abc"), "lin_api_abc");
+        assert_eq!(providers::project_mgmt::linear_auth_header("oauth_tok"), "Bearer oauth_tok");
+
+        let rss = r#"<rss><channel><item><title><![CDATA[Hello &amp; World]]></title><link>https://example.com</link></item></channel></rss>"#;
+        let items = http::split_xml_blocks(rss, "item");
+        assert_eq!(items.len(), 1);
+        assert_eq!(http::extract_xml_tag(items[0], "title").as_deref(), Some("Hello & World"));
+        assert_eq!(http::strip_html_tags("<p>Hi<script>bad()</script> <b>there</b></p>"), "Hi there");
+        assert!(http::extract_host_or_url("codeberg.org", "https").unwrap() == "https://codeberg.org");
+        assert!(mcp::directory::find_mcp_preset("mcp_deepwiki").is_some());
     }
 
     #[tokio::test]
@@ -598,6 +467,7 @@ mod tests {
 
         let gh1 = new_entity_id();
         let gh2 = new_entity_id();
+        let wiki = new_entity_id();
         sqlx::query(
             r#"
             INSERT INTO connectors (
@@ -615,7 +485,25 @@ mod tests {
         .await
         .unwrap();
 
-        // Duplicate built-in provider for same principal must fail.
+        // New keyless public provider with auth_kind = 'none' must succeed.
+        sqlx::query(
+            r#"
+            INSERT INTO connectors (
+                id, owner_principal_id, provider, label, status, auth_kind,
+                credentials_enc, config_json, enabled, allow_write, created_at, updated_at
+            ) VALUES (?, ?, 'wikipedia', 'Wikipedia', 'connected', 'none', ?, '{}', 1, 0, ?, ?)
+            "#,
+        )
+        .bind(entity_id_bytes(&wiki).as_slice())
+        .bind(entity_id_bytes(&principal).as_slice())
+        .bind(&enc)
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Duplicate built-in provider for same principal must still fail.
         let dup_res = sqlx::query(
             r#"
             INSERT INTO connectors (
@@ -655,7 +543,7 @@ mod tests {
             .unwrap();
         }
 
-        // All 3 connectors active by default.
+        // All 4 connectors active by default.
         let active = load_active_for_bot(
             &pool,
             entity_id_bytes(&principal).as_slice(),
@@ -663,7 +551,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(active.len(), 3);
+        assert_eq!(active.len(), 4);
 
         // Disable GitHub specifically for this bot.
         sqlx::query("INSERT INTO bot_connectors (bot_id, connector_id, enabled) VALUES (?, ?, 0)")
@@ -679,8 +567,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(active_after.len(), 2);
-        assert!(active_after.iter().all(|c| c.provider == "mcp"));
+        assert_eq!(active_after.len(), 3);
 
         // Deleting connector cascades bot_connectors.
         sqlx::query("DELETE FROM connectors WHERE id = ?")
@@ -693,5 +580,75 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(override_count, 0);
+    }
+
+    #[tokio::test]
+    async fn migration_012_preserves_existing_rows_and_overrides() {
+        use crate::ids::{entity_id_bytes, new_entity_id, now_unix};
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .after_connect(|conn, _| {
+                Box::pin(async move {
+                    sqlx::query("PRAGMA foreign_keys = ON")
+                        .execute(&mut *conn)
+                        .await?;
+                    Ok(())
+                })
+            })
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+
+        let migrator = sqlx::migrate!("./migrations");
+        // Run migrations 1..=11 manually before inserting legacy rows.
+        for m in migrator.iter().filter(|m| m.version <= 11) {
+            sqlx::query(&m.sql).execute(&pool).await.unwrap();
+        }
+        let now = now_unix();
+        let principal = new_entity_id();
+        let bot = new_entity_id();
+        let conn_id = new_entity_id();
+        sqlx::query("INSERT INTO principals (id, display_name, created_at) VALUES (?, 'Legacy', ?)")
+            .bind(entity_id_bytes(&principal).as_slice())
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO bots (id, owner_principal_id, name, instructions, created_at) VALUES (?, ?, 'B', 'H', ?)")
+            .bind(entity_id_bytes(&bot).as_slice())
+            .bind(entity_id_bytes(&principal).as_slice())
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO connectors (id, owner_principal_id, provider, label, status, auth_kind, credentials_enc, config_json, enabled, allow_write, created_at, updated_at) VALUES (?, ?, 'github', 'GitHub', 'connected', 'token', 'abc', '{}', 1, 0, ?, ?)")
+            .bind(entity_id_bytes(&conn_id).as_slice())
+            .bind(entity_id_bytes(&principal).as_slice())
+            .bind(now)
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO bot_connectors (bot_id, connector_id, enabled) VALUES (?, ?, 0)")
+            .bind(entity_id_bytes(&bot).as_slice())
+            .bind(entity_id_bytes(&conn_id).as_slice())
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        // Now apply migration 12.
+        let m12 = migrator.iter().find(|m| m.version == 12).unwrap();
+        sqlx::query(&m12.sql).execute(&pool).await.unwrap();
+
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM connectors")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        let ov_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bot_connectors")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(ov_count, 1);
     }
 }

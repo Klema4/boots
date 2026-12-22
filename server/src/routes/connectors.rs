@@ -12,22 +12,21 @@ use std::collections::HashMap;
 use crate::auth::AuthPrincipal;
 use crate::connectors::{
     ConnectorCatalogEntry, ConnectorConfig, ConnectorDbRow, ConnectorSecrets, ConnectorView,
-    catalog_entry, decrypt_json, encrypt_json, is_valid_provider, load_bot_overrides,
+    McpPresetEntry, catalog_entry, decrypt_json, encrypt_json, is_valid_provider,
+    load_bot_overrides, mcp_presets,
+    oauth::is_google_provider,
     provider_catalog,
-    providers::{build_oauth_authorize_url, exchange_oauth_code, http_client, sanitize_tenant_id, verify_connector},
+    providers::{
+        build_oauth_authorize_url, exchange_oauth_code, http_client, sanitize_tenant_id,
+        verify_connector,
+    },
     validate_http_url,
 };
-use crate::ids::{
-    entity_id_bytes, new_entity_id, new_opaque_token, now_unix, parse_entity_id,
-};
+use crate::ids::{entity_id_bytes, new_entity_id, new_opaque_token, now_unix, parse_entity_id};
 use crate::state::AppState;
 
 const OAUTH_STATE_TTL_SECS: i64 = 15 * 60;
 const GOOGLE_OAUTH_SETTING_KEY: &str = "google_oauth_app";
-
-fn is_google_provider(provider: &str) -> bool {
-    matches!(provider, "gmail" | "google_calendar" | "google_drive")
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredGoogleOAuth {
@@ -54,17 +53,14 @@ fn mask_client_id(raw: &str) -> String {
     format!("{head}…{tail}")
 }
 
-async fn load_shared_google_oauth(
-    state: &AppState,
-) -> Option<(String, String, &'static str)> {
-    let stored_json: Option<String> = sqlx::query_scalar(
-        "SELECT value_json FROM server_settings WHERE key = ?",
-    )
-    .bind(GOOGLE_OAUTH_SETTING_KEY)
-    .fetch_optional(&state.pool)
-    .await
-    .ok()
-    .flatten();
+async fn load_shared_google_oauth(state: &AppState) -> Option<(String, String, &'static str)> {
+    let stored_json: Option<String> =
+        sqlx::query_scalar("SELECT value_json FROM server_settings WHERE key = ?")
+            .bind(GOOGLE_OAUTH_SETTING_KEY)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
 
     if let Some(raw) = stored_json {
         if let Ok(entry) = serde_json::from_str::<StoredGoogleOAuth>(&raw) {
@@ -147,10 +143,7 @@ pub fn routes() -> Router<AppState> {
             axum::routing::patch(update_connector).delete(delete_connector),
         )
         .route("/v1/connectors/{connector_id}/test", post(test_connector))
-        .route(
-            "/v1/connectors/{provider}/oauth/start",
-            post(start_oauth),
-        )
+        .route("/v1/connectors/{provider}/oauth/start", post(start_oauth))
         .route("/v1/connectors/oauth/callback", get(oauth_callback))
         .route(
             "/v1/bots/{bot_id}/connectors/{connector_id}",
@@ -187,6 +180,7 @@ fn resolve_base_url(state: &AppState, headers: &HeaderMap) -> String {
 #[derive(Serialize)]
 struct CatalogResponse {
     providers: Vec<ConnectorCatalogEntry>,
+    mcp_presets: Vec<McpPresetEntry>,
     oauth_redirect_uri: String,
     google_oauth: GoogleOAuthStatus,
 }
@@ -200,6 +194,7 @@ async fn get_catalog(
     let google_oauth = google_oauth_status(&state).await;
     Json(CatalogResponse {
         providers: provider_catalog(),
+        mcp_presets: mcp_presets(),
         oauth_redirect_uri: format!("{base}/v1/connectors/oauth/callback"),
         google_oauth,
     })
@@ -240,10 +235,7 @@ async fn put_google_oauth(
     Json(google_oauth_status(&state).await).into_response()
 }
 
-async fn delete_google_oauth(
-    State(state): State<AppState>,
-    _auth: AuthPrincipal,
-) -> Response {
+async fn delete_google_oauth(State(state): State<AppState>, _auth: AuthPrincipal) -> Response {
     if let Err(e) = sqlx::query("DELETE FROM server_settings WHERE key = ?")
         .bind(GOOGLE_OAUTH_SETTING_KEY)
         .execute(&state.pool)
@@ -269,7 +261,8 @@ async fn list_connectors(
         return api_err(StatusCode::BAD_REQUEST, "invalid principal id");
     };
 
-    let bot_overrides = if let Some(bid) = query.bot_id.as_deref().filter(|s| !s.trim().is_empty()) {
+    let bot_overrides = if let Some(bid) = query.bot_id.as_deref().filter(|s| !s.trim().is_empty())
+    {
         let Ok(bot_uuid) = parse_entity_id(bid) else {
             return api_err(StatusCode::BAD_REQUEST, "invalid bot id");
         };
@@ -305,6 +298,10 @@ async fn list_connectors(
     Json(views).into_response()
 }
 
+fn opt_trimmed(v: Option<String>) -> Option<String> {
+    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
 #[derive(Deserialize)]
 struct CreateConnectorBody {
     provider: String,
@@ -315,13 +312,23 @@ struct CreateConnectorBody {
     #[serde(default)]
     refresh_token: Option<String>,
     #[serde(default)]
+    secondary_secret: Option<String>,
+    #[serde(default)]
     client_id: Option<String>,
     #[serde(default)]
     client_secret: Option<String>,
     #[serde(default)]
     tenant_id: Option<String>,
     #[serde(default)]
+    base_url: Option<String>,
+    #[serde(default)]
+    username: Option<String>,
+    #[serde(default)]
     mcp_url: Option<String>,
+    #[serde(default)]
+    mcp_auth_header: Option<String>,
+    #[serde(default)]
+    mcp_preset_id: Option<String>,
     #[serde(default)]
     bearer_token: Option<String>,
     #[serde(default)]
@@ -355,18 +362,19 @@ async fn create_connector(
     let allow_write = body.allow_write && entry.supports_write;
 
     let (auth_kind, secrets, mut conn_cfg) = if provider == "mcp" {
-        let Some(raw_url) = body.mcp_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        let Some(raw_url) = body
+            .mcp_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
             return api_err(StatusCode::BAD_REQUEST, "MCP server URL is required");
         };
         let valid_url = match validate_http_url(raw_url) {
             Ok(u) => u,
             Err(e) => return api_err(StatusCode::BAD_REQUEST, format!("{e:#}")),
         };
-        let bearer = body
-            .bearer_token
-            .or(body.access_token)
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        let bearer = opt_trimmed(body.bearer_token).or_else(|| opt_trimmed(body.access_token));
         (
             "mcp_http".to_string(),
             ConnectorSecrets {
@@ -375,52 +383,95 @@ async fn create_connector(
             },
             ConnectorConfig {
                 mcp_url: Some(valid_url),
+                mcp_auth_header: opt_trimmed(body.mcp_auth_header),
+                mcp_preset_id: opt_trimmed(body.mcp_preset_id),
                 ..Default::default()
             },
         )
     } else {
-        let Some(tok) = body.access_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        let tok = opt_trimmed(body.access_token);
+        if entry.requires_token && tok.is_none() {
             return api_err(
                 StatusCode::BAD_REQUEST,
                 format!("{} is required", entry.token_label),
             );
+        }
+        let secondary = opt_trimmed(body.secondary_secret);
+        if entry.requires_secondary_secret && secondary.is_none() {
+            return api_err(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "{} is required",
+                    entry
+                        .secondary_secret_label
+                        .as_deref()
+                        .unwrap_or("Secondary key")
+                ),
+            );
+        }
+        let username = opt_trimmed(body.username);
+        if entry.requires_username && username.is_none() {
+            return api_err(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "{} is required",
+                    entry.username_label.as_deref().unwrap_or("Username")
+                ),
+            );
+        }
+        let raw_base = opt_trimmed(body.base_url).or_else(|| entry.default_base_url.clone());
+        let base_url = if let Some(raw) = raw_base {
+            match validate_http_url(&raw) {
+                Ok(u) => Some(u.trim_end_matches('/').to_string()),
+                Err(e) => {
+                    return api_err(StatusCode::BAD_REQUEST, format!("Invalid URL: {e:#}"));
+                }
+            }
+        } else if entry.requires_base_url {
+            return api_err(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "{} is required",
+                    entry.base_url_label.as_deref().unwrap_or("Base URL")
+                ),
+            );
+        } else {
+            None
         };
+
         let tenant = body
             .tenant_id
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .map(sanitize_tenant_id);
-        let client_id = body
-            .client_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        let client_secret = body
-            .client_secret
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        let refresh = body
-            .refresh_token
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
+        let client_id = opt_trimmed(body.client_id);
+        let client_secret = opt_trimmed(body.client_secret);
+        let refresh = opt_trimmed(body.refresh_token);
+        let kind = if tok.is_some() {
+            if username.is_some() && entry.requires_username {
+                "basic"
+            } else {
+                "token"
+            }
+        } else {
+            "none"
+        };
         (
-            "token".to_string(),
+            kind.to_string(),
             ConnectorSecrets {
-                access_token: Some(tok.to_string()),
+                access_token: tok,
                 refresh_token: refresh,
                 client_id: client_id.clone(),
                 client_secret,
                 tenant_id: tenant.clone(),
+                secondary_secret: secondary,
                 ..Default::default()
             },
             ConnectorConfig {
                 tenant_id: tenant,
                 client_id,
+                base_url,
+                username,
                 ..Default::default()
             },
         )
@@ -575,9 +626,17 @@ struct UpdateConnectorBody {
     #[serde(default)]
     access_token: Option<String>,
     #[serde(default)]
+    secondary_secret: Option<String>,
+    #[serde(default)]
     bearer_token: Option<String>,
     #[serde(default)]
     mcp_url: Option<String>,
+    #[serde(default)]
+    mcp_auth_header: Option<String>,
+    #[serde(default)]
+    base_url: Option<String>,
+    #[serde(default)]
+    username: Option<String>,
 }
 
 async fn update_connector(
@@ -632,24 +691,44 @@ async fn update_connector(
         false
     };
 
-    let creds_changed = body.access_token.as_deref().is_some_and(|s| !s.trim().is_empty())
-        || body.bearer_token.as_deref().is_some_and(|s| !s.trim().is_empty())
-        || body.mcp_url.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let has_non_empty = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let creds_changed = has_non_empty(&body.access_token)
+        || has_non_empty(&body.secondary_secret)
+        || has_non_empty(&body.bearer_token)
+        || has_non_empty(&body.mcp_url)
+        || has_non_empty(&body.mcp_auth_header)
+        || has_non_empty(&body.base_url)
+        || has_non_empty(&body.username);
 
     if creds_changed {
         let mut secrets: ConnectorSecrets =
             decrypt_json(&state.config, &row.credentials_enc).unwrap_or_default();
         let mut cfg = row.parsed_config();
-        if let Some(tok) = body.access_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            secrets.access_token = Some(tok.to_string());
+        if let Some(tok) = opt_trimmed(body.access_token) {
+            secrets.access_token = Some(tok);
         }
-        if let Some(tok) = body.bearer_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            secrets.bearer_token = Some(tok.to_string());
+        if let Some(sec) = opt_trimmed(body.secondary_secret) {
+            secrets.secondary_secret = Some(sec);
         }
-        if let Some(raw_url) = body.mcp_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            match validate_http_url(raw_url) {
+        if let Some(tok) = opt_trimmed(body.bearer_token) {
+            secrets.bearer_token = Some(tok);
+        }
+        if let Some(hdr) = opt_trimmed(body.mcp_auth_header) {
+            cfg.mcp_auth_header = Some(hdr);
+        }
+        if let Some(u) = opt_trimmed(body.username) {
+            cfg.username = Some(u);
+        }
+        if let Some(raw_url) = opt_trimmed(body.mcp_url) {
+            match validate_http_url(&raw_url) {
                 Ok(u) => cfg.mcp_url = Some(u),
                 Err(e) => return api_err(StatusCode::BAD_REQUEST, format!("{e:#}")),
+            }
+        }
+        if let Some(raw_base) = opt_trimmed(body.base_url) {
+            match validate_http_url(&raw_base) {
+                Ok(u) => cfg.base_url = Some(u.trim_end_matches('/').to_string()),
+                Err(e) => return api_err(StatusCode::BAD_REQUEST, format!("Invalid URL: {e:#}")),
             }
         }
         let client = http_client();
@@ -1030,7 +1109,6 @@ async fn start_oauth(
     .unwrap_or_else(|_| "{}".into());
     let now = now_unix();
 
-    // Clean expired states opportunistically.
     let _ = sqlx::query("DELETE FROM oauth_states WHERE expires_at < ?")
         .bind(now)
         .execute(&state.pool)
@@ -1122,7 +1200,6 @@ async fn oauth_callback(
         return html_page("Link expired", "This authorization request was already used or not found.", false);
     };
 
-    // Single-use atomic state consumption to prevent replay races.
     let consumed = sqlx::query("DELETE FROM oauth_states WHERE state = ?")
         .bind(state_token)
         .execute(&state.pool)
@@ -1173,6 +1250,7 @@ async fn oauth_callback(
         client_secret: Some(client_secret),
         tenant_id: conn_cfg.tenant_id.clone(),
         bearer_token: None,
+        secondary_secret: None,
     };
 
     let outcome = match verify_connector(&client, &srow.provider, &secrets, &conn_cfg).await {
@@ -1328,10 +1406,7 @@ mod tests {
     use crate::models::ModelRegistry;
     use std::path::PathBuf;
 
-    async fn test_state(
-        env_cid: Option<&str>,
-        env_sec: Option<&str>,
-    ) -> AppState {
+    async fn test_state(env_cid: Option<&str>, env_sec: Option<&str>) -> AppState {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
@@ -1380,15 +1455,20 @@ mod tests {
             .await
             .unwrap();
         let (cid, sec, src) = load_shared_google_oauth(&state).await.unwrap();
-        assert_eq!((cid.as_str(), sec.as_str(), src), ("saved-client-id", "saved-secret", "saved"));
+        assert_eq!(
+            (cid.as_str(), sec.as_str(), src),
+            ("saved-client-id", "saved-secret", "saved")
+        );
 
-        // Clearing saved record falls back to env.
         sqlx::query("DELETE FROM server_settings WHERE key = ?")
             .bind(GOOGLE_OAUTH_SETTING_KEY)
             .execute(&state.pool)
             .await
             .unwrap();
         let (cid2, sec2, src2) = load_shared_google_oauth(&state).await.unwrap();
-        assert_eq!((cid2.as_str(), sec2.as_str(), src2), ("env-client-id", "env-secret", "env"));
+        assert_eq!(
+            (cid2.as_str(), sec2.as_str(), src2),
+            ("env-client-id", "env-secret", "env")
+        );
     }
 }
