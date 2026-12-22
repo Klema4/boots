@@ -1,6 +1,7 @@
 use anyhow::Context;
 use async_stream::stream;
 use boots_stream::parse_ndjson_line;
+pub use boots_stream::Question;
 use futures::{Stream, StreamExt};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,7 @@ use std::pin::Pin;
 
 #[derive(Debug, Clone)]
 pub enum StreamItem {
+    Question(Question),
     TextDelta(String),
     ToolStarted {
         connector: String,
@@ -38,6 +40,8 @@ pub struct Bot {
     pub id: String,
     pub name: String,
     pub instructions: String,
+    #[serde(default)]
+    pub last_reply_preview: Option<String>,
     #[serde(default)]
     pub default_model: Option<String>,
     #[serde(default)]
@@ -103,6 +107,7 @@ pub struct MessageImage {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct MessageRecord {
+    pub question: Option<Question>,
     pub seq: i64,
     pub role: String,
     pub content: String,
@@ -164,6 +169,7 @@ pub struct CreateSessionResponse {
 
 #[derive(Debug, Serialize)]
 struct PostMessageBody<'a> {
+    timezone: Option<String>,
     continuation_token: &'a str,
     message: &'a str,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -206,8 +212,32 @@ pub struct ConnectorCatalogEntry {
     pub auth_methods: Vec<String>,
     pub supports_write: bool,
     pub allow_multiple: bool,
+    #[serde(default = "default_true")]
+    pub requires_token: bool,
     pub token_label: String,
     pub token_placeholder: String,
+    #[serde(default)]
+    pub requires_base_url: bool,
+    #[serde(default)]
+    pub optional_base_url: bool,
+    #[serde(default)]
+    pub base_url_label: Option<String>,
+    #[serde(default)]
+    pub base_url_placeholder: Option<String>,
+    #[serde(default)]
+    pub default_base_url: Option<String>,
+    #[serde(default)]
+    pub requires_username: bool,
+    #[serde(default)]
+    pub username_label: Option<String>,
+    #[serde(default)]
+    pub username_placeholder: Option<String>,
+    #[serde(default)]
+    pub requires_secondary_secret: bool,
+    #[serde(default)]
+    pub secondary_secret_label: Option<String>,
+    #[serde(default)]
+    pub secondary_secret_placeholder: Option<String>,
     pub setup_hint: String,
     #[serde(default)]
     pub default_scopes: Vec<String>,
@@ -215,6 +245,32 @@ pub struct ConnectorCatalogEntry {
     pub capabilities: Vec<String>,
     #[serde(default)]
     pub write_capabilities: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub docs_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct McpPresetEntry {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub description: String,
+    pub accent_hex: String,
+    pub url: String,
+    #[serde(default)]
+    pub url_template: bool,
+    pub auth_mode: String,
+    #[serde(default)]
+    pub auth_header: Option<String>,
+    pub token_label: String,
+    pub token_placeholder: String,
+    pub setup_hint: String,
+    #[serde(default)]
+    pub docs_url: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -228,6 +284,8 @@ pub struct GoogleOAuthStatus {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ConnectorCatalogResponse {
     pub providers: Vec<ConnectorCatalogEntry>,
+    #[serde(default)]
+    pub mcp_presets: Vec<McpPresetEntry>,
     pub oauth_redirect_uri: String,
     #[serde(default)]
     pub google_oauth: Option<GoogleOAuthStatus>,
@@ -253,6 +311,12 @@ pub struct ConnectorView {
     #[serde(default)]
     pub mcp_url: Option<String>,
     #[serde(default)]
+    pub mcp_preset_id: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
     pub last_error: Option<String>,
     #[serde(default)]
     pub last_checked_at: Option<i64>,
@@ -274,13 +338,23 @@ pub struct CreateConnectorRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refresh_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub secondary_secret: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_secret: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tenant_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub mcp_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_auth_header: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_preset_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bearer_token: Option<String>,
     pub allow_write: bool,
@@ -297,9 +371,17 @@ pub struct UpdateConnectorRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub access_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub secondary_secret: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub bearer_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mcp_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_auth_header: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -427,6 +509,18 @@ impl BootsClient {
         resp.json().await.context("decode bots")
     }
 
+    pub async fn get_bot(&self, bot_id: &str) -> anyhow::Result<Bot> {
+        self.http
+            .get(format!("{}/v1/bots/{bot_id}", self.base_url))
+            .bearer_auth(self.bearer()?)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await
+            .context("decode bot")
+    }
+
     pub async fn create_bot(&self, body: &CreateBotRequest) -> anyhow::Result<Bot> {
         let url = format!("{}/v1/bots", self.base_url);
         let resp = self
@@ -551,6 +645,7 @@ impl BootsClient {
             .post(&url)
             .bearer_auth(self.bearer()?)
             .json(&PostMessageBody {
+                timezone: iana_time_zone::get_timezone().ok(),
                 continuation_token,
                 message,
                 images,
@@ -560,7 +655,7 @@ impl BootsClient {
         resp.error_for_status_ref()?;
         let byte_stream = resp.bytes_stream();
         Ok(Box::pin(stream! {
-            let mut buffer = String::new();
+            let mut buffer = Vec::new();
             futures::pin_mut!(byte_stream);
             while let Some(chunk) = byte_stream.next().await {
                 let chunk = match chunk {
@@ -570,11 +665,18 @@ impl BootsClient {
                         break;
                     }
                 };
-                buffer.push_str(&String::from_utf8_lossy(&chunk));
-                while let Some(pos) = buffer.find('\n') {
-                    let line: String = buffer.drain(..=pos).collect();
+                // Decode complete lines so a split UTF-8 character survives chunk boundaries.
+                buffer.extend_from_slice(&chunk);
+                while let Some(pos) = buffer.iter().position(|&b| b == b'\n') {
+                    let bytes: Vec<_> = buffer.drain(..=pos).collect();
+                    let line = String::from_utf8_lossy(&bytes);
                     if let Some(event) = parse_ndjson_line(&line) {
                         match event.event_type.as_str() {
+                            "question" => {
+                                if let Some(q) = event.question {
+                                    yield Ok(StreamItem::Question(q));
+                                }
+                            }
                             "text.delta" => {
                                 if let Some(text) = event.text {
                                     yield Ok(StreamItem::TextDelta(text));
@@ -614,6 +716,29 @@ impl BootsClient {
                 }
             }
         }))
+    }
+
+    pub async fn get_custom_instructions(&self) -> anyhow::Result<String> {
+        self.http
+            .get(format!("{}/v1/settings/instructions", self.base_url))
+            .bearer_auth(self.bearer()?)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await
+            .context("decode custom instructions")
+    }
+
+    pub async fn save_custom_instructions(&self, text: &str) -> anyhow::Result<()> {
+        self.http
+            .put(format!("{}/v1/settings/instructions", self.base_url))
+            .bearer_auth(self.bearer()?)
+            .json(text)
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
     }
 
     pub async fn get_model_settings(&self) -> anyhow::Result<ModelSettingsView> {
@@ -838,6 +963,84 @@ impl BootsClient {
             .send()
             .await?;
         let _ = ensure_ok(resp).await?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Routine {
+    pub id: String,
+    pub bot_id: String,
+    pub spec: RoutineSpec,
+    pub next: Option<String>,
+    pub paused: bool,
+    pub queued: bool,
+    pub status: Option<String>,
+    pub unread: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct RoutineSpec {
+    pub title: String,
+    pub prompt: String,
+    pub reminder: bool,
+    pub write_tools: Vec<String>,
+    pub schedule: RoutineSchedule,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct RoutineSchedule {
+    pub timezone: String,
+    pub repeat: String,
+    pub start: String,
+    pub until: Option<String>,
+    pub times: Vec<String>,
+    pub weekdays: Vec<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct RoutineRun {
+    pub id: i64,
+    pub started_at: i64,
+    pub status: String,
+    pub result: String,
+}
+
+impl BootsClient {
+    pub async fn routines(&self) -> anyhow::Result<Vec<Routine>> {
+        self.http
+            .get(format!("{}/v1/routines", self.base_url))
+            .bearer_auth(self.bearer()?)
+            .timeout(std::time::Duration::from_secs(8))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await
+            .context("decode routines")
+    }
+
+    pub async fn routine_runs(&self, id: &str) -> anyhow::Result<Vec<RoutineRun>> {
+        self.http
+            .get(format!("{}/v1/routines/{id}/runs", self.base_url))
+            .bearer_auth(self.bearer()?)
+            .timeout(std::time::Duration::from_secs(8))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await
+            .context("decode routine history")
+    }
+
+    pub async fn control_routine(&self, id: &str, action: &str) -> anyhow::Result<()> {
+        self.http
+            .post(format!("{}/v1/routines/{id}/{action}", self.base_url))
+            .bearer_auth(self.bearer()?)
+            .timeout(std::time::Duration::from_secs(8))
+            .send()
+            .await?
+            .error_for_status()?;
         Ok(())
     }
 }
