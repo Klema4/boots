@@ -1,12 +1,10 @@
-use std::time::Duration;
-
 use gpui::{
-    Animation, AnimationExt, Context, FontWeight, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, ease_out_quint, linear_color_stop, linear_gradient,
+    Context, FontWeight, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, linear_color_stop, linear_gradient,
     prelude::*, px, rgb, transparent_black,
 };
 
-use crate::app::{BootsApp, BotProfileTab, Overlay, SettingsTab};
+use crate::app::{BootsApp, BotProfileTab, InstructionsState, Overlay, SettingsTab};
 use crate::avatars::{Avatar, AvatarMotion, BlobShape};
 use crate::icons;
 use crate::line_input;
@@ -14,7 +12,7 @@ use crate::prefs::{AccentMode, DEFAULT_RIGHT_RAIL_WIDTH, DEFAULT_SIDEBAR_WIDTH};
 use crate::theme;
 use crate::widgets::{
     avatar_picker_panel, circle_button, color_swatch, compact_button, danger_button, modal_close,
-    panel, rail_card, session_row, settings_group_title, settings_nav_item, settings_row,
+    panel, rail_card, rail_kv_row, session_row, settings_group_title, settings_nav_item, settings_row,
     stat_tile, tab_pill, toggle_switch,
 };
 
@@ -74,9 +72,6 @@ impl BootsApp {
         let view_color = cx.entity();
         let sessions = self.sessions.clone();
         let active_sid = self.session_id.clone();
-        let memories = self.memories.clone();
-        let new_memory_field = self.new_memory_field.clone();
-        let adding_memory = self.adding_memory;
 
         div()
             .flex_1()
@@ -89,18 +84,21 @@ impl BootsApp {
             .child(
                 div()
                     .id("bot-profile-scroll")
+                    .relative()
                     .size_full()
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
+                    .child(profile_cover(edit_color))
                     // The avatar straddles the cover and the profile body.
                     .child(
                         div()
                             .relative()
                             .flex_shrink_0()
                             .w_full()
+                            .max_w(px(720.))
+                            .mx_auto()
                             .h(px(152.))
-                            .child(profile_cover(edit_color))
                             .child(
                                 div()
                                     .absolute()
@@ -161,7 +159,8 @@ impl BootsApp {
                         div()
                             .flex_shrink_0()
                             .w_full()
-                            .max_w(px(960.))
+                            .max_w(px(720.))
+                            .mx_auto()
                             .px(px(32.))
                             .pt(px(6.))
                             .pb(px(36.))
@@ -234,7 +233,6 @@ impl BootsApp {
                                         true,
                                         cx.listener(|this, _, _, cx| {
                                             this.bot_profile_tab = BotProfileTab::Knowledge;
-                                            this.fetch_memories(cx);
                                             cx.notify();
                                         }),
                                     )),
@@ -397,128 +395,13 @@ impl BootsApp {
                                             ),
                                     )
                                     .child(settings_group_title("Memory"))
-                                    .child(
-                                        panel()
-                                            .p(px(14.))
-                                            .gap(px(10.))
-                                            .child(
-                                                div()
-                                                    .text_size(px(theme::CAPTION))
-                                                    .line_height(px(17.))
-                                                    .text_color(theme::text_muted())
-                                                    .child(
-                                                        "Durable facts extracted from chats and injected into prompts automatically.",
-                                                    ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .w_full()
-                                                    .flex()
-                                                    .flex_row()
-                                                    .items_center()
-                                                    .gap(px(8.))
-                                                    .child(div().flex_1().min_w(px(0.)).child(new_memory_field))
-                                                    .child(compact_button(
-                                                        "bp-add-memory",
-                                                        if adding_memory { "Saving…" } else { "Add" },
-                                                        Some(accent),
-                                                        !adding_memory,
-                                                        cx.listener(|this, _, _, cx| {
-                                                            this.add_memory(cx);
-                                                        }),
-                                                    )),
-                                            )
-                                            .when(memories.is_empty(), |el| {
-                                                el.child(
-                                                    div()
-                                                        .pt(px(4.))
-                                                        .text_size(px(theme::CAPTION))
-                                                        .text_color(theme::text_muted())
-                                                        .child("No memories saved yet."),
-                                                )
-                                            })
-                                            .children(memories.iter().enumerate().map(|(mi, mem)| {
-                                                let del_id = mem.id.clone();
-                                                let cat_label = match mem.category.as_str() {
-                                                    "preference" => "Preference",
-                                                    "project" => "Project",
-                                                    "instruction" => "Instruction",
-                                                    _ => "Fact",
-                                                };
-                                                div()
-                                                    .w_full()
-                                                    .pt(px(8.))
-                                                    .when(mi > 0, |el| {
-                                                        el.border_t_1().border_color(theme::border_card())
-                                                    })
-                                                    .flex()
-                                                    .flex_row()
-                                                    .items_start()
-                                                    .justify_between()
-                                                    .gap(px(10.))
-                                                    .child(
-                                                        div()
-                                                            .flex_1()
-                                                            .min_w(px(0.))
-                                                            .flex()
-                                                            .flex_col()
-                                                            .gap(px(3.))
-                                                            .child(
-                                                                div()
-                                                                    .text_size(px(13.))
-                                                                    .line_height(px(18.))
-                                                                    .text_color(theme::text_primary())
-                                                                    .child(mem.content.clone()),
-                                                            )
-                                                            .child(
-                                                                div()
-                                                                    .flex()
-                                                                    .flex_row()
-                                                                    .items_center()
-                                                                    .gap(px(6.))
-                                                                    .child(
-                                                                        div()
-                                                                            .px(px(6.))
-                                                                            .py(px(1.))
-                                                                            .rounded(px(5.))
-                                                                            .bg(theme::code_chip_bg())
-                                                                            .text_size(px(11.))
-                                                                            .text_color(theme::code_chip_text())
-                                                                            .child(cat_label),
-                                                                    )
-                                                                    .when(mem.bot_id.is_none(), |el| {
-                                                                        el.child(
-                                                                            div()
-                                                                                .text_size(px(11.))
-                                                                                .text_color(theme::text_muted())
-                                                                                .child("Global"),
-                                                                        )
-                                                                    }),
-                                                            ),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .id(format!("mem-del-{}", mem.id))
-                                                            .w(px(24.))
-                                                            .h(px(24.))
-                                                            .flex_shrink_0()
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .rounded_full()
-                                                            .cursor_pointer()
-                                                            .hover(|s| s.bg(theme::danger_bg()))
-                                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                                this.delete_memory_by_id(del_id.clone(), cx);
-                                                            }))
-                                                            .child(icons::icon(
-                                                                icons::IconName::Trash,
-                                                                14.,
-                                                                theme::text_muted(),
-                                                            )),
-                                                    )
-                                            })),
-                                    )
+                                    .child(rail_card(vec![crate::widgets::rail_action_row(
+                                        "bp-memory",
+                                        icons::IconName::Brain,
+                                        "View and manage memories",
+                                        false,
+                                        cx.listener(|this, _, window, cx| this.open_current_memory(window, cx)),
+                                    )]))
                                     .child(settings_group_title("Chats"))
                                     .child(
                                         panel().p(px(8.))
@@ -541,6 +424,9 @@ impl BootsApp {
                                                     is_active,
                                                     accent,
                                                     cx.listener(move |this, _, _, cx| {
+                                                        if !this.streaming {
+                                                            this.bot_profile_open = false;
+                                                        }
                                                         this.open_existing_session(&open_id, cx);
                                                     }),
                                                     cx.listener(move |this, _, _, cx| {
@@ -563,6 +449,7 @@ impl BootsApp {
     pub(crate) fn render_create_bot_modal(
         &mut self,
         compact: bool,
+        frame: crate::motion::Frame,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let preview_color =
@@ -577,7 +464,7 @@ impl BootsApp {
         let view_s = cx.entity();
         let view_c = cx.entity();
 
-        div()
+        let backdrop = div()
             .id("create-bot-backdrop")
             .absolute()
             .top_0()
@@ -594,7 +481,7 @@ impl BootsApp {
                 this.overlay = Overlay::None;
                 cx.notify();
             }))
-            .child(
+            .child(frame.panel(
                 div()
                     .id("create-bot-card")
                     .w_full()
@@ -744,18 +631,9 @@ impl BootsApp {
                                     })
                                     .child(if creating { "Creating…" } else { "Create" }),
                             ),
-                    )
-                    .with_animation(
-                        "create-bot-in",
-                        Animation::new(Duration::from_millis(190)).with_easing(ease_out_quint()),
-                        |el, delta| el.opacity(delta).mt(px(14. * (1. - delta))),
                     ),
-            )
-            .with_animation(
-                "create-bot-bg-in",
-                Animation::new(Duration::from_millis(150)).with_easing(ease_out_quint()),
-                |el, delta| el.opacity(delta),
-            )
+            ));
+        frame.surface(backdrop)
     }
 
     // -----------------------------------------------------------------------
@@ -764,13 +642,13 @@ impl BootsApp {
     pub(crate) fn render_settings_modal(
         &mut self,
         tab: SettingsTab,
+        frame: crate::motion::Frame,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let accent = self.effective_accent();
         let tab_title = match tab {
             SettingsTab::General => "General",
             SettingsTab::Account => "Account",
-            SettingsTab::Connectors => "Connectors",
             SettingsTab::Models => "Models",
             SettingsTab::Bot => "Bot",
             SettingsTab::Usage => "Usage",
@@ -779,9 +657,6 @@ impl BootsApp {
         let content: gpui::AnyElement = match tab {
             SettingsTab::General => self.render_settings_general(accent, cx).into_any_element(),
             SettingsTab::Account => self.render_settings_account(accent, cx).into_any_element(),
-            SettingsTab::Connectors => self
-                .render_settings_connectors(accent, cx)
-                .into_any_element(),
             SettingsTab::Models => self.render_settings_models(accent, cx).into_any_element(),
             SettingsTab::Bot => self.render_settings_bot(accent, cx).into_any_element(),
             SettingsTab::Usage => self.render_settings_usage().into_any_element(),
@@ -790,7 +665,7 @@ impl BootsApp {
         let settings_focus = self.settings_focus.clone();
         let shell_focus = settings_focus.clone();
 
-        div()
+        let backdrop = div()
             .id("settings-backdrop")
             .absolute()
             .top_0()
@@ -811,7 +686,7 @@ impl BootsApp {
                 cx.stop_propagation();
                 cx.notify();
             }))
-            .child(
+            .child(frame.panel(
                 div()
                     .id("settings-modal-shell")
                     .track_focus(&settings_focus)
@@ -863,17 +738,7 @@ impl BootsApp {
                                 tab == SettingsTab::Account,
                                 cx.listener(|this, _, _, cx| {
                                     this.overlay = Overlay::Settings(SettingsTab::Account);
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(settings_nav_item(
-                                "sn-connectors",
-                                icons::IconName::Plug,
-                                "Connectors",
-                                tab == SettingsTab::Connectors,
-                                cx.listener(|this, _, _, cx| {
-                                    this.overlay = Overlay::Settings(SettingsTab::Connectors);
-                                    this.fetch_connectors(cx);
+                                    this.load_instructions(cx);
                                     cx.notify();
                                 }),
                             ))
@@ -960,18 +825,9 @@ impl BootsApp {
                                     .flex_col()
                                     .child(content),
                             ),
-                    )
-                    .with_animation(
-                        "settings-modal-in",
-                        Animation::new(Duration::from_millis(190)).with_easing(ease_out_quint()),
-                        |el, delta| el.opacity(delta).mt(px(14. * (1. - delta))),
                     ),
-            )
-            .with_animation(
-                "settings-bg-in",
-                Animation::new(Duration::from_millis(150)).with_easing(ease_out_quint()),
-                |el, delta| el.opacity(delta),
-            )
+            ));
+        frame.surface(backdrop)
     }
 
     fn render_settings_general(
@@ -1165,6 +1021,42 @@ impl BootsApp {
                             this.save_display_name(cx);
                         }),
                     ))),
+            )
+            .child(settings_group_title("Custom instructions"))
+            .child(
+                panel()
+                    .p(px(14.))
+                    .gap(px(12.))
+                    .text_size(px(theme::CAPTION))
+                    .text_color(theme::text_secondary())
+                    .child("Tell every bot about yourself and how you prefer to work. These instructions are sent to the model with each message, including in existing chats.")
+                    .child(match self.instructions_state {
+                        InstructionsState::Idle | InstructionsState::Loading => {
+                            div().child("Loading…").into_any_element()
+                        }
+                        InstructionsState::Failed => div()
+                            .flex().items_center().justify_between()
+                            .child("Couldn’t load custom instructions.")
+                            .child(compact_button("retry-instructions", "Retry", None, true,
+                                cx.listener(|this, _, _, cx| this.load_instructions(cx)),
+                            ))
+                            .into_any_element(),
+                        InstructionsState::Ready | InstructionsState::Saving => {
+                            let saving = self.instructions_state == InstructionsState::Saving;
+                            div().flex().flex_col().gap(px(12.))
+                                .child(self.instructions_field.clone())
+                                .child(div().flex().items_center().justify_between()
+                                    .child("Save an empty field to clear instructions.")
+                                    .child(compact_button(
+                                        "save-instructions",
+                                        if saving { "Saving…" } else { "Save instructions" },
+                                        Some(accent),
+                                        !saving,
+                                        cx.listener(|this, _, _, cx| this.save_instructions(cx)),
+                                    )))
+                                .into_any_element()
+                        }
+                    }),
             )
             .child(settings_group_title("Connection"))
             .child(rail_card(vec![
@@ -1452,6 +1344,13 @@ impl BootsApp {
                         }),
                     ))),
             )
+            .child(settings_group_title("Details"))
+            .child(rail_card(vec![
+                rail_kv_row("Model", self.effective_chat_model(), false),
+                rail_kv_row("Helper", self.selected_bot().and_then(|b| b.sub_agent_model.clone()).unwrap_or_else(|| "Global".into()), true),
+                rail_kv_row("Server", self.server_host(), true),
+                rail_kv_row("Chats", self.sessions.len().to_string(), true),
+            ]))
             .child(settings_group_title("Access"))
             .child(rail_card(vec![settings_row(
                 "Remove bot",

@@ -14,21 +14,6 @@ pub fn icon(name: IconName, size_px: f32, color: Hsla) -> impl IntoElement {
         .child(Icon::new(name).size_px(size_px).color(color))
 }
 
-pub fn connector_icon(provider: &str) -> IconName {
-    match provider {
-        "gmail" => IconName::BrandGmail,
-        "outlook" => IconName::Mail,
-        "github" => IconName::BrandGithub,
-        "google_calendar" => IconName::Calendar,
-        "google_drive" => IconName::BrandGoogleDrive,
-        "notion" => IconName::BrandNotion,
-        "linear" => IconName::Bolt,
-        "slack" => IconName::BrandSlack,
-        "mcp" => IconName::Plug,
-        _ => IconName::Plug,
-    }
-}
-
 /// Animated sleep badge for idle bot status card.
 pub fn floating_sleep_badge(size_px: f32, color: Hsla) -> impl IntoElement {
     let anim = TimedTransformation::new(Duration::from_millis(2600))

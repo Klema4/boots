@@ -15,7 +15,106 @@ fn runtime() -> &'static Runtime {
     })
 }
 
-/// Run reqwest / hyper futures on Tokio from a GPUI `cx.spawn` task (GPUI is not Tokio).
+/// Blocks the caller. Use `run` for requests on the GPUI foreground executor.
 pub fn block_on<F: Future>(future: F) -> F::Output {
     runtime().block_on(future)
+}
+
+/// Keep both the HTTP request and the NDJSON decoder on Tokio workers.
+/// A bounded queue lets GPUI consume bursts at frame rate without losing tool events.
+pub fn reply_events(
+    client: boots_client::BootsClient,
+    session_id: String,
+    continuation: String,
+    text: String,
+    images: Vec<boots_client::MessageImage>,
+) -> futures::channel::mpsc::Receiver<anyhow::Result<boots_client::StreamItem>> {
+    use boots_client::StreamItem;
+    use futures::{SinkExt, StreamExt};
+
+    let (mut tx, rx) = futures::channel::mpsc::channel(64);
+    runtime().spawn(async move {
+        let mut stream = match client
+            .post_message_stream(&session_id, &continuation, &text, images)
+            .await
+        {
+            Ok(stream) => stream,
+            Err(error) => {
+                let _ = tx.send(Err(error)).await;
+                return;
+            }
+        };
+        while let Some(event) = stream.next().await {
+            let finished = matches!(event, Ok(StreamItem::TurnCompleted { .. }) | Err(_));
+            if tx.send(event).await.is_err() || finished {
+                return;
+            }
+        }
+        let _ = tx.send(Err(anyhow::anyhow!("Reply interrupted"))).await;
+    });
+    rx
+}
+
+pub async fn run<T: Send + 'static>(
+    request: impl Future<Output = anyhow::Result<T>> + Send + 'static,
+) -> anyhow::Result<T> {
+    runtime().spawn(request).await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use boots_client::{BootsClient, StreamItem};
+    use futures::{FutureExt, StreamExt};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    #[test]
+    fn reply_yields_before_headers_and_between_events() {
+        // The server waits for the consumer before sending each chunk.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = BootsClient::new(format!("http://{}", listener.local_addr().unwrap()))
+            .with_token("test");
+        let (advance, gate) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let timeout = Duration::from_secs(5);
+            socket.set_read_timeout(Some(timeout)).unwrap();
+            let mut reader = BufReader::new(&socket);
+            let mut len = 0;
+            for line in reader.by_ref().lines() {
+                let line = line.unwrap();
+                if line.is_empty() {
+                    break;
+                }
+                if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                    len = value.trim().parse().unwrap();
+                }
+            }
+            reader.read_exact(&mut vec![0; len]).unwrap();
+            gate.recv_timeout(timeout).unwrap();
+            write!(socket, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").unwrap();
+            writeln!(socket, "{}", r#"{"type":"text.delta","text":"Hello"}"#).unwrap();
+            gate.recv_timeout(timeout).unwrap();
+            writeln!(
+                socket,
+                "{}",
+                r#"{"type":"turn.completed","continuation_token":"next"}"#
+            )
+            .unwrap();
+        });
+
+        let mut events = reply_events(client, "chat".into(), "start".into(), "Hi".into(), vec![]);
+        assert!(events.next().now_or_never().is_none());
+        advance.send(()).unwrap();
+        assert!(matches!(futures::executor::block_on(events.next()),
+            Some(Ok(StreamItem::TextDelta(text))) if text == "Hello"));
+        assert!(events.next().now_or_never().is_none());
+        advance.send(()).unwrap();
+        assert!(matches!(futures::executor::block_on(events.next()),
+            Some(Ok(StreamItem::TurnCompleted { continuation_token })) if continuation_token == "next"));
+        assert!(futures::executor::block_on(events.next()).is_none());
+        server.join().unwrap();
+    }
 }

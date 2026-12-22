@@ -120,8 +120,8 @@ pub const BOT_COLOR_SWATCHES: [&str; 11] = [
 #[derive(Clone, Copy, PartialEq)]
 pub enum AvatarMotion {
     Static,
-    /// React only within this distance, e.g. in a grid of swatches.
-    Nearby(f32),
+    Sidebar,
+    Picker,
     Idle,
     Active,
     Sleepy,
@@ -160,12 +160,12 @@ impl RenderOnce for Avatar {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let size = self.size;
         canvas(
-            |_, _, _| (),
-            move |bounds, _, window, cx| {
+            |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+            move |bounds, hitbox, window, cx| {
                 if !window.content_mask().bounds.intersects(&bounds) {
                     return;
                 }
-                let pose = self.pose(bounds, window, cx);
+                let pose = self.pose(bounds, hitbox, window, cx);
                 self.paint(bounds, pose, window);
             },
         )
@@ -186,13 +186,27 @@ struct Pose {
 }
 
 impl Pose {
-    fn rest(shape: BlobShape) -> Self {
-        let (x, y) = match shape {
-            BlobShape::Circle => (0.82, -0.84),
-            BlobShape::Cloud | BlobShape::Scallop => (0.30, -0.18),
-            BlobShape::Pill | BlobShape::Triangle => (0.56, -0.64),
-            BlobShape::Drop | BlobShape::Heart => (0.38, -0.34),
-            _ => (0.48, -0.41),
+    fn looking_at(mut self, dx: f32, dy: f32, size: f32) -> Self {
+        // Keep the direction at the corners while limiting travel to the face.
+        let radius = (size * 0.46).max(dx.hypot(dy));
+        self.x = dx / radius;
+        self.y = dy / radius;
+        self.turn = self.x;
+        self.perk = 1.;
+        self
+    }
+
+    fn rest(shape: BlobShape, motion: AvatarMotion) -> Self {
+        let (x, y) = if motion != AvatarMotion::Sidebar {
+            (0., 0.)
+        } else {
+            match shape {
+                BlobShape::Circle => (0.82, -0.84),
+                BlobShape::Cloud | BlobShape::Scallop => (0.30, -0.18),
+                BlobShape::Pill | BlobShape::Triangle => (0.56, -0.64),
+                BlobShape::Drop | BlobShape::Heart => (0.38, -0.34),
+                _ => (0.48, -0.41),
+            }
         };
         Self {
             x,
@@ -308,8 +322,14 @@ fn smooth(t: f32) -> f32 {
 }
 
 impl Avatar {
-    fn pose(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Pose {
-        let rest = Pose::rest(self.shape);
+    fn pose(
+        &self,
+        bounds: Bounds<Pixels>,
+        hitbox: gpui::Hitbox,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Pose {
+        let rest = Pose::rest(self.shape, self.motion);
         if self.motion == AvatarMotion::Sleepy {
             return Pose {
                 x: 0.,
@@ -325,45 +345,23 @@ impl Avatar {
 
         let center = bounds.center();
         let pointer = window.mouse_position();
-        let distance =
-            move |p: Point<Pixels>| (p.x - center.x).as_f32().hypot((p.y - center.y).as_f32());
-        let d = distance(pointer);
+        let hovered = window.is_window_hovered() && hitbox.is_hovered(window);
         let view = window.current_view();
-        let motion = self.motion;
-        // At long range a few pixels of mouse travel barely change the viewing angle.
-        let min_travel = (d * 0.25 / self.size).max(0.5);
-        // Observe in the capture phase without inserting a hitbox over the parent button.
         window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
-            if !phase.capture()
-                || ((ev.position.x - pointer.x).abs() < px(min_travel)
-                    && (ev.position.y - pointer.y).abs() < px(min_travel))
-            {
-                return;
+            if phase.capture() && (hovered || bounds.contains(&ev.position)) {
+                cx.notify(view);
             }
-            if let AvatarMotion::Nearby(radius) = motion
-                && d >= radius
-                && distance(ev.position) >= radius
-            {
-                return;
-            }
-            cx.notify(view);
         });
 
-        let mut target = rest;
-        if window.is_window_hovered() && window.visual_viewport_bounds().contains(&pointer) {
-            let attention = match self.motion {
-                AvatarMotion::Nearby(radius) => smooth((radius - d) / (radius * 0.6)),
-                _ => 1.,
-            };
-            // Project onto a round face. No direction flip or division by zero at the nose.
-            let norm = d.hypot(self.size * 0.72);
-            let x = (pointer.x - center.x).as_f32() / norm;
-            let y = (pointer.y - center.y).as_f32() / norm;
-            target.x += (x - target.x) * attention;
-            target.y += (y - target.y) * attention;
-            target.turn = target.x;
-            target.perk = smooth(1. - d / (self.size * 0.85));
-        }
+        let target = if hovered {
+            rest.looking_at(
+                (pointer.x - center.x).as_f32(),
+                (pointer.y - center.y).as_f32(),
+                self.size,
+            )
+        } else {
+            rest
+        };
 
         // The parent row or picker cell scopes this id. Color and shape edits retain the gaze.
         window.with_global_id(self.id.into(), |id, window| {
@@ -378,9 +376,9 @@ impl Avatar {
         let silhouette = self.shape.silhouette();
         let scale = self.size / 64.;
         let center = bounds.center();
-        let nod = -0.10 * (pose.turn - Pose::rest(self.shape).turn);
+        let nod = -0.10 * (pose.turn - Pose::rest(self.shape, self.motion).turn);
         let (sin, cos) = (silhouette.tilt.to_radians() + nod).sin_cos();
-        let lift = 1.45 * pose.perk + 1.35 * pose.bob - 0.6 * pose.blink;
+        let lift = 1.35 * pose.bob - 0.6 * pose.blink;
         let stretch = 0.025 * pose.perk + 0.018 * pose.bob - 0.018 * pose.blink;
         let project =
             |x: f32, y: f32| point(center.x + px(scale * x), center.y + px(scale * (y - lift)));
@@ -422,7 +420,7 @@ impl Avatar {
         };
         let cx = cx + 10.5 * pose.x * gaze;
         let cy = cy + 8.5 * pose.y * gaze;
-        let angle = if sleepy {
+        let angle = if sleepy || self.motion != AvatarMotion::Sidebar {
             0.
         } else {
             (-0.18 - 0.38 * pose.turn + 0.14 * silhouette.tilt.to_radians()) * (1. - pose.perk)
@@ -483,4 +481,38 @@ fn draw_eye(
         path.cubic_bezier_to(at(-x + r, -y), at(-x, -y + r - k), at(-x + r - k, -y));
     }
     path.close();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_workspace_rows_keep_their_side_glance() {
+        for shape in BlobShape::ALL {
+            for mode in [
+                AvatarMotion::Idle,
+                AvatarMotion::Active,
+                AvatarMotion::Picker,
+                AvatarMotion::Static,
+            ] {
+                let pose = Pose::rest(shape, mode);
+                assert_eq!((pose.x, pose.y, pose.turn), (0., 0., 0.));
+            }
+            let row = Pose::rest(shape, AvatarMotion::Sidebar);
+            assert!(row.x > 0. && row.y < 0.);
+        }
+    }
+
+    #[test]
+    fn hover_tracks_the_pointer_from_center_to_corner() {
+        let row = Pose::rest(BlobShape::Circle, AvatarMotion::Sidebar);
+        let center = row.looking_at(0., 0., 36.);
+        assert_eq!((center.x, center.y), (0., 0.));
+        let near = row.looking_at(-4., 4., 36.);
+        let corner = row.looking_at(-18., 18., 36.);
+        assert!(corner.x < near.x && near.x < 0.);
+        assert_eq!(corner.y, -corner.x);
+        assert!(corner.x.hypot(corner.y) <= 1.00001);
+    }
 }

@@ -1,7 +1,10 @@
 use std::fs;
 use std::path::PathBuf;
 
+use gpui::{Pixels, Size, px, size};
 use serde::{Deserialize, Serialize};
+
+pub const MIN_WINDOW_SIZE: Size<Pixels> = size(px(820.), px(540.));
 
 pub const DEFAULT_SIDEBAR_WIDTH: f32 = 276.0;
 pub const MIN_SIDEBAR_WIDTH: f32 = 200.0;
@@ -98,6 +101,7 @@ pub struct SavedPrompt {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiPrefs {
+    pub window_size: Size<Pixels>,
     pub sidebar_width: f32,
     pub right_rail_width: f32,
     pub right_rail_open: bool,
@@ -112,6 +116,7 @@ pub struct UiPrefs {
 impl Default for UiPrefs {
     fn default() -> Self {
         Self {
+            window_size: size(px(1280.), px(800.)),
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             right_rail_width: DEFAULT_RIGHT_RAIL_WIDTH,
             right_rail_open: true,
@@ -142,6 +147,17 @@ impl Default for UiPrefs {
 }
 
 impl UiPrefs {
+    pub fn remember_window_size(&mut self, dimensions: Size<Pixels>) -> bool {
+        if dimensions == self.window_size
+            || dimensions.width < MIN_WINDOW_SIZE.width
+            || dimensions.height < MIN_WINDOW_SIZE.height
+        {
+            return false;
+        }
+        self.window_size = dimensions;
+        true
+    }
+
     pub fn default_path() -> PathBuf {
         if let Ok(home) = std::env::var("HOME") {
             return PathBuf::from(home)
@@ -199,6 +215,19 @@ impl UiPrefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_size_survives_restart_and_ignores_invalid_resize_events() {
+        let mut prefs: UiPrefs = serde_json::from_str(r#"{"sidebar_width":310}"#).unwrap();
+        assert_eq!(prefs.window_size, size(px(1280.), px(800.)));
+        let resized = size(px(1080.), px(721.));
+        assert!(prefs.remember_window_size(resized));
+        assert!(!prefs.remember_window_size(resized));
+        assert!(!prefs.remember_window_size(size(px(0.), px(0.))));
+        let restored: UiPrefs = serde_json::from_str(&serde_json::to_string(&prefs).unwrap()).unwrap();
+        assert_eq!(restored.window_size, resized);
+        assert_eq!(restored.sidebar_width, 310.);
+    }
 
     #[test]
     fn keeps_requested_widths_when_there_is_room() {

@@ -5,8 +5,8 @@ use boots_client::SessionSummary;
 use gpui::{
     Animation, AnimationExt, AnyElement, ClickEvent, CursorStyle, Entity, FontWeight, Hsla, Image,
     IntoElement, MouseButton, MouseDownEvent, ObjectFit, ParentElement, SharedString,
-    SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled, Window, WindowControlArea,
-    div, ease_out_quint, img, linear_color_stop, linear_gradient, prelude::*, px, rgb, rgba,
+    StatefulInteractiveElement, Styled, Window, WindowControlArea,
+    div, img, linear_color_stop, linear_gradient, prelude::*, px, rgb, rgba,
     transparent_black,
 };
 
@@ -16,6 +16,7 @@ use crate::icons;
 use crate::line_input::LineInput;
 use crate::prefs::SavedPrompt;
 use crate::theme;
+use crate::motion::{self, Feedback};
 
 // ---------------------------------------------------------------------------
 // Gradient scroll fades
@@ -92,6 +93,11 @@ pub fn primary_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let label: SharedString = label.into();
+    let bg = if enabled {
+        theme::accent_surface(accent)
+    } else {
+        theme::elevated()
+    };
     div()
         .id(format!("primary-btn-{label}"))
         .w_full()
@@ -101,11 +107,6 @@ pub fn primary_button(
         .px_4()
         .py(px(10.))
         .rounded_full()
-        .bg(if enabled {
-            theme::accent_surface(accent)
-        } else {
-            theme::elevated()
-        })
         .text_color(if enabled {
             theme::user_bubble_text()
         } else {
@@ -113,12 +114,9 @@ pub fn primary_button(
         })
         .text_size(px(theme::LABEL))
         .font_weight(FontWeight::MEDIUM)
-        .when(enabled, |el| {
-            el.cursor_pointer()
-                .hover(move |s| s.bg(theme::accent_button(accent)))
-                .on_click(on_click)
-        })
+        .when(enabled, |el| el.cursor_pointer().on_click(on_click))
         .child(label)
+        .feedback(bg, theme::accent_button(accent), enabled)
 }
 
 pub fn compact_button(
@@ -141,23 +139,19 @@ pub fn compact_button(
         .px(px(14.))
         .py(px(6.))
         .rounded_full()
-        .bg(bg)
         .text_size(px(theme::CAPTION))
         .font_weight(FontWeight::MEDIUM)
         .text_color(fg)
         .text_center()
-        .when(enabled, |el| {
-            el.cursor_pointer()
-                .hover(move |s| {
-                    if let Some(a) = accent {
-                        s.bg(theme::accent_button(a))
-                    } else {
-                        s.bg(theme::hover_strong())
-                    }
-                })
-                .on_click(on_click)
-        })
+        .when(enabled, |el| el.cursor_pointer().on_click(on_click))
         .child(label.into())
+        .feedback(
+            bg,
+            accent
+                .map(theme::accent_button)
+                .unwrap_or_else(theme::hover_strong),
+            enabled,
+        )
 }
 
 pub fn danger_button(
@@ -171,14 +165,13 @@ pub fn danger_button(
         .px(px(14.))
         .py(px(6.))
         .rounded_full()
-        .bg(theme::danger_bg())
         .text_size(px(theme::CAPTION))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::danger_text())
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(0x542828)))
         .on_click(on_click)
         .child(label.into())
+        .feedback(theme::danger_bg(), rgb(0x542828).into(), true)
 }
 
 pub fn circle_button(
@@ -195,11 +188,6 @@ pub fn circle_button(
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(if active {
-            theme::hover_strong()
-        } else {
-            theme::surface_card()
-        })
         .border_1()
         .border_color(if active {
             theme::border_subtle()
@@ -207,10 +195,6 @@ pub fn circle_button(
             theme::border_card()
         })
         .cursor_pointer()
-        .hover(|s| {
-            s.bg(theme::surface_card_hover())
-                .border_color(theme::border_subtle())
-        })
         .on_click(on_click)
         .child(icons::icon(
             icon,
@@ -221,6 +205,15 @@ pub fn circle_button(
                 theme::control_icon()
             },
         ))
+        .feedback(
+            if active {
+                theme::hover_strong()
+            } else {
+                theme::surface_card()
+            },
+            theme::surface_card_hover(),
+            true,
+        )
 }
 
 pub fn toggle_switch(
@@ -230,39 +223,33 @@ pub fn toggle_switch(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let id = id.into();
-    let spring_id = SharedString::from(format!("{id}-thumb-spring"));
-    let track_bg = if enabled {
-        theme::accent_surface(accent)
-    } else {
-        theme::switch_off_bg()
-    };
-    let target_x = if enabled { 16.0_f32 } else { 0.0_f32 };
-
+    let spring_id = format!("{id}-thumb-spring");
     div()
         .id(id)
-        .relative()
         .flex_shrink_0()
         .w(px(40.))
         .h(px(24.))
         .rounded_full()
-        .bg(track_bg)
         .cursor_pointer()
         .on_click(on_click)
-        .child(
-            div()
-                .absolute()
-                .top(px(2.))
-                .left(px(2.))
-                .w(px(20.))
-                .h(px(20.))
-                .rounded_full()
-                .bg(theme::thumb_white())
-                .with_spring(
-                    spring_id,
-                    SpringAnimation::new(SpringConfig::new(420.0, 32.0, 1.0)).to(target_x),
-                    |el, offset| el.left(px(2. + offset)),
-                ),
-        )
+        .with_spring(spring_id, motion::response(enabled), move |el, progress| {
+            let t = progress.clamp(0., 1.);
+            let track = theme::switch_off_bg().blend(theme::accent_surface(accent).opacity(t));
+            // Paint within a fixed track so moving the thumb never changes layout.
+            el.bg(track).child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let origin = bounds.origin + gpui::point(px(2. + 16. * t), px(2.));
+                        let thumb = gpui::Bounds::new(origin, gpui::size(px(20.), px(20.)));
+                        window.paint_quad(
+                            gpui::fill(thumb, theme::thumb_white()).corner_radii(px(10.)),
+                        );
+                    },
+                )
+                .size_full(),
+            )
+        })
 }
 
 // ---------------------------------------------------------------------------
@@ -342,8 +329,8 @@ pub fn pinned_bot_tile(
     width: f32,
     shape: BlobShape,
     accent: Hsla,
-    selected: bool,
-    show_active_dot: bool,
+    show_unread_dot: bool,
+    on_context_menu: impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_hover: impl Fn(&bool, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
@@ -361,6 +348,7 @@ pub fn pinned_bot_tile(
         .gap(px(6.))
         .cursor_pointer()
         .on_hover(on_hover)
+        .on_mouse_down(MouseButton::Right, on_context_menu)
         .on_click(on_click)
         .child(
             div()
@@ -374,13 +362,9 @@ pub fn pinned_bot_tile(
                     shape,
                     accent,
                     avatar_size,
-                    if selected {
-                        AvatarMotion::Idle
-                    } else {
-                        AvatarMotion::Nearby(220.)
-                    },
+                    AvatarMotion::Idle,
                 ))
-                .when(show_active_dot, |el| {
+                .when(show_unread_dot, |el| {
                     el.child(
                         div()
                             .absolute()
@@ -460,11 +444,6 @@ pub fn pinned_hover_popover(
                     theme::truncate_preview(&preview, 96)
                 }),
         )
-        .with_animation(
-            "pinned-popover-in",
-            Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-            move |el, delta| el.opacity(delta).top(px(top - 6. * (1. - delta))),
-        )
 }
 
 pub fn sidebar_section_label(label: impl Into<SharedString>) -> impl IntoElement {
@@ -487,6 +466,7 @@ pub fn bot_list_row(
     accent: Hsla,
     selected: bool,
     pinned: bool,
+    on_context_menu: impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_toggle_pin: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
@@ -504,26 +484,13 @@ pub fn bot_list_row(
         .gap(px(10.))
         .px(px(8.))
         .rounded(theme::radius_lg())
-        .bg(if selected {
-            theme::selected_bg()
-        } else {
-            transparent_black()
-        })
         .cursor_pointer()
         .when(!selected, |el| {
             el.hover(|style| style.bg(theme::hover_bg()))
         })
+        .on_mouse_down(MouseButton::Right, on_context_menu)
         .on_click(on_click)
-        .child(Avatar::new(
-            shape,
-            accent,
-            36.,
-            if selected {
-                AvatarMotion::Idle
-            } else {
-                AvatarMotion::Nearby(220.)
-            },
-        ))
+        .child(Avatar::new(shape, accent, 36., AvatarMotion::Sidebar))
         .child(
             div()
                 .flex_1()
@@ -591,6 +558,7 @@ pub fn bot_list_row(
                     },
                 )),
         )
+        .when(selected, |row| row.bg(theme::selected_bg()))
 }
 
 pub fn profile_footer(
@@ -598,7 +566,7 @@ pub fn profile_footer(
     display_name: String,
     menu_open: bool,
     on_profile_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
-    on_models_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    on_connectors_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     div()
         .w_full()
@@ -659,14 +627,14 @@ pub fn profile_footer(
                 ),
         )
         .child(circle_button(
-            "footer-models-grid",
+            "footer-connectors-grid",
             icons::IconName::LayoutGrid,
             false,
-            on_models_click,
+            on_connectors_click,
         ))
 }
 
-fn popover_menu_item(
+pub(crate) fn popover_menu_item(
     id: &'static str,
     icon: icons::IconName,
     label: &'static str,
@@ -717,6 +685,7 @@ fn popover_menu_item(
 
 /// Floating profile menu anchored above the footer.
 pub fn profile_popover_menu(
+    frame: motion::Frame,
     sidebar_width: f32,
     server_host: String,
     bot_count: usize,
@@ -726,7 +695,7 @@ pub fn profile_popover_menu(
     on_reload: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_sign_out: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
-    div()
+    let menu = div()
         .id("profile-popover")
         .absolute()
         .bottom(px(58.))
@@ -816,12 +785,8 @@ pub fn profile_popover_menu(
             "Sign out",
             true,
             on_sign_out,
-        ))
-        .with_animation(
-            "profile-menu-in",
-            Animation::new(Duration::from_millis(150)).with_easing(ease_out_quint()),
-            |el, delta| el.opacity(delta).bottom(px(58. - 8. * (1. - delta))),
-        )
+        ));
+    frame.surface(menu)
 }
 
 // ---------------------------------------------------------------------------
@@ -966,7 +931,7 @@ pub fn context_divider(shape: BlobShape, accent: Hsla, label: String) -> impl In
         )
 }
 
-pub fn typing_indicator(_accent: Hsla) -> impl IntoElement {
+fn typing_indicator() -> impl IntoElement {
     let dot = |idx: usize, phase: f32| {
         div()
             .w(px(5.))
@@ -975,10 +940,10 @@ pub fn typing_indicator(_accent: Hsla) -> impl IntoElement {
             .bg(theme::text_secondary())
             .with_animation(
                 format!("typing-dot-{idx}"),
-                Animation::new(Duration::from_millis(1400)).repeat(),
+                Animation::new(Duration::from_millis(1050)).repeat(),
                 move |el, t| {
-                    let wave = ((t + phase) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
-                    el.opacity(0.22 + wave * 0.62)
+                    let wave = ((t - phase) * std::f32::consts::TAU).sin().max(0.);
+                    el.relative().top(px(1. - 4. * wave)).opacity(0.38 + wave * 0.62)
                 },
             )
     };
@@ -989,8 +954,8 @@ pub fn typing_indicator(_accent: Hsla) -> impl IntoElement {
         .items_center()
         .gap(px(5.))
         .child(dot(0, 0.0))
-        .child(dot(1, 0.30))
-        .child(dot(2, 0.60))
+        .child(dot(1, 0.15))
+        .child(dot(2, 0.30))
 }
 
 fn is_pr_token(word: &str) -> Option<(String, String)> {
@@ -1231,11 +1196,7 @@ fn render_prose_line(line: &str, text_color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-fn render_assistant_content(text: &str, accent: Hsla) -> AnyElement {
-    if text.is_empty() {
-        return typing_indicator(accent).into_any_element();
-    }
-
+fn render_assistant_content(text: &str) -> AnyElement {
     let mut blocks: Vec<AnyElement> = Vec::new();
     let mut in_code = false;
     let mut code_lines: Vec<&str> = Vec::new();
@@ -1360,6 +1321,7 @@ fn message_action(
 }
 
 pub struct MessageRow<'a> {
+    pub choices: Option<AnyElement>,
     pub idx: usize,
     pub available_width: f32,
     pub is_user: bool,
@@ -1367,10 +1329,12 @@ pub struct MessageRow<'a> {
     pub images: &'a [ChatImage],
     pub reactions: &'a [String],
     pub tool_calls: &'a [ToolActivity],
+    pub tools_expanded: bool,
     pub accent: Hsla,
     pub grouped_with_prev: bool,
     pub grouped_with_next: bool,
     pub show_actions: bool,
+    pub pending: bool,
     pub compact: bool,
     pub react_menu_open: bool,
     pub more_menu_open: bool,
@@ -1379,6 +1343,8 @@ pub struct MessageRow<'a> {
 
 pub fn chat_message_row(
     row: MessageRow<'_>,
+    on_memory: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static + Clone,
+    on_toggle_tools: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_toggle_react_menu: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_pick_reaction: impl Fn(&'static str, &mut Window, &mut gpui::App) + 'static + Clone,
     on_reply: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
@@ -1388,6 +1354,7 @@ pub fn chat_message_row(
     on_speak: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let MessageRow {
+        choices,
         idx,
         available_width,
         is_user,
@@ -1395,10 +1362,12 @@ pub fn chat_message_row(
         images,
         reactions,
         tool_calls,
+        tools_expanded,
         accent,
         grouped_with_prev,
         grouped_with_next,
         show_actions,
+        pending,
         compact,
         react_menu_open,
         more_menu_open,
@@ -1501,49 +1470,94 @@ pub fn chat_message_row(
     let msg_group = format!("msg-{idx}");
     let menu_visible = show_actions || react_menu_open || more_menu_open;
 
-    let tool_chips = (!tool_calls.is_empty()).then(|| {
+    let notices = tool_calls.iter()
+        .filter(|c| c.ok && (c.tool == "save_memory"
+            || (c.tool == "manage_routines" && c.summary != "Routines")))
+        .enumerate()
+        .map(|(index, c)| {
+            let icon = if c.tool == "save_memory" {
+                icons::IconName::Check
+            } else {
+                icons::IconName::Clock
+            };
+            div().w_full().flex().items_center().justify_center().gap(px(6.))
+                .pb(px(12.)).text_size(px(12.)).text_color(theme::text_secondary())
+                .child(icons::icon(icon, 14., theme::text_muted()))
+                .child(div().truncate().child(c.summary.clone()))
+                .when(c.tool == "save_memory", |el| el.child(
+                    div().id(format!("view-memory-{idx}-{index}"))
+                        .text_color(theme::text_primary()).cursor_pointer()
+                        .hover(|s| s.underline()).on_click(on_memory.clone()).child("View")
+                ))
+                .with_animation(
+                    format!("tool-notice-{idx}-{index}"),
+                    motion::fade(150),
+                    |el, progress| el.opacity(progress),
+                )
+        });
+    let tool_calls: Vec<_> = tool_calls.iter()
+        .filter(|c| !c.ok || !matches!(c.tool.as_str(), "manage_routines" | "save_memory"))
+        .collect();
+    let activity = (!tool_calls.is_empty()).then(|| {
+        let mut apps = Vec::new();
+        for call in &tool_calls {
+            if !apps.contains(&call.connector.as_str()) {
+                apps.push(call.connector.as_str());
+            }
+        }
+        let count = tool_calls.len();
+        let failures = tool_calls.iter().filter(|call| call.done && !call.ok).count();
+        let running = pending && tool_calls.iter().any(|call| !call.done);
+        let label = if running {
+            format!("Using {}", apps.join(", "))
+        } else {
+            format!("{} · {count} {}", apps.join(", "), if count == 1 { "step" } else { "steps" })
+        };
+        let arrow = if tools_expanded {
+            icons::IconName::ChevronDown
+        } else {
+            icons::IconName::ChevronRight
+        };
         div()
             .pb(px(6.))
             .flex()
-            .flex_row()
-            .flex_wrap()
+            .flex_col()
             .gap(px(5.))
-            .children(tool_calls.iter().map(|tc| {
-                let chip_color = if !tc.done {
-                    accent
-                } else if tc.ok {
-                    theme::pr_open_green()
-                } else {
-                    theme::danger_text()
-                };
-                let chip_icon = if !tc.done {
-                    icons::IconName::Plug
-                } else if tc.ok {
-                    icons::IconName::Check
-                } else {
-                    icons::IconName::AlertCircle
-                };
+            .text_size(px(12.))
+            .text_color(theme::text_secondary())
+            .child(
                 div()
-                    .px(px(8.))
-                    .py(px(3.))
-                    .rounded_full()
-                    .bg(chip_color.opacity(0.12))
-                    .border_1()
-                    .border_color(chip_color.opacity(0.28))
+                    .id(format!("tool-activity-{idx}"))
                     .flex()
-                    .flex_row()
                     .items_center()
                     .gap(px(5.))
-                    .child(icons::icon(chip_icon, 12., chip_color))
-                    .child(
-                        div()
-                            .max_w(px(260.))
-                            .truncate()
-                            .text_size(px(11.5))
-                            .text_color(theme::text_primary())
-                            .child(format!("{} · {}", tc.connector, tc.summary)),
-                    )
-            }))
+                    .cursor_pointer()
+                    .hover(|style| style.text_color(theme::text_primary()))
+                    .on_click(on_toggle_tools)
+                    .child(icons::icon(arrow, 14., theme::text_secondary()))
+                    .child(div().min_w(px(0.)).truncate().child(label))
+                    .when(failures > 0, |row| {
+                        row.child(div().flex_shrink_0().text_color(theme::danger_text())
+                            .child(format!("{failures} failed")))
+                    }),
+            )
+            .when(tools_expanded, |list| {
+                list.children(tool_calls.iter().map(|call| {
+                    let (icon, color) = if !call.done && pending {
+                        (icons::IconName::Plug, accent)
+                    } else if call.done && call.ok {
+                        (icons::IconName::Check, theme::pr_open_green())
+                    } else {
+                        (icons::IconName::AlertCircle, theme::danger_text())
+                    };
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(icons::icon(icon, 13., color))
+                        .child(div().min_w(px(0.)).child(format!("{} · {}", call.connector, call.summary)))
+                }))
+            })
     });
 
     let has_tools = !tool_calls.is_empty();
@@ -1558,9 +1572,12 @@ pub fn chat_message_row(
         .border_1()
         .border_color(theme::border_card())
         .bg(theme::assistant_bubble())
-        .when_some(tool_chips, |el, chips| el.child(chips))
-        .when(!is_empty || !has_tools, |el| {
-            el.child(render_assistant_content(&text, accent))
+        .when_some(activity, |el, details| el.child(details))
+        .when(!is_empty, |el| el.child(render_assistant_content(&text)))
+        .when_some(choices, |el, choices| el.child(choices))
+        .when(is_empty && pending, |el| el.child(typing_indicator()))
+        .when(is_empty && !pending && !has_tools, |el| {
+            el.text_color(theme::text_secondary()).child("No reply received")
         });
 
     let actions = div()
@@ -1636,11 +1653,6 @@ pub fn chat_message_row(
                             .child(emoji)
                     }),
             )
-            .with_animation(
-                format!("rx-picker-in-{idx}"),
-                Animation::new(Duration::from_millis(130)).with_easing(ease_out_quint()),
-                |el, delta| el.opacity(delta).mt(px(6. - 5. * (1. - delta))),
-            )
     });
 
     let more_menu = more_menu_open.then(|| {
@@ -1682,11 +1694,6 @@ pub fn chat_message_row(
                 false,
                 on_speak,
             ))
-            .with_animation(
-                format!("more-menu-in-{idx}"),
-                Animation::new(Duration::from_millis(130)).with_easing(ease_out_quint()),
-                |el, delta| el.opacity(delta).mt(px(6. - 5. * (1. - delta))),
-            )
     });
 
     div()
@@ -1698,6 +1705,7 @@ pub fn chat_message_row(
         .flex()
         .flex_col()
         .items_start()
+        .children(notices)
         .child(
             div()
                 .flex()
@@ -1798,23 +1806,23 @@ pub fn composer_bar(
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(if plus_menu_open {
-            theme::hover_strong()
-        } else {
-            theme::elevated()
-        })
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(0x414141)))
         .on_click(on_toggle_plus_menu)
-        .child(icons::icon(
-            icons::IconName::Plus,
-            20.,
-            if plus_menu_open {
-                theme::text_primary()
-            } else {
-                theme::text_secondary()
-            },
-        ));
+        .child(
+            gpui::svg()
+                .path(icons::IconName::Plus.asset_path())
+                .size(px(20.))
+                .text_color(if plus_menu_open { theme::text_primary() } else { theme::text_secondary() })
+                .with_spring("plus-open", motion::response(plus_menu_open), |icon, t| {
+                    let angle = gpui::radians(std::f32::consts::FRAC_PI_4 * t);
+                    icon.with_transformation(gpui::Transformation::rotate(angle))
+                }),
+        )
+        .feedback(
+            if plus_menu_open { theme::hover_strong() } else { theme::elevated() },
+            rgb(0x414141).into(),
+            true,
+        );
 
     let send_btn = div()
         .id("composer-send")
@@ -1825,14 +1833,8 @@ pub fn composer_bar(
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(if send_active {
-            theme::accent_surface(accent)
-        } else {
-            theme::elevated()
-        })
         .when(send_active, |el| {
             el.cursor_pointer()
-                .hover(move |s| s.bg(theme::accent_button(accent)))
                 .on_click(on_send)
         })
         .child(icons::icon(
@@ -1843,7 +1845,12 @@ pub fn composer_bar(
             } else {
                 theme::text_muted()
             },
-        ));
+        ))
+        .feedback(
+            if send_active { theme::accent_surface(accent) } else { theme::elevated() },
+            theme::accent_button(accent),
+            send_active,
+        );
 
     div()
         .w_full()
@@ -2006,13 +2013,15 @@ pub fn composer_bar(
 
 /// Floating `+` composer menu.
 pub fn composer_plus_menu(
+    frame: motion::Frame,
     active_connectors: usize,
     on_attach: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_connectors: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    on_memory: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_prompts: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_new_session: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
-    div()
+    let menu = div()
         .id("composer-plus-menu")
         .absolute()
         .bottom(gpui::relative(1.))
@@ -2075,6 +2084,13 @@ pub fn composer_plus_menu(
                 }),
         )
         .child(popover_menu_item(
+            "cpm-memory",
+            icons::IconName::Brain,
+            "Memory",
+            false,
+            on_memory,
+        ))
+        .child(popover_menu_item(
             "cpm-prompts",
             icons::IconName::Sparkles,
             "Quick prompts",
@@ -2087,20 +2103,17 @@ pub fn composer_plus_menu(
             "New chat",
             false,
             on_new_session,
-        ))
-        .with_animation(
-            "plus-menu-in",
-            Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-            move |el, delta| el.opacity(delta).mb(px(6. * delta)),
-        )
+        ));
+    frame.surface(menu)
 }
 
 pub fn composer_prompts_popover(
+    frame: motion::Frame,
     prompts: &[SavedPrompt],
     on_pick: impl Fn(String, &mut Window, &mut gpui::App) + 'static + Clone,
     on_manage: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
-    div()
+    let menu = div()
         .id("composer-prompts-popover")
         .absolute()
         .bottom(gpui::relative(1.))
@@ -2185,10 +2198,11 @@ pub fn composer_prompts_popover(
                         .text_color(theme::text_muted())
                         .child(p.body.clone()),
                 )
-        }))
+        }));
+    frame.surface(menu)
 }
 
-pub fn floating_toast(message: SharedString) -> impl IntoElement {
+pub fn floating_toast(message: SharedString, visible: bool) -> impl IntoElement {
     div()
         .absolute()
         .top(px(62.))
@@ -2208,10 +2222,10 @@ pub fn floating_toast(message: SharedString) -> impl IntoElement {
                 .text_color(theme::text_primary())
                 .child(message),
         )
-        .with_animation(
-            "toast-in",
-            Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
-            |el, delta| el.opacity(delta).top(px(52. + 10. * delta)),
+        .with_spring(
+            "toast-visibility",
+            motion::response(visible).from(0.),
+            |el, t| el.opacity(t.clamp(0., 1.)),
         )
 }
 
@@ -2261,9 +2275,7 @@ pub fn tab_pill(
         .rounded_full()
         .text_size(px(if large { theme::LABEL } else { theme::CAPTION }))
         .line_height(px(20.))
-        .when(selected, |s| {
-            s.bg(rgb(0x262626)).text_color(theme::text_primary())
-        })
+        .when(selected, |s| s.bg(rgb(0x262626)).text_color(theme::text_primary()))
         .when(!selected, |s| {
             s.text_color(theme::text_secondary())
                 .hover(|s| s.text_color(theme::text_primary()).bg(theme::hover_bg()))
@@ -2271,6 +2283,7 @@ pub fn tab_pill(
         .cursor_pointer()
         .on_click(on_click)
         .child(label)
+
 }
 
 pub fn rail_segmented_tabs(
@@ -2731,7 +2744,7 @@ pub fn avatar_picker_panel(
                         shape,
                         preview_color,
                         37.,
-                        AvatarMotion::Nearby(76.),
+                        AvatarMotion::Picker,
                     ))
             }))
     };
