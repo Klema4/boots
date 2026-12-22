@@ -9,10 +9,31 @@ use crate::config::Config;
 use crate::connectors::providers::http_client as connector_http_client;
 use crate::connectors::tools::{ActiveToolSet, ToolDefinition, execute_tool_call, summarize_tool_call};
 
-const MAX_TOOL_ROUNDS: usize = 6;
+// Preserve the six-request ceiling, reserving the last request for an answer.
+const MAX_TOOL_ROUNDS: usize = 5;
+
+fn prepare_round<'a>(
+    round: usize,
+    messages: &mut Vec<ChatMessage>,
+    tools: Option<&'a [ToolDefinition]>,
+) -> Option<&'a [ToolDefinition]> {
+    if round < MAX_TOOL_ROUNDS {
+        return tools;
+    }
+    let position = messages.iter().take_while(|m| m.role == "system").count();
+    messages.insert(position, ChatMessage::text(
+        "system",
+        "Answer the user now in their language using the conversation and the results already obtained. \
+         No more tools are available. If essential information is missing, briefly explain what is missing \
+         and ask one focused question. Never invent results or claim unconfirmed actions.",
+    ));
+    None
+}
 
 #[derive(Debug, Clone)]
 pub enum TurnEvent {
+    Question(boots_stream::Question),
+    Failed(String),
     TextDelta(String),
     ToolStarted {
         connector: String,
@@ -161,7 +182,7 @@ pub async fn stream_chat_with_tools(
     pool: SqlitePool,
     config: std::sync::Arc<Config>,
 ) -> anyhow::Result<BoxStream<'static, TurnEvent>> {
-    let tool_defs: Option<Vec<ToolDefinition>> = tool_set
+    let mut tool_defs: Option<Vec<ToolDefinition>> = tool_set
         .as_ref()
         .filter(|ts| !ts.definitions.is_empty())
         .map(|ts| ts.definitions.clone());
@@ -193,7 +214,10 @@ pub async fn stream_chat_with_tools(
 
     Ok(async_stream::stream! {
         let mut current_resp = Some(first_resp);
-        for round in 0..MAX_TOOL_ROUNDS {
+        let mut external_data = false;
+        let mut local_turn = false;
+        for round in 0..=MAX_TOOL_ROUNDS {
+            let tools = prepare_round(round, &mut messages, tool_defs.as_deref());
             let resp = match current_resp.take() {
                 Some(r) => r,
                 None => {
@@ -206,7 +230,7 @@ pub async fn stream_chat_with_tools(
                             model: &model,
                             messages: &messages,
                             stream: true,
-                            tools: tool_defs.as_deref(),
+                            tools,
                             temperature: None,
                             max_tokens: None,
                         })
@@ -218,19 +242,19 @@ pub async fn stream_chat_with_tools(
                             let status = r.status();
                             let body = r.text().await.unwrap_or_default();
                             tracing::warn!(%status, %body, "openrouter follow-up error");
-                            yield TurnEvent::TextDelta(format!("\n\n(Tool follow-up error {status})"));
+                            yield TurnEvent::Failed(format!("Tool follow-up error {status}"));
                             break;
                         }
                         Err(e) => {
                             tracing::warn!(%e, "openrouter follow-up request failed");
-                            yield TurnEvent::TextDelta(format!("\n\n(Tool follow-up error: {e})"));
+                            yield TurnEvent::Failed("Tool follow-up failed".into());
                             break;
                         }
                     }
                 }
             };
 
-            let mut buffer = String::new();
+            let mut buffer = Vec::new();
             let mut round_text = String::new();
             let mut pending_calls: BTreeMap<usize, ToolCall> = BTreeMap::new();
             let byte_stream = resp.bytes_stream();
@@ -241,12 +265,15 @@ pub async fn stream_chat_with_tools(
                     Ok(c) => c,
                     Err(e) => {
                         tracing::warn!(%e, "openrouter stream read error");
-                        break;
+                        yield TurnEvent::Failed("Reply interrupted".into());
+                        return;
                     }
                 };
-                buffer.push_str(&String::from_utf8_lossy(&chunk));
-                while let Some(pos) = buffer.find('\n') {
-                    let line: String = buffer.drain(..=pos).collect();
+                // Decode complete lines so a split UTF-8 character survives chunk boundaries.
+                buffer.extend_from_slice(&chunk);
+                while let Some(pos) = buffer.iter().position(|&b| b == b'\n') {
+                    let bytes: Vec<_> = buffer.drain(..=pos).collect();
+                    let line = String::from_utf8_lossy(&bytes);
                     let line = line.trim();
                     if line.is_empty() || line == "data: [DONE]" {
                         continue;
@@ -295,23 +322,76 @@ pub async fn stream_chat_with_tools(
                 }
             }
 
+            if tools.is_none() {
+                if round_text.trim().is_empty() {
+                    yield TurnEvent::Failed("I couldn't generate a reply. Please try again.".into());
+                }
+                break;
+            }
             if pending_calls.is_empty() {
                 break;
             }
             let Some(ts) = tool_set.as_ref() else {
                 break;
             };
-            if round + 1 >= MAX_TOOL_ROUNDS {
-                yield TurnEvent::TextDelta("\n\n(Stopped after maximum tool steps.)".into());
-                break;
-            }
 
             let calls: Vec<ToolCall> = pending_calls.into_values().collect();
+            // A clarification ends the turn before any sibling action can execute.
+            if ts.chat.is_some() && let Some(call) = calls.iter().find(|c| c.function.name == crate::questions::TOOL) {
+                if let Some(q) = boots_stream::Question::parse(&call.function.arguments) {
+                    if !round_text.trim_end().ends_with(&q.question) {
+                        let prefix = if round_text.is_empty() { "" } else { "\n\n" };
+                        yield TurnEvent::TextDelta(format!("{prefix}{}", q.question));
+                    }
+                    yield TurnEvent::Question(q);
+                } else {
+                    messages.push(ChatMessage::assistant_tool_calls(Some(round_text), calls.clone()));
+                    for call in calls {
+                        messages.push(ChatMessage::tool_result(call.id, "No actions performed. Ask one question with 2–6 distinct short choices and a multiple boolean."));
+                    }
+                    continue;
+                }
+                break;
+            }
             messages.push(ChatMessage::assistant_tool_calls(Some(round_text), calls.clone()));
 
+            let local = |name: &str| matches!(name, crate::memory::TOOL | crate::routines::TOOL);
+            // Never execute the future action as part of scheduling it, even
+            // when the model emits both calls in one batch.
+            if !external_data && calls.iter().any(|c| local(&c.function.name)) {
+                local_turn = true;
+            }
+            if let Some(defs) = &mut tool_defs {
+                defs.retain(|d| d.function.name == crate::questions::TOOL || local(&d.function.name) == local_turn);
+            }
             for call in calls {
                 let args_val: Value = serde_json::from_str(&call.function.arguments)
                     .unwrap_or_else(|_| Value::Object(serde_json::Map::new()));
+                if local(&call.function.name) {
+                    let saving = call.function.name == crate::memory::TOOL;
+                    let result = if external_data {
+                        Err(anyhow::anyhow!("Manage memories and routines separately from connected apps"))
+                    } else if saving {
+                        crate::memory::save_from_chat(&pool, ts, args_val).await
+                    } else {
+                        crate::routines::invoke(&pool, ts, args_val).await
+                    };
+                    let (ok, summary, data) = match result {
+                        Ok((summary, value)) => (true, summary, value),
+                        Err(error) => (false, if saving { "Memory not saved" } else { "Routine request failed" }.into(), serde_json::json!({"error":error.to_string()})),
+                    };
+                    yield TurnEvent::ToolCompleted {connector:"Boots".into(), tool:call.function.name, summary, ok};
+                    messages.push(ChatMessage::tool_result(call.id, data.to_string()));
+                    continue;
+                }
+                if local_turn {
+                    messages.push(ChatMessage::tool_result(
+                        call.id,
+                        r#"{"error":"Only memory and routine management are available in this turn. No external action was performed."}"#,
+                    ));
+                    continue;
+                }
+                external_data = true;
                 let summary = summarize_tool_call(&call.function.name, &args_val);
                 let Some(bound) = ts.bindings.get(&call.function.name) else {
                     yield TurnEvent::ToolCompleted {
@@ -479,4 +559,19 @@ pub fn mock_stream(reply: String) -> BoxStream<'static, TurnEvent> {
         }
     }
     .boxed()
+}
+
+#[test]
+fn final_round_keeps_tool_results_but_omits_tools() {
+    let mut messages = vec![
+        ChatMessage::text("system", "Bot instructions"),
+        ChatMessage::text("user", "Question"),
+        ChatMessage::tool_result("call", "Result"),
+    ];
+    assert!(prepare_round(MAX_TOOL_ROUNDS - 1, &mut messages, Some(&[])).is_some());
+    assert_eq!(messages.len(), 3);
+    assert!(prepare_round(MAX_TOOL_ROUNDS, &mut messages, Some(&[])).is_none());
+    assert_eq!(messages[1].role, "system");
+    assert_eq!(messages[2].role, "user");
+    assert_eq!(messages[3].tool_call_id.as_deref(), Some("call"));
 }

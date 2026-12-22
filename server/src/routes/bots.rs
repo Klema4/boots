@@ -26,6 +26,7 @@ struct BotRow {
     id: String,
     name: String,
     slug: Option<String>,
+    last_reply_preview: Option<String>,
     instructions: String,
     /// Legacy alias for `chat_model`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -94,6 +95,25 @@ fn normalize_optional_field(raw: &str) -> Option<String> {
     }
 }
 
+// Find only the newest assistant row per session via (session_id, seq).
+// The autoincrement message id orders replies across chats even within one second.
+const BOT_SELECT: &str = r#"
+    SELECT id, name, slug, instructions, default_model, chat_model, sub_agent_model,
+           role_overrides_json, accent_color, avatar_shape,
+           (SELECT substr(content, 1, 256) FROM messages WHERE id = (
+               SELECT MAX((
+                   SELECT m.id FROM messages m
+                   WHERE m.session_id = s.id AND m.role = 'assistant'
+                     AND trim(m.content, char(9, 10, 13, 32)) <> ''
+                   ORDER BY m.seq DESC LIMIT 1
+               ))
+               FROM sessions s
+               WHERE s.bot_id = bots.id AND s.principal_id = bots.owner_principal_id
+           )) AS last_reply_preview
+    FROM bots
+    WHERE owner_principal_id = ? AND archived_at IS NULL
+"#;
+
 async fn list_bots(
     State(state): State<AppState>,
     auth: AuthPrincipal,
@@ -101,18 +121,11 @@ async fn list_bots(
     let principal = parse_entity_id(&auth.principal_id)
         .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
 
-    let rows = sqlx::query_as::<_, BotDbRow>(
-        r#"
-        SELECT id, name, slug, instructions, default_model, chat_model, sub_agent_model, role_overrides_json, accent_color, avatar_shape
-        FROM bots
-        WHERE owner_principal_id = ? AND archived_at IS NULL
-        ORDER BY created_at ASC
-        "#,
-    )
-    .bind(entity_id_bytes(&principal).as_slice())
-    .fetch_all(&state.pool)
-    .await
-    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+    let rows = sqlx::query_as::<_, BotDbRow>(&format!("{BOT_SELECT} ORDER BY created_at ASC"))
+        .bind(entity_id_bytes(&principal).as_slice())
+        .fetch_all(&state.pool)
+        .await
+        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
     Ok(Json(rows.into_iter().filter_map(|r| r.into_bot_row().ok()).collect()))
 }
@@ -162,6 +175,10 @@ async fn create_bot(
         .and_then(normalize_optional_field);
     let role_json = role_overrides_json(&body.role_overrides);
 
+    let welcome = crate::questions::welcome(&state, chat_model.as_deref(), name,
+        body.instructions.as_deref().unwrap_or_default()).await;
+    let err = |_| axum::http::StatusCode::INTERNAL_SERVER_ERROR;
+    let mut tx = state.pool.begin().await.map_err(err)?;
     sqlx::query(
         r#"
         INSERT INTO bots (
@@ -183,9 +200,17 @@ async fn create_bot(
     .bind(&accent_color)
     .bind(&avatar_shape)
     .bind(now_unix())
-    .execute(&state.pool)
-    .await
-    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+    .execute(&mut *tx).await.map_err(err)?;
+    let sid = new_entity_id();
+    let now = now_unix();
+    sqlx::query("INSERT INTO sessions (id, principal_id, bot_id, message_count, continuation_token, last_message_at, created_at) VALUES (?, ?, ?, 1, ?, ?, ?)")
+        .bind(sid.as_bytes().as_slice()).bind(principal.as_bytes().as_slice()).bind(id.as_bytes().as_slice())
+        .bind(crate::ids::new_opaque_token().as_bytes().as_slice()).bind(now).bind(now)
+        .execute(&mut *tx).await.map_err(err)?;
+    sqlx::query("INSERT INTO messages (session_id, seq, role, content, created_at, question_json) VALUES (?, 1, 'assistant', ?, ?, ?)")
+        .bind(sid.as_bytes().as_slice()).bind(&welcome.question).bind(now).bind(sqlx::types::Json(&welcome))
+        .execute(&mut *tx).await.map_err(err)?;
+    tx.commit().await.map_err(err)?;
 
     fetch_bot(&state, &auth, &id.to_string()).await
 }
@@ -323,19 +348,13 @@ async fn fetch_bot(
         .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
     let bot = parse_entity_id(bot_id).map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
 
-    let row = sqlx::query_as::<_, BotDbRow>(
-        r#"
-        SELECT id, name, slug, instructions, default_model, chat_model, sub_agent_model, role_overrides_json, accent_color, avatar_shape
-        FROM bots
-        WHERE id = ? AND owner_principal_id = ? AND archived_at IS NULL
-        "#,
-    )
-    .bind(entity_id_bytes(&bot).as_slice())
-    .bind(entity_id_bytes(&principal).as_slice())
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
-    .ok_or(axum::http::StatusCode::NOT_FOUND)?;
+    let row = sqlx::query_as::<_, BotDbRow>(&format!("{BOT_SELECT} AND id = ?"))
+        .bind(entity_id_bytes(&principal).as_slice())
+        .bind(entity_id_bytes(&bot).as_slice())
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(axum::http::StatusCode::NOT_FOUND)?;
 
     row.into_bot_row()
         .map(Json)
@@ -352,6 +371,7 @@ struct BotDbRow {
     id: Vec<u8>,
     name: String,
     slug: Option<String>,
+    last_reply_preview: Option<String>,
     instructions: String,
     default_model: Option<String>,
     chat_model: Option<String>,
@@ -373,6 +393,7 @@ impl BotDbRow {
             name: self.name,
             slug: self.slug,
             instructions: self.instructions,
+            last_reply_preview: self.last_reply_preview,
             default_model: self.chat_model.clone().or(self.default_model),
             chat_model: self.chat_model,
             sub_agent_model: self.sub_agent_model,
@@ -381,4 +402,75 @@ impl BotDbRow {
             avatar_shape: self.avatar_shape,
         })
     }
+}
+
+#[tokio::test]
+async fn preview_uses_latest_assistant_reply_across_chats() -> anyhow::Result<()> {
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await?;
+    sqlx::migrate!("./migrations").run(&pool).await?;
+    let owner: Vec<u8> = sqlx::query_scalar("SELECT owner_principal_id FROM bots WHERE slug = 'default'")
+        .fetch_one(&pool).await?;
+    let preview = || async {
+        sqlx::query_as::<_, BotDbRow>(BOT_SELECT)
+            .bind(&owner)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+            .last_reply_preview
+    };
+    assert_eq!(preview().await, None);
+    sqlx::raw_sql(
+        "INSERT INTO sessions (id, principal_id, bot_id, continuation_token, created_at)
+         SELECT zeroblob(16), owner_principal_id, id, randomblob(16), 1 FROM bots WHERE slug = 'default';
+         INSERT INTO sessions (id, principal_id, bot_id, continuation_token, created_at)
+         SELECT id, owner_principal_id, id, randomblob(16), 2 FROM bots WHERE slug = 'default';
+         INSERT INTO messages (session_id, seq, role, content, created_at)
+         SELECT id, 1, 'assistant', 'Older', 3 FROM sessions WHERE created_at = 2;
+         INSERT INTO messages (session_id, seq, role, content, created_at) VALUES
+         (zeroblob(16), 1, 'assistant', 'Nová odpověď', 3),
+         (zeroblob(16), 2, 'user', 'Question', 4),
+         (zeroblob(16), 3, 'assistant', '  ', 5);",
+    ).execute(&pool).await?;
+    assert_eq!(preview().await.as_deref(), Some("Nová odpověď"));
+    sqlx::query("DELETE FROM sessions WHERE id = zeroblob(16)").execute(&pool).await?;
+    assert_eq!(preview().await.as_deref(), Some("Older"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_bot_starts_with_one_persisted_question() -> anyhow::Result<()> {
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await?;
+    crate::db::run_migrations(&pool).await?;
+    let owner = new_entity_id();
+    sqlx::query("INSERT INTO principals (id, created_at) VALUES (?, 1)")
+        .bind(owner.as_bytes().as_slice())
+        .execute(&pool)
+        .await?;
+    let mut config = crate::config::Config::from_env()?;
+    config.openrouter_api_key = None;
+    let state = AppState::new(
+        pool.clone(), config, crate::models::ModelRegistry::load(None)?, Default::default(),
+    );
+    let Json(bot) = create_bot(
+        State(state),
+        AuthPrincipal { principal_id: owner.to_string() },
+        Json(serde_json::from_str(r#"{"name":"Max"}"#)?),
+    ).await.unwrap();
+    let rows: Vec<(i64, i64, String, String, String)> = sqlx::query_as(
+        "SELECT s.message_count, m.seq, m.role, m.content, m.question_json
+         FROM sessions s JOIN messages m ON m.session_id = s.id
+         WHERE s.bot_id = ? AND s.principal_id = ?",
+    )
+    .bind(parse_entity_id(&bot.id)?.as_bytes().as_slice())
+    .bind(owner.as_bytes().as_slice())
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(rows.len(), 1);
+    let (count, seq, role, content, json) = &rows[0];
+    assert_eq!((*count, *seq, role.as_str()), (1, 1, "assistant"));
+    let q = boots_stream::Question::parse(json).unwrap();
+    assert!(q.multiple && q.question.contains("Max"));
+    assert_eq!(&q.question, content);
+    assert_eq!(bot.last_reply_preview.as_ref(), Some(content));
+    Ok(())
 }

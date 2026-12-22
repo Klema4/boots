@@ -52,6 +52,16 @@ Environment (see `data/secrets.env` after setup):
 
 API stubs: `GET /health`, pairing, bots CRUD, `POST /v1/sessions`, `POST /v1/sessions/:id/messages` (NDJSON stream).
 
+## Routines
+
+Ask a bot in chat to “Summarize my calendar every Monday and Wednesday at 08:00” or “Remind me tomorrow at 15:30 to call Alex”. Chat scheduling requires a tool-capable model and an OpenRouter key. Once saved, simple reminders run without a model.
+
+Open **Routines** in the sidebar for the next run and the last 20 results. An unread dot marks new results. Run a task now, pause or resume it, edit it in chat, or delete it along with its history. Each bot manages its own routines.
+
+The server checks for due tasks every five seconds, even with the desktop closed. Missed occurrences coalesce into one run on restart. Interrupted runs are marked failed after six minutes and are never automatically retried. Schedules use the saved time zone and support multiple local times, one-off dates, daily, weekly and monthly repeats. Nonexistent local times and missing month days are skipped. A repeated local time runs once.
+
+Automated runs use the bot’s current built-in connectors. Writes require both an enabled write permission and the specific function listed in the routine. Custom MCP tools are excluded because they lack reliable read/write classification.
+
 ## 5 minutes on a VPS
 
 1. **Clone** this repo on the server.

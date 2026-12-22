@@ -10,6 +10,7 @@ name = "boots-server"
 path = "src/main.rs"
 
 [dependencies]
+boots-stream = { path = "../companion/crates/boots-stream" }
 anyhow.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
 inquire = "0.7"
@@ -33,3 +34,4 @@ reqwest.workspace = true
 ring = "0.17"
 toml = "0.8"
 url = "2"
+chrono-tz = "0.10"

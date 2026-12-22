@@ -108,7 +108,7 @@ pub fn error_event(message: &str) -> StreamEvent {
 
 pub fn into_ndjson_response(
     mut token_stream: BoxStream<'static, TurnEvent>,
-    full_reply_sink: tokio::sync::oneshot::Sender<String>,
+    full_reply_sink: tokio::sync::oneshot::Sender<(String, bool, Option<boots_stream::Question>)>,
     persisted_rx: tokio::sync::oneshot::Receiver<()>,
     continuation_token: String,
 ) -> axum::response::Response {
@@ -118,8 +118,19 @@ pub fn into_ndjson_response(
     let stream = async_stream::stream! {
         yield Ok::<_, std::convert::Infallible>(ndjson_line(&turn_started()));
         let mut full = String::new();
+        let mut explicit_memory = false;
+        let mut question = None;
         while let Some(ev) = token_stream.next().await {
             match ev {
+                TurnEvent::Question(q) => {
+                    yield Ok(format!("{}\n", serde_json::json!({"type":"question","question":&q})));
+                    question = Some(q);
+                }
+                TurnEvent::Failed(reason) => {
+                    let message = format!("\n\n({reason})");
+                    full.push_str(&message);
+                    yield Ok(ndjson_line(&text_delta(&message)));
+                }
                 TurnEvent::TextDelta(delta) => {
                     full.push_str(&delta);
                     yield Ok(ndjson_line(&text_delta(&delta)));
@@ -128,11 +139,12 @@ pub fn into_ndjson_response(
                     yield Ok(ndjson_line(&tool_started(&connector, &tool, &summary)));
                 }
                 TurnEvent::ToolCompleted { connector, tool, summary, ok } => {
+                    explicit_memory |= tool == crate::memory::TOOL;
                     yield Ok(ndjson_line(&tool_completed(&connector, &tool, &summary, ok)));
                 }
             }
         }
-        let _ = full_reply_sink.send(full);
+        let _ = full_reply_sink.send((full, explicit_memory, question));
         let _ = persisted_rx.await;
         yield Ok(ndjson_line(&turn_completed(&continuation_token)));
     };
@@ -153,4 +165,31 @@ pub fn into_sse(
         }
     };
     Sse::new(stream)
+}
+#[tokio::test]
+async fn question_survives_stream_and_persistence_handoff() {
+    let q = boots_stream::Question {
+        question: "Kdy?".into(),
+        options: vec!["Dnes".into(), "Zítra".into()],
+        multiple: false,
+    };
+    let stream = futures::stream::iter([
+        TurnEvent::TextDelta(q.question.clone()),
+        TurnEvent::Question(q.clone()),
+    ]).boxed();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (done, persisted) = tokio::sync::oneshot::channel();
+    let response = into_ndjson_response(stream, tx, persisted, "next".into());
+    let read = axum::body::to_bytes(response.into_body(), 4096);
+    let persist = async {
+        let (text, _, question) = rx.await.unwrap();
+        assert_eq!(text, q.question);
+        assert_eq!(question.as_ref(), Some(&q));
+        done.send(()).unwrap();
+    };
+    let (body, _) = tokio::join!(read, persist);
+    let events: Vec<_> = std::str::from_utf8(&body.unwrap()).unwrap().lines()
+        .filter_map(boots_stream::parse_ndjson_line).collect();
+    assert_eq!(events[2].question.as_ref(), Some(&q));
+    assert_eq!(events[3].event_type, "turn.completed");
 }

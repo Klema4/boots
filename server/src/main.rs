@@ -8,6 +8,8 @@ mod model_settings;
 mod models;
 mod openrouter;
 mod routes;
+mod questions;
+mod routines;
 mod secrets;
 mod setup;
 mod state;
@@ -115,13 +117,14 @@ async fn serve() -> anyhow::Result<()> {
     let app = Router::new()
         .merge(routes::api_v1())
         .route("/health", get(routes::health))
-        .with_state(state)
+        .with_state(state.clone())
         .layer(TraceLayer::new_for_http());
 
     let addr: SocketAddr = listen.parse().context("invalid listen address")?;
     tracing::info!(%addr, "boots-server listening");
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
+    routines::start(state);
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;

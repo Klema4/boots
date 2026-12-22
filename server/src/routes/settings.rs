@@ -1,10 +1,7 @@
-use axum::{
-    Json, Router,
-    extract::State,
-    routing::{get, patch},
-};
+use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 
 use crate::auth::AuthPrincipal;
+use crate::ids::parse_entity_id;
 use crate::model_settings::{
     ModelSettingsView, PatchModelSettingsBody, effective_global_map, load_global, save_global,
 };
@@ -13,7 +10,44 @@ use crate::secrets::Secrets;
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/v1/settings/models", get(get_models).patch(patch_models))
+    Router::new()
+        .route("/v1/settings/models", get(get_models).patch(patch_models))
+        .route(
+            "/v1/settings/instructions",
+            get(get_instructions).put(save_instructions),
+        )
+}
+
+async fn get_instructions(
+    State(pool): State<sqlx::SqlitePool>,
+    auth: AuthPrincipal,
+) -> Result<Json<String>, StatusCode> {
+    let owner = parse_entity_id(&auth.principal_id).map_err(|_| StatusCode::BAD_REQUEST)?;
+    sqlx::query_scalar("SELECT custom_instructions FROM principals WHERE id = ?")
+        .bind(owner.as_bytes().as_slice())
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map(Json)
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn save_instructions(
+    State(pool): State<sqlx::SqlitePool>,
+    auth: AuthPrincipal,
+    Json(text): Json<String>,
+) -> Result<StatusCode, StatusCode> {
+    let owner = parse_entity_id(&auth.principal_id).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let result = sqlx::query("UPDATE principals SET custom_instructions = ? WHERE id = ?")
+        .bind(text.trim())
+        .bind(owner.as_bytes().as_slice())
+        .execute(&pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if result.rows_affected() == 0 {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn get_models(
@@ -68,4 +102,33 @@ async fn patch_models(
     }
 
     get_models(State(state)).await
+}
+#[tokio::test]
+async fn custom_instructions_are_private_editable_and_clearable() {
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    crate::db::run_migrations(&pool).await.unwrap();
+    let owner = crate::ids::new_entity_id();
+    let other = crate::ids::new_entity_id();
+    for id in [owner, other] {
+        sqlx::query("INSERT INTO principals (id, created_at) VALUES (?, 1)")
+            .bind(id.as_bytes().as_slice())
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let principal = |id: uuid::Uuid| AuthPrincipal {
+        principal_id: id.to_string(),
+    };
+    for value in ["Jsem Adam.\nPiš česky.", "Odpovídej stručně.", ""] {
+        let response = save_instructions(State(pool.clone()), principal(owner), Json(value.into()))
+            .await
+            .unwrap();
+        assert_eq!(response, StatusCode::NO_CONTENT);
+        for (id, expected) in [(owner, value), (other, "")] {
+            let Json(saved) = get_instructions(State(pool.clone()), principal(id))
+                .await
+                .unwrap();
+            assert_eq!(saved, expected);
+        }
+    }
 }

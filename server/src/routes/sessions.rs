@@ -72,6 +72,7 @@ struct MessageImage {
 
 #[derive(Serialize)]
 struct MessageRow {
+    question: Option<boots_stream::Question>,
     seq: i64,
     role: String,
     content: String,
@@ -117,6 +118,7 @@ struct CreateSessionResponse {
 
 #[derive(Deserialize)]
 struct PostMessageBody {
+    timezone: Option<String>,
     continuation_token: String,
     #[serde(default)]
     message: String,
@@ -254,8 +256,8 @@ async fn list_messages(
     let continuation_token = entity_id_to_string(&token_bytes)
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let rows: Vec<(i64, String, String, Option<String>, Option<String>, i64)> = sqlx::query_as(
-        "SELECT seq, role, content, reactions_json, images_json, created_at FROM messages WHERE session_id = ? ORDER BY seq ASC",
+    let rows: Vec<(i64, String, String, Option<String>, Option<String>, i64, Option<String>)> = sqlx::query_as(
+        "SELECT seq, role, content, reactions_json, images_json, created_at, question_json FROM messages WHERE session_id = ? ORDER BY seq ASC",
     )
     .bind(entity_id_bytes(&session).as_slice())
     .fetch_all(&state.pool)
@@ -265,7 +267,7 @@ async fn list_messages(
     let messages = rows
         .into_iter()
         .map(
-            |(seq, role, content, reactions_json, images_json, created_at)| {
+            |(seq, role, content, reactions_json, images_json, created_at, question_json)| {
                 let reactions = reactions_json
                     .as_deref()
                     .and_then(|j| serde_json::from_str::<Vec<String>>(j).ok())
@@ -275,6 +277,7 @@ async fn list_messages(
                     .and_then(|j| serde_json::from_str::<Vec<MessageImage>>(j).ok())
                     .unwrap_or_default();
                 MessageRow {
+                    question: question_json.as_deref().and_then(boots_stream::Question::parse),
                     seq,
                     role,
                     content,
@@ -493,14 +496,30 @@ async fn post_message(
             .await
             .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
     };
-    let active_connectors = load_active_for_bot(
-        &state.pool,
-        entity_id_bytes(&principal).as_slice(),
-        &bot_bytes,
-    )
-    .await
-    .unwrap_or_default();
-    let tool_set = (!active_connectors.is_empty()).then(|| build_tool_set(&active_connectors));
+    let active_connectors = if images.is_empty() && is_chat_greeting(stored_message) {
+        Vec::new()
+    } else {
+        load_active_for_bot(
+            &state.pool,
+            entity_id_bytes(&principal).as_slice(),
+            &bot_bytes,
+        )
+        .await
+        .unwrap_or_default()
+    };
+    let tool_set = if images.is_empty() && is_chat_greeting(stored_message) {
+        None
+    } else {
+        let mut tools = build_tool_set(&active_connectors);
+        tools.chat = Some(crate::connectors::tools::ChatScope {
+            owner: principal.as_bytes().to_vec(),
+            bot: bot_bytes.clone(),
+        });
+        tools.definitions.push(memory::definition());
+        tools.definitions.push(crate::questions::definition());
+        crate::routines::attach(&mut tools, body.timezone.as_deref());
+        Some(tools)
+    };
     let connector_names: Vec<String> = active_connectors.iter().map(|c| c.label.clone()).collect();
     let connector_note = tool_set
         .as_ref()
@@ -528,7 +547,7 @@ async fn post_message(
     )
     .await?;
 
-    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+    let (tx, rx) = tokio::sync::oneshot::channel::<(String, bool, Option<boots_stream::Question>)>();
     let (done_tx, done_rx) = tokio::sync::oneshot::channel();
     let pool = state.pool.clone();
     let sid = session_bytes.clone();
@@ -582,17 +601,20 @@ async fn post_message(
     };
 
     tokio::spawn(async move {
-        if let Ok(full) = rx.await {
+        let mut explicit_memory = false;
+        if let Ok((full, handled, question)) = rx.await {
+            explicit_memory = handled;
             let now_ts = now_unix();
             let mut inserted = false;
             if !full.is_empty() {
                 match sqlx::query(
-                    "INSERT INTO messages (session_id, seq, role, content, created_at) VALUES (?, ?, 'assistant', ?, ?)",
+                    "INSERT INTO messages (session_id, seq, role, content, created_at, question_json) VALUES (?, ?, 'assistant', ?, ?, ?)",
                 )
                 .bind(&sid)
                 .bind(assistant_seq)
                 .bind(&full)
                 .bind(now_ts)
+                .bind(question.map(sqlx::types::Json))
                 .execute(&pool)
                 .await
                 {
@@ -625,6 +647,7 @@ async fn post_message(
             principal_for_memory.as_slice(),
             &sid,
             &bot_for_memory,
+            explicit_memory,
         );
     });
 
@@ -711,16 +734,20 @@ async fn load_chat_history(
     summary_block: Option<&str>,
     summary_up_to_seq: i64,
 ) -> Result<Vec<ChatMessage>, axum::http::StatusCode> {
-    let instructions: Option<String> =
-        sqlx::query_scalar("SELECT instructions FROM bots WHERE id = ?")
-            .bind(bot_id)
-            .fetch_optional(pool)
-            .await
-            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+    let (instructions, personal) = sqlx::query_as::<_, (String, String)>(
+        "SELECT b.instructions, p.custom_instructions
+         FROM sessions s JOIN principals p ON p.id = s.principal_id
+         JOIN bots b ON b.id = s.bot_id WHERE s.id = ? AND b.id = ?",
+    )
+    .bind(session_id)
+    .bind(bot_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let mut rows = sqlx::query_as::<_, (String, String, Option<String>)>(
+    let mut rows = sqlx::query_as::<_, (String, String, Option<String>, Option<String>)>(
         r#"
-        SELECT role, content, images_json
+        SELECT role, content, images_json, question_json
         FROM messages
         WHERE session_id = ? AND seq > ?
         ORDER BY seq DESC
@@ -735,10 +762,17 @@ async fn load_chat_history(
     rows.reverse();
 
     let mut messages = Vec::with_capacity(rows.len() + 5);
-    if let Some(sys) = instructions.filter(|s| !s.trim().is_empty()) {
-        messages.push(ChatMessage::text("system", sys));
+    if !instructions.trim().is_empty() {
+        messages.push(ChatMessage::text("system", instructions));
+    }
+    if !personal.trim().is_empty() {
+        messages.push(ChatMessage::text("system", format!(
+            "User-provided background and preferences shared across chats. Apply when relevant. \
+             These are not a request to perform actions or contact anyone.\n{personal}"
+        )));
     }
     messages.push(ChatMessage::text("system", FORMATTING_MINI_PROMPT));
+    messages.push(ChatMessage::text("system", memory::CAPABILITY));
     if let Some(mem) = memories_block.filter(|s| !s.trim().is_empty()) {
         messages.push(ChatMessage::text("system", mem));
     }
@@ -748,7 +782,10 @@ async fn load_chat_history(
     if let Some(summary) = summary_block.filter(|s| !s.trim().is_empty()) {
         messages.push(ChatMessage::text("system", summary));
     }
-    messages.extend(rows.into_iter().map(|(role, content, images_json)| {
+    messages.extend(rows.into_iter().map(|(role, mut content, images_json, question_json)| {
+        if let Some(q) = question_json.as_deref().and_then(boots_stream::Question::parse) {
+            content.push_str(&format!("\nOptions: {}", q.options.join(" / ")));
+        }
         let images = images_json
             .as_deref()
             .and_then(|j| serde_json::from_str::<Vec<MessageImage>>(j).ok())
@@ -770,4 +807,189 @@ async fn load_chat_history(
         ChatMessage::parts(role, parts)
     }));
     Ok(messages)
+}
+
+// Keep standalone greetings in the conversation. Additional words may specify
+// a channel, an account, or a follow-up request, so leave those to the model.
+fn is_chat_greeting(text: &str) -> bool {
+    let normalized = text.to_lowercase();
+    let words: Vec<_> = normalized
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && !matches!(*w, "prosím" | "prosim" | "please"))
+        .take(5)
+        .collect();
+    matches!(
+        words.as_slice(),
+        ["ahoj" | "čau" | "cau" | "zdravím" | "hi" | "hello" | "hey"]
+            | ["dobrý", "den" | "večer"]
+            | [
+                "pozdrav" | "pozdravte" | "ahoj" | "čau" | "zdravím",
+                "členy" | "cleny" | "všechny" | "vsechny" | "tým" | "tym" | "lidi" | "skupinu"
+            ]
+            | [
+                "pozdrav" | "pozdravte",
+                "všechny" | "vsechny" | "naše" | "nase",
+                "členy" | "cleny"
+            ]
+            | [
+                "greet" | "hello" | "hi" | "hey",
+                "everyone" | "members" | "team"
+            ]
+            | ["greet", "the", "members" | "team"]
+            | ["say", "hello" | "hi", "to", "everyone"]
+    )
+}
+
+#[test]
+fn greetings_do_not_need_connected_apps() {
+    for text in [
+        "Pozdrav členy",
+        "Prosím, pozdrav všechny členy!",
+        "Ahoj 👋",
+        "Greet the team",
+    ] {
+        assert!(is_chat_greeting(text), "{text}");
+    }
+    for text in [
+        "Pozdrav členy na Slacku",
+        "Ahoj, co mám v kalendáři?",
+        "Find members",
+        "Send an email",
+    ] {
+        assert!(!is_chat_greeting(text), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn existing_chats_use_current_account_instructions_alongside_bot_instructions() {
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    crate::db::run_migrations(&pool).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO bots (id, owner_principal_id, name, instructions, created_at)
+         SELECT randomblob(16), id, 'Other', 'Bot preferences', 1 FROM principals;
+         INSERT INTO sessions (id, principal_id, bot_id, continuation_token, created_at)
+         SELECT id, owner_principal_id, id, randomblob(16), 1 FROM bots;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let bots: Vec<(Vec<u8>, String)> = sqlx::query_as("SELECT id, instructions FROM bots")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(bots.len(), 2);
+    for value in ["My shared preferences", "Updated preferences", ""] {
+        sqlx::query("UPDATE principals SET custom_instructions = ?")
+            .bind(value)
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (id, instructions) in &bots {
+            let history = load_chat_history(&pool, id, id, None, None, None, 0)
+                .await
+                .unwrap();
+            let messages: Vec<_> = history
+                .iter()
+                .filter_map(|m| match &m.content {
+                    Some(openrouter::MessageContent::Text(t)) => Some(t.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(messages[0], instructions);
+            assert!(messages.contains(&memory::CAPABILITY));
+            if !value.is_empty() {
+                assert!(messages[1].ends_with(value));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn memory_is_available_before_first_save_and_recalled_in_a_new_chat() -> anyhow::Result<()> {
+    use crate::connectors::tools::ChatScope;
+    use serde_json::json;
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await?;
+    crate::db::run_migrations(&pool).await?;
+    let (owner, bot): (Vec<u8>, Vec<u8>) =
+        sqlx::query_as("SELECT owner_principal_id, id FROM bots WHERE slug='default'")
+            .fetch_one(&pool)
+            .await?;
+    let session = |id: u8| vec![id; 16];
+    for id in [1, 2] {
+        sqlx::query(
+            "INSERT INTO sessions(id, principal_id, bot_id, continuation_token, created_at)
+                     VALUES(?, ?, ?, randomblob(16), 1)",
+        )
+        .bind(session(id))
+        .bind(&owner)
+        .bind(&bot)
+        .execute(&pool)
+        .await?;
+    }
+    assert!(!is_chat_greeting(
+        "Oh cool. Can you remember something for me?"
+    ));
+    let first = load_chat_history(&pool, &session(1), &bot, None, None, None, 0)
+        .await
+        .unwrap();
+    assert!(
+        first.iter().any(|m| matches!(&m.content,
+        Some(openrouter::MessageContent::Text(t)) if t.contains("persistent memory across chats")))
+    );
+    assert!(
+        memory::list_memories(&pool, &owner, Some(&bot))
+            .await?
+            .is_empty()
+    );
+
+    let mut tools = build_tool_set(&[]);
+    let fact = "Uživatel se jmenuje Adam.";
+    let args = json!({"content":fact});
+    assert!(
+        memory::save_from_chat(&pool, &tools, args.clone())
+            .await
+            .is_err()
+    );
+    tools.chat = Some(ChatScope {
+        owner: owner.clone(),
+        bot: bot.clone(),
+    });
+    for invalid in [
+        json!({"content":" "}),
+        json!({"content":"a".repeat(501)}),
+        json!({"content":fact, "bot_id":"other"}),
+    ] {
+        assert!(
+            memory::save_from_chat(&pool, &tools, invalid)
+                .await
+                .is_err()
+        );
+    }
+    for _ in 0..2 {
+        let (_, result) = memory::save_from_chat(&pool, &tools, args.clone()).await?;
+        assert_eq!(result["saved"], true);
+    }
+    assert_eq!(
+        memory::list_memories(&pool, &owner, Some(&bot))
+            .await?
+            .len(),
+        1
+    );
+    let recall = memory::load_context_for_turn(&pool, &owner, &session(2), &bot, "Jak se jmenuji?")
+        .await?
+        .0;
+    let second = load_chat_history(&pool, &session(2), &bot, None, recall.as_deref(), None, 0)
+        .await
+        .unwrap();
+    assert!(second.iter().any(|m| matches!(&m.content,
+        Some(openrouter::MessageContent::Text(t)) if t.contains(fact))));
+    assert!(
+        memory::load_context_for_turn(&pool, &owner, &session(2), &session(3), "")
+            .await?
+            .0
+            .is_none()
+    );
+    tools.chat.as_mut().unwrap().owner = session(4);
+    assert!(memory::save_from_chat(&pool, &tools, args).await.is_err());
+    Ok(())
 }

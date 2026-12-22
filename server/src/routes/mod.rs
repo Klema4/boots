@@ -17,6 +17,7 @@ pub fn api_v1() -> Router<AppState> {
         .route("/v1/info", get(info))
         .merge(pairing::routes())
         .merge(bots::routes())
+        .merge(crate::routines::routes())
         .merge(connectors::routes())
         .merge(memories::routes())
         .merge(sessions::routes())
