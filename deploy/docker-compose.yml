@@ -12,6 +12,10 @@ services:
       BOOTS_ENV_FILE: /etc/boots/secrets.env
       BOOTS_DATA_DIR: /var/lib/boots
       BOOTS_LISTEN: 0.0.0.0:8080
+      BOOTS_PUBLIC_URL: ${BOOTS_PUBLIC_URL:-https://localhost}
+      BOOTS_ALLOW_REGISTRATION:
+      BOOTS_JOIN_PASSWORD:
+      OPENROUTER_API_KEY:
     ports:
       - "127.0.0.1:8080:8080"
     entrypoint: ["/usr/local/bin/boots-entrypoint.sh"]
