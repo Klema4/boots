@@ -1136,6 +1136,7 @@ impl BootsClient {
 }
 
 mod desktop;
+pub mod runners;
 mod live;
 
 fn stream_item(event: boots_stream::StreamEvent) -> Option<anyhow::Result<StreamItem>> {

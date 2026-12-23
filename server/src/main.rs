@@ -148,7 +148,10 @@ async fn serve() -> anyhow::Result<()> {
         save_global(&pool, &global_models).await?;
     }
 
-    let state = AppState::new(pool, config, models, global_models);
+    let mut state = AppState::new(pool, config, models, global_models);
+    if let Some(raw) = std::env::var_os("BOOTS_RUNNERS") {
+        state.runners = routes::runners::configure(&raw.to_string_lossy(), &state.config.jwt_secret)?.into();
+    }
 
     let app = Router::new()
         .merge(routes::api_v1())

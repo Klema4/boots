@@ -567,7 +567,7 @@ pub(super) async fn run_turn(
         tools.chat = Some(crate::connectors::tools::ChatScope {
             owner: owner.clone(),
             bot: bot_bytes.clone(),
-            routine_session: (!shared).then_some(session),
+            private_session: (!shared).then_some(session),
         });
         tools.definitions.push(memory::definition());
         tools.definitions.push(crate::questions::definition());
@@ -578,6 +578,7 @@ pub(super) async fn run_turn(
             {
                 tracing::warn!(%error, "could not list private bots");
             }
+            crate::routes::runners::attach(&state, &mut tools, stored_message);
             crate::routines::attach(&mut tools, body.timezone.as_deref());
         }
         Some(tools)
@@ -1039,7 +1040,7 @@ async fn memory_is_available_before_first_save_and_recalled_in_a_new_chat() -> a
     tools.chat = Some(ChatScope {
         owner: owner.clone(),
         bot: bot.clone(),
-        routine_session: None,
+        private_session: None,
     });
     for invalid in [
         json!({"content":" "}),

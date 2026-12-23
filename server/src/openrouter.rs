@@ -5,7 +5,7 @@ use serde_json::Value;
 use crate::state::AppState;
 use std::collections::BTreeMap;
 
-use crate::bot_messages;
+use crate::{bot_messages, routes::runners};
 use crate::connectors::providers::http_client as connector_http_client;
 use crate::connectors::tools::{
     ActiveToolSet, ToolDefinition, execute_tool_call, summarize_tool_call,
@@ -427,10 +427,31 @@ fn stream_turn(
             }
             messages.push(ChatMessage::assistant_tool_calls(Some(round_text), calls.clone()));
 
+            // Delegation is a stand-alone action. No side effects from a sibling
+            // call, connector data, or the worker's untrusted reply.
+            if calls.iter().any(|c| c.function.name == runners::TOOL) {
+                tool_defs = None;
+                let alone = round == 0 && calls.len() == 1;
+                for call in calls {
+                    let result = if alone {
+                        runners::invoke(&state, ts, &call.function.arguments).await
+                    } else {
+                        Err("Request one agent action in a separate turn")
+                    };
+                    let (ok, summary, data) = match result {
+                        Ok((summary, data)) => (true, summary, data),
+                        Err(error) => (false, error.into(), serde_json::json!({"error":error})),
+                    };
+                    yield TurnEvent::ToolCompleted {connector:"Boots".into(), tool:call.function.name, summary, ok};
+                    messages.push(ChatMessage::tool_result(call.id, data.to_string()));
+                }
+                continue;
+            }
+
             // A consultation occupies one turn. Neither the recipient nor the
             // sender can trigger actions based on the other bot's response.
             if let Some(defs) = &mut tool_defs {
-                defs.retain(|d| d.function.name != bot_messages::TOOL);
+                defs.retain(|d| !matches!(d.function.name.as_str(), bot_messages::TOOL | runners::TOOL));
             }
             if calls.iter().any(|c| c.function.name == bot_messages::TOOL) {
                 tool_defs = None;
@@ -756,4 +777,76 @@ fn server_model_identity_is_scoped_to_the_current_route() {
         matches!(&messages[1].content, Some(MessageContent::Text(t)) if t.contains("vendor/vision-v1:free"))
     );
     assert_eq!(messages[2].role, "user");
+}
+
+#[tokio::test]
+async fn router_accepts_a_single_delegation_and_rejects_sibling_calls() -> anyhow::Result<()> {
+    use crate::connectors::tools::{ChatScope, build_tool_set};
+    use serde_json::json;
+    use uuid::Uuid;
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await?;
+    crate::db::run_migrations(&pool).await?;
+    let (owner, bot): (Uuid, Uuid) =
+        sqlx::query_as("SELECT owner_principal_id, id FROM bots WHERE slug='default'")
+            .fetch_one(&pool)
+            .await?;
+    let sid = crate::ids::new_entity_id();
+    sqlx::query(
+        "INSERT INTO sessions(id, principal_id, bot_id, continuation_token, created_at)
+                 VALUES(?, ?, ?, randomblob(16), 1)",
+    )
+    .bind(sid)
+    .bind(owner)
+    .bind(bot)
+    .execute(&pool)
+    .await?;
+    let mut state = AppState::new(
+        pool.clone(),
+        crate::config::Config::from_env()?,
+        crate::models::ModelRegistry::load(None)?,
+        Default::default(),
+    );
+    state.runners = runners::configure(
+        &json!([{"owner":owner,"target":"remote",
+        "token":"test-runner-0000000000000000000000000"}])
+        .to_string(),
+        &state.config.jwt_secret,
+    )?
+    .into();
+    for count in [2, 1] {
+        let mut tools = build_tool_set(&[]);
+        tools.chat = Some(ChatScope {
+            owner: owner.as_bytes().to_vec(),
+            bot: bot.as_bytes().to_vec(),
+            private_session: Some(sid),
+        });
+        runners::attach(&state, &mut tools, "Delegate this task");
+        let calls: Vec<_> = (0..count)
+            .map(|i| {
+                json!({"index":i,"id":i.to_string(),
+            "function":{"name":runners::TOOL,"arguments":json!({"action":"spawn","target":"remote",
+            "agent":"claude","task":"Check README"}).to_string()}})
+            })
+            .collect();
+        let delta = json!({"choices":[{"delta":{"tool_calls":calls}}]});
+        let response = axum::http::Response::new(reqwest::Body::from(format!("data: {delta}\n")));
+        let backend = Backend::OpenRouter {
+            client: Client::builder().https_only(true).build()?,
+            api_key: String::new(),
+            model: "fixture".into(),
+            first: Some(response.into()),
+        };
+        // Only consume the injected first round. There is no live model call.
+        let mut events = stream_turn(backend, vec![], Some(tools), state.clone()).take(count);
+        for _ in 0..count {
+            assert!(
+                matches!(events.next().await,Some(TurnEvent::ToolCompleted {ok,..}) if ok==(count==1))
+            );
+        }
+        let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_runs")
+            .fetch_one(&pool)
+            .await?;
+        assert_eq!(queued, i64::from(count == 1));
+    }
+    Ok(())
 }

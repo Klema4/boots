@@ -10,6 +10,10 @@ In a private chat, try “Ask Petra to review this title” and include the titl
 
 You can contact one other private bot you own per turn. Try “Have a three-round debate with Petra about the title.” A simple question defaults to one pair of messages. Discussions can run for up to 12 pairs (24 messages), with a separate model call for each reply. The recipient uses its own instructions without chat history, memory or tools. OpenRouter uses the recipient’s chat model. Desktop uses the current provider and supports text-only turns for this feature.
 
+## Delegating work to CLI agents
+
+The optional [runner protocol and admin limits](server/runner-protocol.md) let a private chat queue a task for a local computer or a remote sandbox, check its result and request cancellation. This requires a separate runner. The server keeps this tool disabled until configured.
+
 ## Requirements
 
 - **Rust** stable **≥ 1.100.0** (GPUI 0.3 macros use stabilized `str::trim_prefix`; `rust-toolchain.toml` enforces this via rustup)

@@ -341,7 +341,7 @@ mod tests {
         tools.chat = Some(ChatScope {
             owner,
             bot,
-            routine_session: Some(session),
+            private_session: Some(session),
         });
         attach(&mut tools, Some("Europe/Prague"));
         Ok(tools)
@@ -485,7 +485,7 @@ mod tests {
             .await?
             .chat
             .unwrap()
-            .routine_session
+            .private_session
             .unwrap();
         sqlx::query("UPDATE routines SET queued=1")
             .execute(pool)
@@ -533,7 +533,7 @@ mod tests {
         let scope = tools.chat.as_ref().unwrap();
         let owner = scope.owner.clone();
         let bot = scope.bot.clone();
-        let session = scope.routine_session.unwrap();
+        let session = scope.private_session.unwrap();
         let auth = || AuthPrincipal {
             principal_id: entity_id_to_string(&owner).unwrap(),
         };

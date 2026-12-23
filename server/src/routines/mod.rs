@@ -147,7 +147,7 @@ pub async fn invoke(
         .as_ref()
         .context("Routine management unavailable")?;
     let session = scope
-        .routine_session
+        .private_session
         .context("Routines require a private chat")?;
     let cmd: Command = serde_json::from_value(args)?;
     if cmd.action == "list" {

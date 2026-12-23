@@ -8,6 +8,7 @@ pub(crate) mod pairing;
 mod members;
 mod settings;
 mod sessions;
+pub(crate) mod runners;
 mod stream;
 
 use axum::{Json, Router, routing::get};
@@ -28,6 +29,7 @@ pub fn api_v1() -> Router<AppState> {
         .merge(sessions::routes())
         .merge(models::routes())
         .merge(settings::routes())
+        .merge(runners::routes())
 }
 
 pub async fn health() -> &'static str {

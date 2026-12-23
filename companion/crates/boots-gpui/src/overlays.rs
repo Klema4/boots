@@ -936,6 +936,9 @@ impl BootsApp {
                     ))),
             )
             .child(self.invitations(accent,cx))
+            .when(self.admin(), |el| el
+                .child(settings_group_title("Sandbox limits"))
+                .child(self.runner_panel(accent,cx)))
             .child(settings_group_title("Custom instructions"))
             .child(
                 panel()

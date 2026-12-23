@@ -276,6 +276,7 @@ pub struct BootsApp {
     pub(crate) screen: Screen,
     pub(crate) creds: Option<StoredCredentials>,
     pub(crate) prefs: UiPrefs,
+    pub(crate) runner_ui: crate::runner_ui::RunnerUi,
     pub(crate) provider_settings: crate::providers_ui::ProviderSettings,
     desktop_turn: Option<tokio::task::AbortHandle>,
     window_size_save: Option<gpui::Task<()>>,
@@ -447,6 +448,7 @@ impl BootsApp {
             },
             creds,
             prefs,
+            runner_ui: Default::default(),
             provider_settings: crate::providers_ui::ProviderSettings::new(cx),
             desktop_turn: None,
             window_size_save: None,
@@ -1343,6 +1345,7 @@ impl BootsApp {
         self.instructions_field.update(cx, |field, cx| field.clear(cx));
         self.bots.clear();
         self.members.clear();
+        self.runner_ui = Default::default();
         self.sharing = crate::members_ui::SharingUi::new(cx);
         self.avatar = "👤".into();
         self.sessions.clear();

@@ -49,7 +49,7 @@ fn filtered_members<'a>(members: &'a [Member], bot: &str, query: &str) -> Vec<&'
 }
 
 impl BootsApp {
-    fn admin(&self) -> bool {
+    pub(crate) fn admin(&self) -> bool {
         self.members.iter().any(|m| m.me && m.admin)
     }
     pub(crate) fn load_members(&mut self, cx: &mut Context<Self>) {
