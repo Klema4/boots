@@ -60,6 +60,14 @@ An admin opens **Settings → Account → Sandbox limits**, selects the runtime 
 
 Boots shows the paired host, checks, build effects and plan SHA-256. Review **Copy full plan** to see each input digest. Drain all machines before **Approve & build**. A new review is required after five minutes or a retry. Only the paired helper can consume the approval, once within 30 seconds. It recalculates the local plan before invoking the fixed worker build. No root shell, package installation, user-supplied command arguments or passwords are supported. System dependencies require separate host approval. The helper publishes only recognized build stages and probes again. Check the local host after any disconnect during a build. Do not assume failure or repeat an uncertain operation. The build can replace the local worker image and create VM assets.
 
+## Computer card
+
+After a successful probe, save the matching runtime and choose **Enable computers** to authorize the paired helper for private bots on this server. Leave the terminal open. This service works independently of the optional remote CLI adapter. It uses the existing Worker pool, its local policy template and a fixed guest inventory operation. The server authorizes each owner's bot, bounds admission and rejects concurrent CLI and Computer reservations for the same bot. A worker template above the admitted CPU, RAM or workspace limit fails closed. Changes to the local template require a helper restart. Use a supervised account with storage quotas and a trusted checkout.
+
+**Computer → Bot’s computer** opens the selected bot's status. Only **Wake** starts a guest. **Refresh** and authenticated GET requests never extend the idle timer. **Stop** targets the displayed generation. The server releases capacity only after the host confirms shutdown. Guests on a disconnected host stay reserved until that same host reconnects and cleans its namespace. Re-pair after restarting either process. Retain the protected `~/.local/state/boots-computer` directory and enter the same origin. Stop machines before disconnecting or changing runtime.
+
+The detail shows the last lifecycle event, OS and workspace entries at wake, and an optional existing `/work/preview.png` up to 36 KiB and 1024 × 768. Inventory and image are restricted to the owner and discarded on shutdown. No live desktop or control port is exposed. A separate CLI guest can report lifecycle status through the existing runner lease. It does not share the helper's files or credentials.
+
 ## Hardware checks and manual setup
 
 Docker is the default. QEMU/KVM requires x86_64 Linux, KVM API 12, QEMU 7.2+ with seccomp, systemd user scopes with delegated cgroups v2 CPU, RAM, swap and PID controls and verified guest assets. Check enforcement again before each launch. Never fall back to emulation, Docker or the host. A local PC is independent of this setting.

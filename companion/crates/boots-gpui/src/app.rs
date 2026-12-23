@@ -34,7 +34,7 @@ use crate::questions_ui::Choices;
 use crate::runtime;
 use crate::theme;
 use crate::widgets::{
-    AttachedFile, AttachmentKind, ChatImage, MessageRow, active_bot_status_card, bot_list_row,
+    AttachedFile, AttachmentKind, ChatImage, MessageRow, bot_list_row,
     chat_message_row, compact_button, composer_bar, composer_plus_menu, composer_prompts_popover,
     context_divider, empty_chat_hero, fade_bottom, fade_top, floating_chat_header, floating_toast,
     library_prompt_card, panel, pinned_bot_tile, pinned_hover_popover, primary_button,
@@ -43,6 +43,7 @@ use crate::widgets::{
     sidebar_search_input, sidebar_section_label, sidebar_top_bar,
 };
 
+mod computer;
 mod exchange;
 mod groups;
 
@@ -276,6 +277,7 @@ pub struct BootsApp {
     pub(crate) screen: Screen,
     pub(crate) creds: Option<StoredCredentials>,
     pub(crate) prefs: UiPrefs,
+    computer: computer::ComputerUi,
     pub(crate) runner_ui: crate::runner_ui::RunnerUi,
     pub(crate) provider_settings: crate::providers_ui::ProviderSettings,
     desktop_turn: Option<tokio::task::AbortHandle>,
@@ -448,6 +450,7 @@ impl BootsApp {
             },
             creds,
             prefs,
+            computer: Default::default(),
             runner_ui: Default::default(),
             provider_settings: crate::providers_ui::ProviderSettings::new(cx),
             desktop_turn: None,
@@ -980,6 +983,7 @@ impl BootsApp {
                             app.composer_field.update(cx, |f, cx| f.clear(cx));
                             app.selected_bot_id = app.bots.first().map(|b| b.id.clone());
                         }
+                        app.refresh_computer(cx);
                         app.status_line = "Ready.".into();
                         // Reloading permissions must not discard a draft on the settings tab.
                         if !matches!(app.overlay, Overlay::Bot(_)) {
@@ -1346,6 +1350,7 @@ impl BootsApp {
         self.bots.clear();
         self.members.clear();
         self.runner_ui = Default::default();
+        self.computer = Default::default();
         self.sharing = crate::members_ui::SharingUi::new(cx);
         self.avatar = "👤".into();
         self.sessions.clear();
@@ -1412,6 +1417,7 @@ impl BootsApp {
             }
             self.stop_speaking();
             self.selected_bot_id = Some(bot_id.clone());
+            self.refresh_computer(cx);
             self.messages.clear();
             self.sessions.clear();
             self.session_id = None;
@@ -2072,6 +2078,7 @@ impl BootsApp {
                         app.stop_speaking();
                         app.session_request_seq = app.session_request_seq.wrapping_add(1);
                         app.selected_bot_id = app.bots.first().map(|b| b.id.clone());
+                        app.refresh_computer(cx);
                         app.messages.clear();
                         app.sessions.clear();
                         app.finish_reply();
@@ -3605,16 +3612,7 @@ impl BootsApp {
                                             }),
                                     )
                                     .child(self.render_routine_list(cx))
-                                    .child(rail_section_header("Active bot", None))
-                                    .child(active_bot_status_card(
-                                        bot_name.to_string(),
-                                        streaming,
-                                        shape,
-                                        raw_bot_accent,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.open_bot_profile(cx);
-                                        }),
-                                    ))
+                                    .child(self.computer_card(shape, raw_bot_accent, cx))
                                     .child(rail_section_header(
                                         "Connectors",
                                         Some(
@@ -4283,6 +4281,7 @@ impl BootsApp {
                                 app.attachments.clear();
                                 app.composer_field.update(cx, |field, cx| field.clear(cx));
                                 app.selected_bot_id = app.bots.first().map(|b| b.id.clone());
+                                app.refresh_computer(cx);
                                 app.sync_edit_fields_from_selected_bot(cx);
                                 app.sync_composer_theme(cx);
                                 if let Some(id) = app.selected_bot_id.clone() {

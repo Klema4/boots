@@ -87,6 +87,7 @@ fn valid_plan(runtime: Runtime, plan: &Value) -> bool {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Control {
     Begin { runtime: Runtime },
+    Connect { id: Uuid },
     Retry { id: Uuid },
     Approve { id: Uuid, approval: String },
     Close { id: Uuid },
@@ -108,6 +109,9 @@ pub(super) enum Event {
         hostname: String,
     },
     Poll {},
+    Computer {
+        update: computer::Update,
+    },
     Plan {
         id: Uuid,
         probe: Probe,
@@ -129,15 +133,16 @@ pub(super) enum Event {
 }
 pub(crate) struct Install {
     admin: String,
-    key: String,
+    pub(super) key: String,
+    pub(super) computer: Option<String>,
     pub(super) id: Uuid,
     pub(super) runtime: Runtime,
     pub(super) phase: &'static str,
     host: Option<String>,
-    expires: i64,
+    pub(super) expires: i64,
     plan: Value,
     probe: Option<Probe>,
-    last: i64,
+    pub(super) last: i64,
     events: Vec<Stage>,
     pub(super) review_until: i64,
 }
@@ -191,19 +196,22 @@ pub(super) async fn control(
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
+    let runtime = policy::Policy::load(&mut tx).await?.runtime;
     let mut lock = s.install.lock().await;
     let now = now_unix();
     if let Control::Begin { runtime } = action {
-        if lock
-            .as_ref()
-            .is_some_and(|x| x.busy() || (x.alive() && x.admin != a.principal_id))
-        {
+        if lock.as_ref().is_some_and(|x| {
+            x.busy()
+                || (x.phase == "connected" && x.online())
+                || (x.alive() && x.admin != a.principal_id)
+        }) {
             return Err(CONFLICT);
         }
         let code = secret();
         let session = Install {
             admin: a.principal_id,
             key: sha(&code),
+            computer: None,
             id: new_entity_id(),
             runtime,
             phase: "pairing",
@@ -225,11 +233,24 @@ pub(super) async fn control(
         .filter(|x| x.admin == a.principal_id)
         .ok_or(DENIED)?;
     match action {
-        Control::Close { id } if id == x.id && !x.busy() => {
+        Control::Connect { id }
+            if id == x.id && x.phase == "ready" && x.online() && x.runtime == runtime =>
+        {
+            x.phase = "connecting";
+            x.expires = now + 120;
+        }
+        Control::Close { id }
+            if id == x.id && !x.busy() && !(x.phase == "connected" && x.online() && occupied) =>
+        {
             *lock = None;
             return Ok(Json(Value::Null));
         }
-        Control::Retry { id } if id == x.id && x.online() && !x.busy() => {
+        Control::Retry { id }
+            if id == x.id
+                && x.online()
+                && !x.busy()
+                && !matches!(x.phase, "connected" | "connecting" | "inspecting") =>
+        {
             x.id = new_entity_id();
             x.phase = "inspecting";
             x.plan = Value::Null;
@@ -278,6 +299,9 @@ pub(super) async fn host(
         },
     )
     .await?;
+    if let Event::Computer { update } = event {
+        return computer::exchange(&s, key, update).await;
+    }
     let mut lock = s.install.lock().await;
     let x = lock
         .as_mut()
@@ -303,6 +327,10 @@ pub(super) async fn host(
     let mut reply = json!({"id":x.id,"action":"wait"});
     match event {
         Event::Poll {} => {
+            if x.phase == "connecting" {
+                reply["action"] = json!("connect")
+            }
+
             if x.phase == "inspecting" {
                 reply["action"] = json!("inspect")
             }
@@ -353,11 +381,37 @@ pub(super) async fn host(
             x.probe = Some(probe);
             tracing::info!(%id,admin=%x.admin,host=?x.host,result=x.phase,"worker build finished");
         }
-        Event::Failed { id } if id == x.id && matches!(x.phase, "inspecting" | "applying") => {
+        Event::Failed { id }
+            if id == x.id && matches!(x.phase, "inspecting" | "applying" | "connecting") =>
+        {
             x.phase = "failed";
             x.expires = now + 1200;
         }
         _ => return Err(CONFLICT),
     }
     Ok(Json(reply))
+}
+
+#[cfg(unix)]
+#[test]
+fn accepts_only_worker_plans_bound_to_the_requested_backend() {
+    for (mode, runtime) in [("docker", Runtime::Docker), ("kvm", Runtime::Kvm)] {
+        let output = std::process::Command::new("python3")
+            .args(["-I", "../vm-runner/worker/admin.py", "plan", mode])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let mut plan: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(valid_plan(runtime, &plan));
+        assert!(!valid_plan(
+            if mode == "docker" {
+                Runtime::Kvm
+            } else {
+                Runtime::Docker
+            },
+            &plan
+        ));
+        plan["files"]["Dockerfile"] = json!("0".repeat(64));
+        assert!(!valid_plan(runtime, &plan));
+    }
 }

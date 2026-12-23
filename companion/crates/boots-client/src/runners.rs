@@ -129,3 +129,58 @@ impl BootsClient {
         }
     }
 }
+
+#[derive(Clone, Deserialize)]
+pub struct Computer {
+    pub state: String,
+    pub runtime: String,
+    pub configured: bool,
+    pub generation: Option<String>,
+    #[serde(default)]
+    pub can_stop: bool,
+    #[serde(default)]
+    pub delegated: bool,
+    pub inventory: Option<String>,
+    pub preview: Option<String>,
+    pub log: Option<(String, i64)>,
+    pub idle_seconds: u32,
+}
+#[derive(Clone)]
+pub enum ComputerAction {
+    Inspect,
+    Wake,
+    Stop(String),
+}
+impl BootsClient {
+    pub async fn computer(&self, bot: &str, action: ComputerAction) -> anyhow::Result<Computer> {
+        let url = format!(
+            "{}/v1/bots/{}/computer",
+            self.base_url,
+            uuid::Uuid::parse_str(bot)?
+        );
+        let req = match action {
+            ComputerAction::Inspect => self.http.get(url),
+            ComputerAction::Wake => self
+                .http
+                .post(url)
+                .json(&serde_json::json!({"action":"wake"})),
+            ComputerAction::Stop(generation) => self
+                .http
+                .post(url)
+                .json(&serde_json::json!({"action":"stop","generation":generation})),
+        };
+        let reply = req
+            .bearer_auth(self.bearer()?)
+            .timeout(std::time::Duration::from_secs(10))
+            .send()
+            .await?;
+        match reply.status().as_u16() {
+            404 | 403 => anyhow::bail!("Computer unavailable for this bot or server version."),
+            409 => anyhow::bail!("Computer changed or busy. Refresh and try again."),
+            429 => {
+                anyhow::bail!("All available capacity is reserved. Retry after a machine stops.")
+            }
+            _ => Ok(reply.error_for_status()?.json().await?),
+        }
+    }
+}

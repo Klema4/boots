@@ -4,7 +4,7 @@ use sqlx::SqliteConnection;
 
 // The worker accepts at most 48 lowercase characters. Keep this key stable
 // across sessions and generations, and never let a model choose the namespace.
-fn workspace(owner: Uuid, bot: Uuid) -> String {
+pub(super) fn workspace(owner: Uuid, bot: Uuid) -> String {
     use ring::digest::{Context, SHA256};
     let mut hash = Context::new(&SHA256);
     hash.update(owner.as_bytes());
@@ -24,7 +24,7 @@ pub(super) async fn expire(conn: &mut SqliteConnection, now: i64) -> Result<(), 
         (SELECT 1 FROM bot_scope b WHERE b.bot=agent_runs.bot_id AND b.owner=agent_runs.owner AND NOT b.shared))")
         .bind(now).bind(now).execute(&mut *conn).await.map_err(db)?;
     sqlx::query(
-        "UPDATE runner_vms SET stopping=1 WHERE stopping=0 AND idle_since IS NULL
+        "UPDATE runner_vms SET stopping=1 WHERE computer IS NULL AND stopping=0 AND idle_since IS NULL
         AND NOT EXISTS (SELECT 1 FROM agent_runs j WHERE j.bot_id=runner_vms.bot_id
             AND j.target='remote' AND j.status IN ('starting','running','cancelling'))",
     )
@@ -71,7 +71,7 @@ async fn next(
         // Stop is idempotent and fenced by generation, never by bot name alone.
         let stop = sqlx::query_as::<_, (Uuid, Uuid)>(
             "UPDATE runner_vms SET stopping=1,retry_at=?
-            WHERE generation=(SELECT generation FROM runner_vms WHERE owner=? AND retry_at<=?
+            WHERE generation=(SELECT generation FROM runner_vms WHERE computer IS NULL AND owner=? AND retry_at<=?
             AND (stopping OR idle_since<=?) ORDER BY retry_at,idle_since LIMIT 1)
             RETURNING generation,bot_id",
         )
@@ -104,7 +104,7 @@ async fn next(
         "SELECT id,bot_id,agent,task FROM agent_runs q
         WHERE owner=? AND target=? AND status='queued'
         AND (q.target='local' OR NOT EXISTS
-            (SELECT 1 FROM runner_vms v WHERE v.bot_id=q.bot_id AND v.stopping))
+            (SELECT 1 FROM runner_vms v WHERE v.bot_id=q.bot_id AND (v.stopping OR v.computer IS NOT NULL)))
         AND NOT EXISTS (SELECT 1 FROM agent_runs j WHERE q.bot_id=j.bot_id
             AND q.target=j.target AND j.status IN ('starting','running','cancelling'))
         ORDER BY rowid LIMIT 32",
@@ -220,7 +220,7 @@ pub(super) async fn report(
             return Err(Status::FORBIDDEN);
         }
         let removed =
-            sqlx::query("DELETE FROM runner_vms WHERE generation=? AND owner=? AND stopping=1")
+            sqlx::query("DELETE FROM runner_vms WHERE generation=? AND owner=? AND stopping=1 AND computer IS NULL")
                 .bind(id)
                 .bind(r.owner)
                 .execute(&mut *tx)

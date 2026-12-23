@@ -2644,13 +2644,14 @@ pub fn session_row(
         })
 }
 
-pub fn active_bot_status_card(
-    bot_name: String,
-    active: bool,
+pub fn computer_status_card(
+    status: &'static str,
     shape: BlobShape,
     accent: Hsla,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
+    let active = matches!(status, "Running" | "Starting");
+    let sleeping = status == "Sleeping";
     let preview_bg: Hsla = if active {
         rgb(0x333333).into()
     } else {
@@ -2658,7 +2659,7 @@ pub fn active_bot_status_card(
     };
 
     div()
-        .id("active-bot-status-card")
+        .id("bot-computer-card")
         .flex_shrink_0()
         .w_full()
         .pl(px(13.))
@@ -2690,7 +2691,7 @@ pub fn active_bot_status_card(
                         .text_size(px(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme::text_primary())
-                        .child(bot_name),
+                        .child("Bot’s computer"),
                 )
                 .child(
                     div()
@@ -2702,11 +2703,7 @@ pub fn active_bot_status_card(
                         } else {
                             theme::text_muted()
                         })
-                        .child(if active {
-                            "Replying…".to_string()
-                        } else {
-                            "Idle".to_string()
-                        }),
+                        .child(status),
                 ),
         )
         .child(
@@ -2736,7 +2733,7 @@ pub fn active_bot_status_card(
                         AvatarMotion::Sleepy
                     },
                 ))
-                .when(!active, |el| {
+                .when(sleeping, |el| {
                     el.child(
                         div()
                             .absolute()

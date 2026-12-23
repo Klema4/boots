@@ -633,6 +633,26 @@ async fn remote_supervisor_reports_idle_and_acknowledges_stop() -> anyhow::Resul
 
 #[cfg(unix)]
 impl Test {
+    async fn wait_computer(
+        &self,
+        name: &str,
+        state: &str,
+    ) -> anyhow::Result<boots_client::runners::Computer> {
+        use std::time::Duration;
+        tokio::time::timeout(Duration::from_secs(12), async {
+            loop {
+                let view = self
+                    .api
+                    .computer(name, boots_client::runners::ComputerAction::Inspect)
+                    .await?;
+                if view.state == state {
+                    return Ok(view);
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await?
+    }
     async fn wait_phase(&self, phase: &str) -> anyhow::Result<boots_client::runners::Install> {
         use std::time::Duration;
         tokio::time::timeout(Duration::from_secs(14), async {
@@ -713,13 +733,76 @@ async fn installer_pairs_blocks_retries_and_consumes_approval_once() -> anyhow::
         .await?;
     let fresh = t.wait_phase("review").await?;
     assert!(t.api.installer(Some(request)).await.is_err());
-    let valid = fresh.approval().unwrap();
+    // Even if the server approval still matches, a modified host input must invalidate apply.
+    std::fs::write(root.join("Dockerfile"), "changed locally")?;
+    t.api.installer(fresh.approval()).await?;
+    let changed = t.wait_phase("failed").await?;
+    assert!(!root.join("built").exists());
+    std::fs::copy("../vm-runner/worker/Dockerfile", root.join("Dockerfile"))?;
+    t.api
+        .installer(Some(json!({"action":"retry","id":changed.id})))
+        .await?;
+    let valid = t.wait_phase("review").await?.approval().unwrap();
     t.api.installer(Some(valid.clone())).await?;
     assert!(t.api.installer(Some(valid)).await.is_err());
     let ready = t.wait_phase("ready").await?;
     assert_eq!(ready.events, ["validating", "building", "rechecking"]);
     assert_eq!(ready.probe["image"], true);
     assert!(root.join("built").exists());
+    let bot = t.chat("Computer").await?.0;
+    let name = bot.to_string();
+    use boots_client::runners::ComputerAction::{Inspect, Stop, Wake};
+    assert_eq!(t.api.computer(&name, Inspect).await?.state, "not_set_up");
+    assert!(t.api.computer(&name, Wake).await.is_err());
+    let connect = json!({"action":"connect","id":ready.id});
+    assert!(other.installer(Some(connect.clone())).await.is_err());
+    t.api.installer(Some(connect)).await?;
+    t.wait_phase("connected").await?;
+    assert_eq!(t.api.computer(&name, Inspect).await?.state, "sleeping");
+    assert!(!root.join("wakes").exists());
+    assert!(other.computer(&name, Inspect).await.is_err());
+    assert!(other.computer(&name, Wake).await.is_err());
+    let mut policy = t.api.runner_policy().await?;
+    policy["max_vms"] = json!(1);
+    t.api.save_runner_policy(&policy).await?;
+    let active = t.api.computer(&name, Wake).await?;
+    assert_eq!(active.state, "starting");
+    assert!(t.api.computer(&name, Wake).await.is_err());
+    let second = t.chat("Other bot").await?.0.to_string();
+    assert!(t.api.computer(&second, Wake).await.is_err());
+    assert!(t.claim().await.is_null());
+    let running = t.wait_computer(&name, "running").await?;
+    assert!(running.inventory.unwrap().contains("test.txt"));
+    assert!(running.preview.unwrap().starts_with("iVBORw0KGgo"));
+    assert!(t.api.computer(&second, Inspect).await?.preview.is_none());
+    assert!(t.api.computer(&second, Inspect).await?.inventory.is_none());
+    let id = active.generation.unwrap();
+    assert!(other.computer(&name, Stop(id.clone())).await.is_err());
+    assert!(t.api.computer(&second, Stop(id.clone())).await.is_err());
+    assert_eq!(
+        t.api.computer(&name, Stop(id.clone())).await?.state,
+        "stopping"
+    );
+    t.wait_computer(&name, "sleeping").await?;
+    t.api.computer(&name, Wake).await?;
+    assert!(t.api.computer(&name, Stop(id)).await.is_err());
+    t.wait_computer(&name, "running").await?;
+    let keys = std::fs::read_to_string(root.join("wakes"))?;
+    let expected = queue::workspace(t.owner, bot);
+    assert_eq!(
+        keys.lines().collect::<Vec<_>>(),
+        [expected.as_str(), expected.as_str()]
+    );
+    sqlx::query("UPDATE runner_vms SET idle_since=1")
+        .execute(&t.state.pool)
+        .await?;
+    t.wait_computer(&name, "sleeping").await?;
+    sqlx::query("UPDATE bots SET is_global=1 WHERE id=?")
+        .bind(bot)
+        .execute(&t.state.pool)
+        .await?;
+    assert!(t.api.computer(&name, Inspect).await.is_err());
+    assert!(t.api.computer(&name, Wake).await.is_err());
     helper.kill().await?;
     Ok(())
 }

@@ -177,7 +177,8 @@ impl BootsApp {
             choices = choices.child(compact_button(
                 format!("runner-{key}"),
                 name,
-                (ui.selected == key).then_some(accent),
+                (ui.selected == key || (key == "docker" && ui.selected.is_empty()))
+                    .then_some(accent),
                 !ui.busy && !ui.installing && ui.install.is_none(),
                 cx.listener(move |app, _, _, cx| {
                     app.runner_ui.selected = key.into();
@@ -196,7 +197,15 @@ impl BootsApp {
         }
         let mut can_save = false;
         if let Some(setup) = &ui.setup {
-            let missing = setup.missing(&ui.selected);
+            let mut missing = setup.missing(&ui.selected);
+            if setup.hosts.is_empty()
+                && ui
+                    .install
+                    .as_ref()
+                    .is_some_and(|w| w.phase == "ready" && w.online && w.runtime == ui.selected)
+            {
+                missing.clear();
+            }
             let switching = policy["runtime"] != ui.selected;
             let reserved = setup.active + setup.idle + setup.stopping;
             can_save = !switching || (missing.is_empty() && reserved == 0);
@@ -335,10 +344,14 @@ impl BootsApp {
                                     }
                                 }
                                 let again = v.as_ref().is_some_and(|w| {
-                                    !matches!(w.phase.as_str(), "expired" | "failed" | "ready")
+                                    !matches!(
+                                        w.phase.as_str(),
+                                        "expired" | "failed" | "ready" | "connected"
+                                    )
                                 });
                                 ui.install = v;
                                 if !again {
+                                    app.refresh_computer(cx);
                                     app.update_runners(false, cx);
                                 }
                                 again
@@ -407,6 +420,8 @@ impl BootsApp {
             "approved" => "4 · Waiting for this host to accept approval…",
             "applying" => "4 · Building on the paired host…",
             "ready" => "5 · Host checks passed.",
+            "connecting" => "Connecting the Computer service…",
+            "connected" => "Computer service connected. Keep the helper running.",
             "failed" => {
                 "Build or probe failed. Check permissions, disk space and build inputs before retrying."
             }
@@ -538,6 +553,27 @@ impl BootsApp {
         }
         let mut actions = row();
         let id = w.id.clone();
+        if w.phase == "ready" && w.online {
+            if ui
+                .policy
+                .as_ref()
+                .is_some_and(|p| p["runtime"] == w.runtime)
+            {
+                body=body.child("Allow private bot owners on this server to wake isolated computers here. Only workspace inventory and preview.png are returned. Keep the helper open.");
+                let connect = w.id.clone();
+                actions = actions.child(compact_button(
+                    "connect-worker",
+                    "Enable computers",
+                    Some(accent),
+                    enabled,
+                    cx.listener(move |app, _, _, cx| {
+                        app.install_action(Some(json!({"action":"connect","id":connect})), cx)
+                    }),
+                ));
+            } else {
+                body = body.child("Save limits below to switch the server runtime first.");
+            }
+        }
         if let Some(request) = w.approval() {
             actions = actions.child(compact_button(
                 "approve-build",
@@ -574,7 +610,11 @@ impl BootsApp {
         if !matches!(w.phase.as_str(), "applying" | "approved") {
             actions = actions.child(compact_button(
                 "close-setup",
-                "Close",
+                if w.phase == "connected" {
+                    "Disconnect"
+                } else {
+                    "Close"
+                },
                 None,
                 enabled,
                 cx.listener(move |app, _, _, cx| {

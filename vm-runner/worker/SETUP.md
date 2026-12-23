@@ -17,6 +17,14 @@ Tento prototyp provádí jednotlivé operace. Přihlášené CLI uvnitř hostova
 
 Výchozí hodnoty jsou návrh konfigurace. Laboratorní měření v README.md platí pouze pro Docker. Na malém serveru začni s max_running=1. Počítej i s pamětí orchestrace a archivů. Doporučujeme jednu instanci řadiče na server. Změny politiky platí po restartu. Během výměny backendu zastav řadič a zazálohuj stav. Pro každý režim použij vlastní adresář stavu. Nikdy neobnovuj data méně důvěryhodné VM v Dockeru.
 
+## Počítač soukromého bota v aplikaci
+
+Po úspěšné kontrole ulož zvolený režim přes **Save limits** a potvrď **Enable computers**. Tím povolíš vlastníkům soukromých botů na tomto serveru používat spárovaného hostitele. Terminál musí zůstat otevřený. Po restartu serveru nebo ukončení pomocníka opakuj párování pod stejným účtem se stejnou adresou serveru a režimem. Ověřené obrazy se nepřestavují. Před odpojením v aplikaci nejprve zastav běžící počítače.
+
+V pravém sloupci otevři **Computer → Bot’s computer**. Pouhé otevření a **Refresh** jen načítají stav. **Wake** požádá o prostředky. Po startu uvidíš údaje systému a výpis pracovního adresáře v okamžiku probuzení. Pokud už existuje běžný soubor `/work/preview.png` do 36 KiB a 1024 × 768, zobrazí se jeho náhled. Jde o uložený soubor, živý přenos plochy není podporovaný. **Stop** ukončí aktuální instanci. Po nastavené době nečinnosti se vypne sama.
+
+Služba provádí jen pevnou kontrolu pracovního prostoru. Úložiště je v privátním adresáři `~/.local/state/boots-computer`, odděleném podle serveru a runtime. Uchovej soubor `.identity` pro bezpečné obnovení správy po výpadku. Hostitelská šablona určuje skutečné parametry stroje. Pokud přesahuje limity serveru, start se odmítne. Použij dohled služby a diskovou kvótu na celý adresář stavu. Samostatný vzdálený CLI adaptér má vlastní úložiště a oprávnění. Aktivní úlohu CLI ruš v chatu.
+
 ## 1. Kontrola a příprava správcem
 
 Ze složky workeru spusť následující příkazy pod vyhrazeným účtem.

@@ -1,5 +1,7 @@
 """Run the real pairing loop on loopback. Only the worker build and hardware are fake."""
 import asyncio
+import base64
+import subprocess
 import json
 from pathlib import Path
 import runpy
@@ -34,4 +36,36 @@ async def fake_probe():
                 docker=True, cgroups=(root/"fixed").exists(), image=(root/"built").exists())
 
 g["probe"] = fake_probe
+# Keep the actual control loop and API client. Never touch Docker or a real guest.
+from types import SimpleNamespace
+computer = runpy.run_path("../scripts/boots-computer.py")
+class FakePool:
+    p = dict(cpu_milli=1000, ram_mib=768, work_mib=32)
+    live = {}
+    async def act(self, req):
+        key = req["agent"]
+        if req["op"] == "stop":
+            self.live.pop(key, None)
+            return dict(running=False)
+        assert req["cmd"] == computer["COMMAND"]
+        self.live[key] = (SimpleNamespace(returncode=None), 0)
+        with (root / "wakes").open("a") as f:
+            print(key, file=f)
+        # Execute only the fixed inventory routine in an empty test directory.
+        temp = root / "sandbox"
+        temp.mkdir(exist_ok=True)
+        (temp/"test.txt").touch()
+        (temp/"preview.png").write_bytes(base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        return dict(exit=0,output=subprocess.check_output(
+            [sys.executable,"-I","-c",computer["INVENTORY"]],cwd=temp,text=True))
+
+    async def stop(self, key):
+        self.live.pop(key, None)
+
+async def open_pool(mode, origin):
+    assert mode=="docker" and origin==base
+    return FakePool(), "f"*64
+computer["open_pool"] = open_pool
+g["runpy"] = SimpleNamespace(run_path=lambda path:computer)
 asyncio.run(mod["serve"](base, sys.stdin.readline().strip()))

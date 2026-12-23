@@ -132,7 +132,18 @@ pub(super) async fn put(
     }
     let mut tx = s.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
     if Policy::load(&mut tx).await?.runtime != p.runtime {
-        let mut configured = false;
+        let mut configured = {
+            let setup = s.install.lock().await;
+            if setup
+                .as_ref()
+                .is_some_and(|x| x.online() && matches!(x.phase, "connecting" | "connected"))
+            {
+                return Err(Status::CONFLICT);
+            }
+            setup
+                .as_ref()
+                .is_some_and(|x| x.phase == "ready" && x.online() && x.runtime == p.runtime)
+        };
         for host in s.runners.iter() {
             if host.target == Target::Remote {
                 configured = true;

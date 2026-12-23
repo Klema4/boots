@@ -133,6 +133,15 @@ async def serve(origin, code):
                     pass
                 await progress("rechecking")
                 await send("finished", success=ok, probe=await probe())
+            elif action == "connect":
+                service = runpy.run_path(str(HERE / "boots-computer.py"))
+                try:
+                    pool, identity = await service["open_pool"](mode, origin)
+                except (ValueError, OSError, RuntimeError, TimeoutError):
+                    await send("failed")
+                    continue
+                await service["serve"](api, pool, identity)
+                return
             elif action != "wait":
                 raise ValueError("Unexpected instruction")
         except HTTPError:
@@ -157,6 +166,7 @@ def main():
         sys.exit("Private state directory required.")
     with (state / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
         asyncio.run(serve(origin, code))
 
 
