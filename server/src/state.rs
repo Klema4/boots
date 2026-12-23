@@ -15,6 +15,7 @@ pub struct AppState {
         >,
     >,
     pub(crate) live: tokio::sync::broadcast::Sender<crate::routes::live::Notice>,
+    pub(crate) install: Arc<tokio::sync::Mutex<Option<crate::routes::runners::Install>>>,
     pub(crate) runners: Arc<Vec<crate::routes::runners::Runner>>,
     pub pool: SqlitePool,
     pub config: Arc<Config>,
@@ -31,6 +32,7 @@ impl AppState {
     ) -> Self {
         Self {
             live: tokio::sync::broadcast::channel(256).0,
+            install: Default::default(),
             runners: Default::default(),
             turns: Default::default(),
             pool,

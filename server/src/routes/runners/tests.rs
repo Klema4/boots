@@ -461,7 +461,7 @@ async fn runtime_switch_requires_admin_fresh_host_and_empty_pool() -> anyhow::Re
         .await?
         .json()
         .await?;
-    assert_eq!(status["manual_only"], true);
+    assert_eq!(status["manual_only"], false);
     assert_eq!(status["hosts"][0]["missing"]["docker"], json!([]));
     let mut probe = json!({"linux":true,"python":true,"curl":true,"unprivileged":true,"kvm":false,"qemu":true,"assets_verified":true,"cgroup_v2":true,"systemd_user":true});
     t.worker(REMOTE, "capabilities", probe.clone(), 204).await;
@@ -628,5 +628,98 @@ async fn remote_supervisor_reports_idle_and_acknowledges_stop() -> anyhow::Resul
     assert!(t.supervisor("remote", "").wait().await?.success());
     let setup = t.api.runner_setup().await?;
     assert_eq!((setup.active, setup.idle, setup.stopping), (0, 0, 0));
+    Ok(())
+}
+
+#[cfg(unix)]
+impl Test {
+    async fn wait_phase(&self, phase: &str) -> anyhow::Result<boots_client::runners::Install> {
+        use std::time::Duration;
+        tokio::time::timeout(Duration::from_secs(14), async {
+            loop {
+                if let Some(status) = self.api.installer(None).await?
+                    && status.phase == phase
+                {
+                    return Ok(status);
+                }
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+        })
+        .await?
+    }
+}
+#[cfg(unix)]
+#[tokio::test]
+async fn installer_pairs_blocks_retries_and_consumes_approval_once() -> anyhow::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let t = Test::start().await?;
+    let other = BootsClient::new(&t.base).with_token(t.other.clone());
+    let begin = json!({"action":"begin","runtime":"docker"});
+    assert!(other.installer(Some(begin.clone())).await.is_err());
+    assert!(other.installer(None).await.is_err());
+    let initial = t.api.installer(Some(begin)).await?.unwrap();
+    let code = initial.code.unwrap();
+    assert!(t.api.installer(None).await?.unwrap().code.is_none());
+    let root = &t.state.config.data_dir;
+    let mut helper = tokio::process::Command::new("python3")
+        .args(["-I", "tests/installer_fixture.py", &t.base])
+        .arg(root)
+        .stdin(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    helper
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("{code}\n").as_bytes())
+        .await?;
+    let blocked = t.wait_phase("blocked").await?;
+    assert!(blocked.approval().is_none());
+    t.worker(
+        &code,
+        "installer",
+        json!({"event":"pair","hostname":"again"}),
+        403,
+    )
+    .await;
+    assert!(
+        t.api
+            .installer(Some(
+                json!({"action":"approve","id":blocked.id,"approval":blocked.plan["approval"]})
+            ))
+            .await
+            .is_err()
+    );
+    std::fs::write(root.join("fixed"), "")?;
+    t.api
+        .installer(Some(json!({"action":"retry","id":blocked.id})))
+        .await?;
+    let review = t.wait_phase("review").await?;
+    let request = review.approval().unwrap();
+    assert!(other.installer(Some(request.clone())).await.is_err());
+    assert!(
+        t.api
+            .installer(Some(
+                json!({"action":"approve","id":review.id,"approval":"wrong"})
+            ))
+            .await
+            .is_err()
+    );
+    t.state.install.lock().await.as_mut().unwrap().review_until = 0;
+    assert!(t.api.installer(Some(request.clone())).await.is_err());
+    assert!(!root.join("built").exists());
+    t.api
+        .installer(Some(json!({"action":"retry","id":review.id})))
+        .await?;
+    let fresh = t.wait_phase("review").await?;
+    assert!(t.api.installer(Some(request)).await.is_err());
+    let valid = fresh.approval().unwrap();
+    t.api.installer(Some(valid.clone())).await?;
+    assert!(t.api.installer(Some(valid)).await.is_err());
+    let ready = t.wait_phase("ready").await?;
+    assert_eq!(ready.events, ["validating", "building", "rechecking"]);
+    assert_eq!(ready.probe["image"], true);
+    assert!(root.join("built").exists());
+    helper.kill().await?;
     Ok(())
 }

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import socket
 import sys
 import time
 from urllib.parse import urlsplit
@@ -284,6 +285,7 @@ async def serve(args):
                         report = await asyncio.wait_for(backend(args, "probe", {}), 15)
                     except Exception:
                         report = {}
+                    report["hostname"] = re.sub(r"[^a-zA-Z0-9_.-]", "-", socket.gethostname())[:128] or "unknown"
                     await api.post("capabilities", report)
                     probe_at = loop.time() + 30
                 # Reserve one extra control slot for retiring unrelated idle guests.

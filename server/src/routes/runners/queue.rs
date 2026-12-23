@@ -49,7 +49,13 @@ pub(super) async fn claim(
     let mut tx = s.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
     let now = now_unix();
     expire(&mut tx, now).await?;
-    let work = next(&mut tx, runner, now, poll.stop_only).await?;
+    let work = next(
+        &mut tx,
+        runner,
+        now,
+        poll.stop_only || install::building(&s).await,
+    )
+    .await?;
     tx.commit().await.map_err(db)?;
     Ok(Json(work))
 }

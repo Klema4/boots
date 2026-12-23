@@ -11,7 +11,7 @@ pub(super) enum Runtime {
     Kvm,
 }
 
-#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Probe {
     linux: bool,
@@ -26,6 +26,7 @@ pub(super) struct Probe {
     cgroup_v2: bool,
     unprivileged: bool,
     curl: bool,
+    hostname: Option<String>,
 }
 
 impl Runner {
@@ -33,39 +34,13 @@ impl Runner {
         let Ok(value) = self.probe.lock() else {
             return vec!["probe"];
         };
-        let Some((at, p)) = *value else {
+        let Some((at, p)) = value.as_ref() else {
             return vec!["probe"];
         };
         if at.elapsed() >= Duration::from_secs(60) {
             return vec!["probe"];
         }
-        let checks: &[(&str, bool)] = match runtime {
-            Runtime::Docker => &[
-                ("linux", p.linux),
-                ("python", p.python),
-                ("unprivileged", p.unprivileged),
-                ("curl", p.curl),
-                ("docker", p.docker),
-                ("cgroups", p.cgroups),
-                ("image", p.image),
-            ],
-            Runtime::Kvm => &[
-                ("linux", p.linux),
-                ("python", p.python),
-                ("unprivileged", p.unprivileged),
-                ("curl", p.curl),
-                ("kvm", p.kvm),
-                ("qemu", p.qemu),
-                ("assets_verified", p.assets_verified),
-                ("systemd_user", p.systemd_user),
-                ("cgroup_v2", p.cgroup_v2),
-            ],
-        };
-        checks
-            .iter()
-            .copied()
-            .filter_map(|(name, ok)| (!ok).then_some(name))
-            .collect()
+        p.missing(runtime)
     }
     pub(super) fn ready(&self, runtime: Runtime) -> bool {
         self.missing(runtime).is_empty()
@@ -80,6 +55,13 @@ pub(super) async fn probe(
     let runner = authenticate(&s, &headers)?;
     if runner.target != Target::Remote {
         return Err(Status::FORBIDDEN);
+    }
+    if probe
+        .hostname
+        .as_deref()
+        .is_some_and(|v| !install::valid_host(v))
+    {
+        return Err(Status::BAD_REQUEST);
     }
     *runner
         .probe
@@ -115,15 +97,22 @@ pub(super) async fn setup(
         .iter()
         .filter(|r| r.target == Target::Remote)
         .map(|r| {
-            json!({"owner":r.owner,"missing":{
+            let name = r.probe.lock().ok().and_then(|p| {
+                p.as_ref().and_then(|(at, p)| {
+                    (at.elapsed() < Duration::from_secs(60))
+                        .then(|| p.hostname.clone())
+                        .flatten()
+                })
+            });
+            json!({"owner":r.owner,"hostname":name,"missing":{
             "docker":r.missing(Runtime::Docker),"kvm":r.missing(Runtime::Kvm)}})
         })
         .collect();
     // Display-only steps. There is deliberately no command execution endpoint.
     Ok(Json(
-        json!({"active":active,"idle":idle,"stopping":stopping,"queued":queued,"hosts":hosts,"valid_seconds":60,"manual_only":true,
+        json!({"active":active,"idle":idle,"stopping":stopping,"queued":queued,"hosts":hosts,"valid_seconds":60,"manual_only":false,
         "steps":{
-            "probe":"Configure a remote supervisor. Run python3 admin.py probe on its host and refresh status.",
+            "probe":"No recent supervisor report. Choose Set up to connect a host.",
             "linux":"Select a Linux runner host.",
             "python":"Install Python 3.11 or newer.",
             "curl":"Check the signed curl package in your host package manager.",
@@ -138,4 +127,42 @@ pub(super) async fn setup(
             "assets_verified":"Check vm-assets/SHA256SUMS or review python3 admin.py plan kvm in a fresh worker directory."
         }}),
     ))
+}
+
+impl Probe {
+    pub(super) fn missing(&self, runtime: Runtime) -> Vec<&'static str> {
+        let p = self;
+        let checks: &[(&str, bool)] = match runtime {
+            Runtime::Docker => &[
+                ("linux", p.linux),
+                ("python", p.python),
+                ("unprivileged", p.unprivileged),
+                ("curl", p.curl),
+                ("docker", p.docker),
+                ("cgroups", p.cgroups),
+                ("image", p.image),
+            ],
+            Runtime::Kvm => &[
+                ("linux", p.linux),
+                ("python", p.python),
+                ("unprivileged", p.unprivileged),
+                ("curl", p.curl),
+                ("kvm", p.kvm),
+                ("qemu", p.qemu),
+                ("assets_verified", p.assets_verified),
+                ("systemd_user", p.systemd_user),
+                ("cgroup_v2", p.cgroup_v2),
+            ],
+        };
+        checks
+            .iter()
+            .copied()
+            .filter_map(|(name, ok)| (!ok).then_some(name))
+            .collect()
+    }
+}
+impl Probe {
+    pub(super) fn buildable(&self) -> bool {
+        self.docker && self.cgroups
+    }
 }
