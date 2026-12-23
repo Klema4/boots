@@ -182,6 +182,22 @@ async fn shared_chats_follow_membership_and_keep_account_data_private() -> anyho
         404,
     )
     .await;
+    let path = format!("memories/{}", saved["id"].as_str().unwrap());
+    let edit = json!({"original":"shared fact","content":"updated fact"});
+    call(&app, "PATCH", &path, other, edit.clone(), 409).await;
+    for invalid in [json!("   "), json!("ž".repeat(501))] {
+        call(
+            &app,
+            "PATCH",
+            &path,
+            &admin,
+            json!({"original":"shared fact","content":invalid}),
+            400,
+        )
+        .await;
+    }
+    call(&app, "PATCH", &path, &admin, edit.clone(), 204).await;
+    call(&app, "PATCH", &path, &admin, edit, 409).await;
     let visible = call(
         &app,
         "GET",
@@ -192,6 +208,20 @@ async fn shared_chats_follow_membership_and_keep_account_data_private() -> anyho
     )
     .await;
     assert_eq!(visible.as_array().unwrap().len(), 2);
+    assert!(
+        visible
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == saved["id"] && m["content"] == "updated fact" && m["bot_id"] == id)
+    );
+    assert!(
+        visible
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["content"] == "an example")
+    );
     let session = call(
         &app,
         "POST",

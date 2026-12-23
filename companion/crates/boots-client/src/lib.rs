@@ -442,6 +442,8 @@ pub struct MemoryView {
     pub category: String,
     #[serde(default)]
     pub has_embedding: bool,
+    #[serde(default)]
+    pub from_chat: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -940,6 +942,15 @@ impl BootsClient {
             .await?;
         let resp = ensure_ok(resp).await?;
         resp.json().await.context("decode created memory")
+    }
+
+    pub async fn edit_memory(&self, id: &str, original: &str, content: &str) -> anyhow::Result<()> {
+        let response = self.http.patch(format!("{}/v1/memories/{id}", self.base_url))
+            .bearer_auth(self.bearer()?)
+            .json(&serde_json::json!({"original": original, "content": content}))
+            .send().await?;
+        ensure_ok(response).await?;
+        Ok(())
     }
 
     pub async fn delete_memory(&self, memory_id: &str) -> anyhow::Result<()> {

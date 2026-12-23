@@ -243,7 +243,7 @@ impl Provider {
         let out = match timeout(Duration::from_secs(12), cmd.output()).await {
             Ok(Ok(out)) => out,
             Ok(Err(err)) => {
-                eprintln!("{} status check: {err}", self.label());
+                eprintln!("{} status check: {:?}", self.label(), err.kind());
                 return Status::Failed(match err.kind() {
                     std::io::ErrorKind::PermissionDenied => "Permission denied starting CLI",
                     std::io::ErrorKind::NotFound => "CLI not found",
@@ -269,17 +269,67 @@ impl Provider {
                 });
             }
         }
-        if code == Some(1) {
-            return Status::SignedOut;
-        }
         if code != Some(0) {
-            // Provider output can contain account names and other private data.
-            eprintln!("{} sign-in check exited with code {code:?}", self.label());
-            return Status::Failed(if code.is_some() {
-                "CLI rejected sign-in check"
-            } else {
-                "CLI stopped during sign-in check"
-            });
+            // Only static messages leave the probe. Never echo CLI output or URLs.
+            if self != Self::Codex {
+                for stream in [stderr, stdout] {
+                    let text = String::from_utf8_lossy(stream).to_ascii_lowercase();
+                    let has = |terms: &[&str]| terms.iter().any(|term| text.contains(term));
+                    if has(&[
+                        "unknown option",
+                        "unknown command",
+                        "unknown flag",
+                        "unrecognized argument",
+                        "unexpected argument",
+                        "invalid option",
+                    ]) {
+                        return Status::Failed("Unsupported status command · Update the CLI");
+                    }
+                    if has(&["keychain", "keyring", "secret service"]) {
+                        return Status::Failed(
+                            "Credential store unavailable · Unlock it and retry",
+                        );
+                    }
+                    if has(&["permission denied", "eacces", "operation not permitted"]) {
+                        return Status::Failed("Access denied · Check CLI file permissions");
+                    }
+                    if has(&["certificate", "tls handshake"]) {
+                        return Status::Failed("TLS error · Check certificates and proxy");
+                    }
+                    if has(&[
+                        "enotfound",
+                        "econnrefused",
+                        "timed out",
+                        "network error",
+                        "dns error",
+                    ]) {
+                        return Status::Failed("Connection failed · Check network and proxy");
+                    }
+                    if has(&["rate limit", "too many requests"]) {
+                        return Status::Failed("Rate limited · Wait before retrying");
+                    }
+                    if has(&[
+                        "not logged in",
+                        "not signed in",
+                        "token expired",
+                        "invalid_grant",
+                    ]) {
+                        return Status::SignedOut;
+                    }
+                }
+            }
+            return match code {
+                Some(1) => Status::SignedOut,
+                Some(2) => Status::Failed("Exit 2 · Check CLI version and status options"),
+                Some(126) => Status::Failed("Exit 126 · Check executable permissions"),
+                Some(127) => Status::Failed("Exit 127 · Check CLI installation and PATH"),
+                Some(_) => Status::Failed(match self {
+                    Self::Claude => "Check failed · Run claude auth status locally",
+                    Self::Antigravity => "Check failed · Verify login --status in CLI help",
+                    Self::Codex => "Check failed · Run codex login status locally",
+                }),
+                None => Status::Failed("CLI stopped · Check system logs and retry"),
+            };
         }
         match self {
             Self::Codex => {
@@ -565,6 +615,25 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn diagnostics_only_return_known_messages() {
+        for provider in [Claude, Antigravity] {
+            assert!(matches!(
+                provider.account_status(Some(1), b"", b"unknown option --status Bearer PRIVATE"),
+                Status::Failed("Unsupported status command · Update the CLI")
+            ));
+            assert!(matches!(
+                provider.account_status(Some(2), b"EACCES token=PRIVATE", b""),
+                Status::Failed("Access denied · Check CLI file permissions")
+            ));
+            let Status::Failed(message) = provider.account_status(Some(9), b"PRIVATE", b"PRIVATE")
+            else {
+                panic!()
+            };
+            assert!(!message.contains("PRIVATE"));
+        }
     }
 
     #[test]

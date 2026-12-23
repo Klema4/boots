@@ -16,7 +16,7 @@ use crate::state::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/memories", get(list).post(create))
-        .route("/v1/memories/{memory_id}", delete(remove))
+        .route("/v1/memories/{memory_id}", delete(remove).patch(edit))
 }
 
 fn api_err(status: StatusCode, msg: impl Into<String>) -> Response {
@@ -135,5 +135,47 @@ async fn remove(
         Ok(res) if res.rows_affected() > 0 => StatusCode::NO_CONTENT.into_response(),
         Ok(_) => api_err(StatusCode::NOT_FOUND, "memory not found"),
         Err(e) => api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}")),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditMemory {
+    content: String,
+    original: String,
+}
+
+async fn edit(
+    State(state): State<AppState>,
+    auth: AuthPrincipal,
+    Path(memory_id): Path<String>,
+    Json(body): Json<EditMemory>,
+) -> Response {
+    let (Ok(owner), Ok(id)) = (
+        parse_entity_id(&auth.principal_id),
+        parse_entity_id(&memory_id),
+    ) else {
+        return api_err(StatusCode::BAD_REQUEST, "invalid id");
+    };
+    let content = body.content.trim();
+    if !(1..=memory::MAX_MEMORY_CHARS).contains(&content.chars().count()) {
+        return api_err(StatusCode::BAD_REQUEST, "invalid memory length");
+    }
+    // Compare the original text because timestamps only have second precision.
+    match sqlx::query(
+        "UPDATE memories SET content=?, updated_at=?, embedding=NULL, source_session_id=NULL
+         WHERE id=? AND principal_id=? AND content=?",
+    )
+    .bind(content)
+    .bind(crate::ids::now_unix())
+    .bind(id.as_bytes().as_slice())
+    .bind(owner.as_bytes().as_slice())
+    .bind(body.original)
+    .execute(&state.pool)
+    .await
+    {
+        Ok(result) if result.rows_affected() == 1 => StatusCode::NO_CONTENT.into_response(),
+        Ok(_) => api_err(StatusCode::CONFLICT, "memory changed or unavailable"),
+        Err(_) => api_err(StatusCode::INTERNAL_SERVER_ERROR, "database error"),
     }
 }

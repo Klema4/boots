@@ -16,7 +16,7 @@ use crate::state::AppState;
 const MIN_USER_MESSAGE_CHARS: usize = 10;
 const MAX_EXISTING_IN_PROMPT: i64 = 30;
 const MAX_NEW_FACTS_PER_TURN: usize = 3;
-const MAX_MEMORY_CHARS: usize = 500;
+pub(crate) const MAX_MEMORY_CHARS: usize = 500;
 const MAX_INJECTED_MEMORIES: usize = 15;
 const COMPACT_MIN_MESSAGES: i64 = 20;
 const COMPACT_STEP: i64 = 12;
@@ -29,6 +29,7 @@ pub struct MemoryView {
     pub content: String,
     pub category: String,
     pub has_embedding: bool,
+    pub from_chat: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -40,6 +41,7 @@ struct MemoryRow {
     content: String,
     category: String,
     has_embedding: bool,
+    from_chat: bool,
     created_at: i64,
     updated_at: i64,
 }
@@ -57,6 +59,7 @@ impl MemoryRow {
             content: self.content,
             category: self.category,
             has_embedding: self.has_embedding,
+            from_chat: self.from_chat,
             created_at: self.created_at,
             updated_at: self.updated_at,
         })
@@ -85,7 +88,7 @@ pub const CAPABILITY: &str = "Boots has persistent memory across chats with this
 pub fn definition() -> crate::connectors::tools::ToolDefinition {
     crate::connectors::tools::fn_def(
         TOOL,
-        "Remember a specific user-provided fact for this bot across chats. Do not call for a question about capabilities, a recall request, or a timed reminder.",
+        "Call once per independently editable fact. Remember a specific user-provided fact for this bot across chats. Do not call for a question about capabilities, a recall request, or a timed reminder.",
         serde_json::json!({
             "type":"object","additionalProperties":false,"required":["content"],
             "properties":{
@@ -214,8 +217,6 @@ struct ExtractedFact {
 struct ExtractionPayload {
     #[serde(default)]
     add: Vec<ExtractedFact>,
-    #[serde(default)]
-    remove: Vec<usize>,
 }
 
 fn should_skip_extraction(user_text: &str) -> bool {
@@ -309,12 +310,12 @@ async fn run_memory_extract(
     };
 
     let system = "You maintain durable long-term memory for an AI assistant. \
-Return ONLY valid JSON: {\"add\":[{\"content\":\"...\",\"category\":\"preference|fact|project|instruction\"}],\"remove\":[1]}. \
+Return ONLY valid JSON: {\"add\":[{\"content\":\"...\",\"category\":\"preference|fact|project|instruction\"}]}. \
 Only add durable, useful facts explicitly stated by the user (name, role, preferences, ongoing projects, tech stack, recurring goals, explicit 'remember that' notes). \
-Write concise single-sentence facts in the user's language. \
+Use a separate entry for each independently editable fact. Never combine unrelated details. Write concise single-sentence facts in the user's language. \
 Do NOT save greetings, one-off questions, transient requests, secrets/tokens, or assistant guesses. \
-Do NOT duplicate existing memories. Only put 1-based numbers in \"remove\" when a new user statement directly contradicts or replaces an existing memory. \
-If nothing should change, return {\"add\":[],\"remove\":[]}.";
+Do NOT duplicate or replace existing memories. Report only additions. \
+If nothing should change, return {\"add\":[]}.";
 
     let user_clipped = truncate_chars(user_msg.trim(), 1500);
     let assistant_clipped = truncate_chars(assistant_msg.trim(), 800);
@@ -345,35 +346,14 @@ If nothing should change, return {\"add\":[],\"remove\":[]}.";
         return Ok(());
     };
 
-    if payload.add.is_empty() && payload.remove.is_empty() {
+    if payload.add.is_empty() {
         return Ok(());
     }
 
-    let mut removed = 0usize;
-    let mut removed_indices = HashSet::new();
-    for idx in payload.remove {
-        if idx == 0 || !removed_indices.insert(idx) {
-            continue;
-        }
-        if let Some((mem_id, _, _)) = existing.get(idx - 1) {
-            let res =
-                sqlx::query("DELETE FROM memories WHERE id = ? AND principal_id = ? AND bot_id=?")
-                    .bind(mem_id.as_slice())
-                    .bind(principal_id)
-                    .bind(bot_id)
-                    .execute(pool)
-                    .await?;
-            if res.rows_affected() > 0 {
-                removed += 1;
-            }
-        }
-    }
-
+    // Extraction is append-only, even for legacy responses with removal indices.
     let mut seen_lower: HashSet<String> = existing
         .iter()
-        .enumerate()
-        .filter(|(i, _)| !removed_indices.contains(&(i + 1)))
-        .map(|(_, (_, _, c))| c.trim().to_lowercase())
+        .map(|(_, _, c)| c.trim().to_lowercase())
         .collect();
 
     let embed_model = state
@@ -429,8 +409,8 @@ If nothing should change, return {\"add\":[],\"remove\":[]}.";
         added += 1;
     }
 
-    if added > 0 || removed > 0 {
-        info!(added, removed, %extract_model, "updated bot memories");
+    if added > 0 {
+        info!(added, %extract_model, "updated bot memories");
     }
     Ok(())
 }
@@ -602,7 +582,7 @@ pub async fn list_memories(
         Some(bid) => {
             sqlx::query_as(
                 r#"
-                SELECT id, bot_id, content, category,
+                SELECT id, bot_id, content, category, source_session_id IS NOT NULL AS from_chat,
                        COALESCE(length(embedding), 0) > 0 AS has_embedding, created_at, updated_at
                 FROM memories
                 WHERE EXISTS (
@@ -621,7 +601,7 @@ pub async fn list_memories(
         None => {
             sqlx::query_as(
                 r#"
-                SELECT id, bot_id, content, category,
+                SELECT id, bot_id, content, category, source_session_id IS NOT NULL AS from_chat,
                        COALESCE(length(embedding), 0) > 0 AS has_embedding, created_at, updated_at
                 FROM memories
                 WHERE principal_id = ?
@@ -673,6 +653,7 @@ pub async fn create_memory(
         content: trimmed,
         category: category.to_string(),
         has_embedding: false,
+        from_chat: false,
         created_at: now,
         updated_at: now,
     })
@@ -749,12 +730,11 @@ mod tests {
         let p = parse_extraction_payload(fenced).unwrap();
         assert_eq!(p.add.len(), 1);
         assert_eq!(p.add[0].content, "Lives in Prague");
-        assert_eq!(p.remove, vec![2]);
 
         let noisy = "Sure! {\"add\":[],\"remove\":[]}";
         let empty = parse_extraction_payload(noisy).unwrap();
         assert!(empty.add.is_empty());
-        assert!(empty.remove.is_empty());
+        assert!(parse_extraction_payload(r#"{"remove":[1]}"#).unwrap().add.is_empty());
     }
 
     #[test]

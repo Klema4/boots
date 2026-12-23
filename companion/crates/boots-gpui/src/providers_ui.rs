@@ -292,7 +292,7 @@ impl BootsApp {
                     )
                     .child(
                         div()
-                            .truncate()
+                            .when(!matches!(status, Some(Status::Failed(_))), |el| el.truncate())
                             .text_size(px(theme::CAPTION))
                             .line_height(px(18.))
                             .text_color(theme::text_secondary())

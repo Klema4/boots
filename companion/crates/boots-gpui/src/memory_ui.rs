@@ -17,6 +17,7 @@ pub(crate) struct MemoryUi {
     failed: bool,
     busy: bool,
     confirm: Option<String>,
+    editing: Option<MemoryView>,
     generation: u64,
     request: u64,
 }
@@ -120,6 +121,7 @@ impl BootsApp {
         }
         let bot = self.memory.bot.clone();
         let generation = self.memory.generation;
+        let editing = self.memory.editing.clone();
         self.memory.busy = true;
         self.memory.confirm = None;
         cx.notify();
@@ -129,6 +131,8 @@ impl BootsApp {
             let result = runtime::run(async move {
                 if let Some(id) = target {
                     client.delete_memory(&id).await?;
+                } else if let Some(item) = editing {
+                    client.edit_memory(&item.id, &item.content, &text).await?;
                 } else {
                     client
                         .create_memory(&CreateMemoryRequest {
@@ -147,9 +151,14 @@ impl BootsApp {
                 }
                 app.memory.busy = false;
                 if result.is_err() {
-                    app.show_toast("Couldn’t update memory. Try again.", cx);
+                    if app.memory.editing.is_some() {
+                        app.show_toast("Save failed. Cancel and refresh to check for changes.", cx);
+                    } else {
+                        app.show_toast("Couldn’t update memory. Try again.", cx);
+                    }
                 } else {
                     if delete.is_none() {
+                        app.memory.editing = None;
                         app.new_memory_field.update(cx, |f, cx| {
                             if f.text().trim() == content {
                                 f.clear(cx)
@@ -191,6 +200,7 @@ impl BootsApp {
         };
         let rows = items.iter().map(|item| {
             let id = item.id.clone();
+            let edit_item = (*item).clone();
             let confirm = m.confirm.as_ref() == Some(&id);
             let scope = if item.bot_id.is_none() {
                 "All bots"
@@ -216,12 +226,33 @@ impl BootsApp {
                                 .text_size(px(12.))
                                 .text_color(theme::text_secondary())
                                 .child(format!(
-                                    "{scope} · {} · {}",
+                                    "{scope} · {} · {}{}",
                                     category(item),
-                                    date.format("%d %b %Y")
+                                    date.format("%d %b %Y"),
+                                    if item.from_chat { " · From chat" } else { "" }
                                 )),
                         )
-                        .when(owned && !m.busy, |el| {
+                        .when(owned && !m.busy && m.editing.is_none(), |el| {
+                            el.child(compact_button(
+                                format!("edit-{id}"),
+                                "Edit",
+                                None,
+                                true,
+                                cx.listener(move |app, _, _, cx| {
+                                    if !app.new_memory_field.read(cx).text().is_empty() {
+                                        app.show_toast("Save or clear your draft first.", cx);
+                                        return;
+                                    }
+                                    app.memory.confirm = None;
+                                    app.memory.editing = Some(edit_item.clone());
+                                    app.new_memory_field.update(cx, |f, cx| {
+                                        f.set_content(edit_item.content.clone(), cx)
+                                    });
+                                    cx.notify();
+                                }),
+                            ))
+                        })
+                        .when(owned && !m.busy && m.editing.is_none(), |el| {
                             el.child(
                                 div()
                                     .id(format!("forget-{id}"))
@@ -394,9 +425,26 @@ impl BootsApp {
                             .min_w(px(0.))
                             .child(self.new_memory_field.clone()),
                     )
+                    .when(m.editing.is_some(), |el| {
+                        el.child(compact_button(
+                            "memory-cancel",
+                            "Cancel",
+                            None,
+                            !m.busy,
+                            cx.listener(|app, _, _, cx| {
+                                app.memory.editing = None;
+                                app.new_memory_field.update(cx, |f, cx| f.clear(cx));
+                                cx.notify();
+                            }),
+                        ))
+                    })
                     .child(compact_button(
                         "memory-add",
-                        "Add",
+                        match &m.editing {
+                            Some(item) if item.bot_id.is_none() => "Save for all bots",
+                            Some(_) => "Save",
+                            None => "Add",
+                        },
                         Some(accent),
                         !m.busy,
                         cx.listener(|app, _, _, cx| app.change_memory(None, cx)),
@@ -436,6 +484,7 @@ mod tests {
             content: "Mám rád češtinu".into(),
             category: "preference".into(),
             has_embedding: false,
+            from_chat: false,
             created_at: 1,
             updated_at: 1,
         };
