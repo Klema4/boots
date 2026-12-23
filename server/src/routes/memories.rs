@@ -47,7 +47,7 @@ async fn list(
 
     match memory::list_memories(
         &state.pool,
-        entity_id_bytes(&principal).as_slice(),
+        principal.as_bytes(),
         bot_bytes.as_ref().map(|b| b.as_slice()),
     )
     .await
@@ -78,31 +78,32 @@ async fn create(
     if trimmed.is_empty() {
         return api_err(StatusCode::BAD_REQUEST, "memory content cannot be empty");
     }
-    let bot_bytes = match body.bot_id.as_deref().filter(|s| !s.trim().is_empty()) {
-        Some(bid) => match parse_entity_id(bid) {
-            Ok(id) => {
-                let exists: Option<i64> = sqlx::query_scalar(
-                    "SELECT 1 FROM bots WHERE id = ? AND owner_principal_id = ? AND archived_at IS NULL",
-                )
-                .bind(entity_id_bytes(&id).as_slice())
-                .bind(entity_id_bytes(&principal).as_slice())
-                .fetch_optional(&state.pool)
-                .await
-                .unwrap_or(None);
-                if exists.is_none() {
-                    return api_err(StatusCode::NOT_FOUND, "bot not found");
-                }
-                Some(entity_id_bytes(&id))
-            }
-            Err(_) => return api_err(StatusCode::BAD_REQUEST, "invalid bot id"),
-        },
-        None => None,
+    let mut owner = principal.as_bytes().to_vec();
+    let bot_bytes = if let Some(bid) = body.bot_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        let Ok(bot) = parse_entity_id(bid) else {
+            return api_err(StatusCode::BAD_REQUEST, "invalid bot id");
+        };
+        owner = match sqlx::query_scalar(
+            "SELECT owner FROM bot_scope JOIN bot_access USING(bot) WHERE bot=? AND viewer=?",
+        )
+        .bind(bot.as_bytes().as_slice())
+        .bind(&owner)
+        .fetch_optional(&state.pool)
+        .await
+        {
+            Ok(Some(owner)) => owner,
+            Ok(None) => return api_err(StatusCode::NOT_FOUND, "bot not found"),
+            Err(_) => return api_err(StatusCode::INTERNAL_SERVER_ERROR, "database error"),
+        };
+        Some(entity_id_bytes(&bot))
+    } else {
+        None
     };
     let category = normalize_category(body.category.as_deref());
 
     match memory::create_memory(
         &state.pool,
-        entity_id_bytes(&principal).as_slice(),
+        &owner,
         bot_bytes.as_ref().map(|b| b.as_slice()),
         trimmed,
         category,

@@ -218,6 +218,9 @@ async fn put_google_oauth(
     _auth: AuthPrincipal,
     Json(body): Json<SaveGoogleOAuthBody>,
 ) -> Response {
+    if let Err(status) = super::members::admin(&state.pool, &_auth).await {
+        return status.into_response();
+    }
     let cid = body.client_id.trim();
     let sec = body.client_secret.trim();
     if cid.is_empty() || sec.is_empty() {
@@ -236,6 +239,9 @@ async fn put_google_oauth(
 }
 
 async fn delete_google_oauth(State(state): State<AppState>, _auth: AuthPrincipal) -> Response {
+    if let Err(status) = super::members::admin(&state.pool, &_auth).await {
+        return status.into_response();
+    }
     if let Err(e) = sqlx::query("DELETE FROM server_settings WHERE key = ?")
         .bind(GOOGLE_OAUTH_SETTING_KEY)
         .execute(&state.pool)
@@ -1035,6 +1041,9 @@ async fn start_oauth(
     let (client_id, client_secret) = match (provided_id, provided_secret) {
         (Some(cid), Some(sec)) => {
             if is_google_provider(&provider) && body.save_shared {
+                if let Err(status) = super::members::admin(&state.pool, &auth).await {
+                    return status.into_response();
+                }
                 if let Err(e) = save_shared_google_oauth(&state, cid, sec).await {
                     tracing::warn!(%e, "failed to persist shared Google OAuth credentials");
                 }
@@ -1422,7 +1431,8 @@ mod tests {
             google_oauth_client_secret: env_sec.map(str::to_string),
             openrouter_api_key: None,
             default_chat_model: "openai/gpt-4o-mini".into(),
-            pairing_auto_approve: true,
+            allow_registration: true,
+            join_password: None,
             public_url: None,
             setup_complete: false,
         };

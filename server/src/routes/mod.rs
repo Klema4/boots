@@ -1,8 +1,11 @@
 mod bots;
+mod desktop;
+pub(crate) mod live;
 mod connectors;
 mod memories;
 mod models;
-mod pairing;
+pub(crate) mod pairing;
+mod members;
 mod settings;
 mod sessions;
 mod stream;
@@ -14,8 +17,10 @@ use crate::state::AppState;
 
 pub fn api_v1() -> Router<AppState> {
     Router::new()
+        .route("/v1/live", get(live::upgrade))
         .route("/v1/info", get(info))
         .merge(pairing::routes())
+        .merge(members::routes())
         .merge(bots::routes())
         .merge(crate::routines::routes())
         .merge(connectors::routes())
@@ -41,3 +46,5 @@ async fn info() -> Json<InfoResponse> {
         version: env!("CARGO_PKG_VERSION"),
     })
 }
+#[cfg(test)]
+mod multiplayer;

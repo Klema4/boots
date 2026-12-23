@@ -286,9 +286,9 @@ async fn run_memory_extract(
         r#"
         SELECT id, category, content
         FROM memories
-        WHERE principal_id = ? AND (bot_id = ? OR bot_id IS NULL)
+        WHERE principal_id = ?1 AND (bot_id = ?2 OR (bot_id IS NULL AND EXISTS (SELECT 1 FROM bot_scope WHERE bot=?2 AND owner=?1 AND NOT shared)))
         ORDER BY updated_at DESC
-        LIMIT ?
+        LIMIT ?3
         "#,
     )
     .bind(principal_id)
@@ -356,11 +356,13 @@ If nothing should change, return {\"add\":[],\"remove\":[]}.";
             continue;
         }
         if let Some((mem_id, _, _)) = existing.get(idx - 1) {
-            let res = sqlx::query("DELETE FROM memories WHERE id = ? AND principal_id = ?")
-                .bind(mem_id.as_slice())
-                .bind(principal_id)
-                .execute(pool)
-                .await?;
+            let res =
+                sqlx::query("DELETE FROM memories WHERE id = ? AND principal_id = ? AND bot_id=?")
+                    .bind(mem_id.as_slice())
+                    .bind(principal_id)
+                    .bind(bot_id)
+                    .execute(pool)
+                    .await?;
             if res.rows_affected() > 0 {
                 removed += 1;
             }
@@ -553,7 +555,7 @@ pub async fn load_context_for_turn(
         r#"
         SELECT category, content, updated_at
         FROM memories
-        WHERE principal_id = ? AND (bot_id = ? OR bot_id IS NULL)
+        WHERE principal_id = ?1 AND (bot_id = ?2 OR (bot_id IS NULL AND EXISTS (SELECT 1 FROM bot_scope WHERE bot=?2 AND owner=?1 AND NOT shared)))
         ORDER BY updated_at DESC
         LIMIT 80
         "#,
@@ -603,7 +605,11 @@ pub async fn list_memories(
                 SELECT id, bot_id, content, category,
                        COALESCE(length(embedding), 0) > 0 AS has_embedding, created_at, updated_at
                 FROM memories
-                WHERE principal_id = ? AND (bot_id = ? OR bot_id IS NULL)
+                WHERE EXISTS (
+                    SELECT 1 FROM bot_scope JOIN bot_access USING(bot)
+                    WHERE viewer=?1 AND bot=?2 AND owner=memories.principal_id
+                      AND (memories.bot_id=bot OR (memories.bot_id IS NULL AND NOT shared))
+                )
                 ORDER BY updated_at DESC, rowid DESC
                 "#,
             )

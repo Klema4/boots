@@ -42,6 +42,7 @@ pub struct BoundTool {
 pub struct ChatScope {
     pub owner: Vec<u8>,
     pub bot: Vec<u8>,
+    pub routine_session: Option<uuid::Uuid>,
 }
 
 pub struct ActiveToolSet {

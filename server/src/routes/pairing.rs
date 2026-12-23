@@ -1,150 +1,132 @@
-use axum::{
-    Json, Router,
-    extract::State,
-    routing::post,
+use super::members::{admin, db};
+use crate::{
+    auth::{AuthPrincipal, issue_device_token},
+    ids::*,
+    state::AppState,
 };
-use chrono::{Duration, Utc};
+use axum::{Json, Router, extract::State, http::StatusCode as Status, routing::post};
 use rand::Rng;
-use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
-use uuid::Uuid;
-
-use crate::auth::issue_device_token;
-use crate::ids::{self, entity_id_bytes, entity_id_to_string, new_entity_id, now_unix, unix_to_rfc3339};
-use crate::state::AppState;
+use ring::digest::{SHA256, digest};
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/v1/pairing/request", post(pairing_request))
-        .route("/v1/pairing/complete", post(pairing_complete))
+        .route("/v1/pairing/request", post(register))
+        .route("/v1/pairing/complete", post(complete))
+        .route("/v1/invitations", post(invite))
 }
-
-#[derive(Serialize)]
-struct PairingRequestResponse {
-    request_id: String,
-    code: String,
-    expires_at: String,
+pub(crate) async fn issue(
+    pool: &sqlx::SqlitePool,
+    account: Option<&[u8]>,
+) -> sqlx::Result<(String, String)> {
+    let code = format!("{:032X}", rand::thread_rng().r#gen::<u128>());
+    let expires = now_unix() + if account.is_some() { 900 } else { 86400 };
+    sqlx::query("DELETE FROM invitations WHERE expires_at<=?")
+        .bind(now_unix())
+        .execute(pool)
+        .await?;
+    sqlx::query("INSERT INTO invitations VALUES(?,?,?)")
+        .bind(digest(&SHA256, code.as_bytes()).as_ref())
+        .bind(account)
+        .bind(expires)
+        .execute(pool)
+        .await?;
+    Ok((code, unix_to_rfc3339(expires)))
 }
-
 #[derive(Deserialize)]
-struct PairingCompleteBody {
+struct Invitation {
+    device: bool,
+}
+async fn invite(
+    State(s): State<AppState>,
+    a: AuthPrincipal,
+    Json(body): Json<Invitation>,
+) -> Result<Json<Value>, Status> {
+    let id = parse_entity_id(&a.principal_id).map_err(|_| Status::UNAUTHORIZED)?;
+    if !body.device {
+        admin(&s.pool, &a).await?;
+    }
+    let (code, expires_at) = issue(&s.pool, body.device.then_some(id.as_bytes().as_slice()))
+        .await
+        .map_err(db)?;
+    Ok(Json(json!({ "code":code,"expires_at":expires_at })))
+}
+#[derive(Deserialize, Default)]
+struct Registration {
+    #[serde(default)]
+    password: String,
+}
+async fn register(
+    State(s): State<AppState>,
+    body: Option<Json<Registration>>,
+) -> Result<Json<Value>, Status> {
+    if !s.config.allow_registration {
+        return Err(Status::FORBIDDEN);
+    }
+    if let Some(expected) = &s.config.join_password {
+        let given = body.map(|b| b.0.password).unwrap_or_default();
+        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, s.config.jwt_secret.as_bytes());
+        if expected.len() < 16
+            || ring::hmac::verify(
+                &key,
+                given.as_bytes(),
+                ring::hmac::sign(&key, expected.as_bytes()).as_ref(),
+            )
+            .is_err()
+        {
+            return Err(Status::FORBIDDEN);
+        }
+    }
+    let (code, expires_at) = issue(&s.pool, None).await.map_err(db)?;
+    Ok(Json(
+        json!({"request_id":new_entity_id().to_string(),"code":code,"expires_at":expires_at}),
+    ))
+}
+#[derive(Deserialize)]
+struct Complete {
     code: String,
 }
-
-#[derive(Serialize)]
-struct PairingCompleteResponse {
-    device_token: String,
-    principal_id: String,
-}
-
-async fn pairing_request(
-    State(state): State<AppState>,
-) -> Result<Json<PairingRequestResponse>, axum::http::StatusCode> {
-    let principal_id = new_entity_id();
-    let request_id = new_entity_id();
-    let code: String = rand::thread_rng()
-        .sample_iter(&rand::distributions::Alphanumeric)
-        .take(6)
-        .map(char::from)
-        .collect::<String>()
-        .to_uppercase();
-
-    let now_ts = now_unix();
-    let expires_at = now_ts + Duration::minutes(15).num_seconds();
-
-    let approved = i64::from(state.config.pairing_auto_approve);
-
-    sqlx::query(
-        r#"
-        INSERT INTO principals (id, display_name, created_at)
-        VALUES (?, 'Paired device', ?)
-        "#,
+async fn complete(
+    State(s): State<AppState>,
+    Json(body): Json<Complete>,
+) -> Result<Json<Value>, Status> {
+    let mut tx = s.pool.begin().await.map_err(db)?;
+    let existing = sqlx::query_scalar::<_, Option<Vec<u8>>>(
+        "DELETE FROM invitations WHERE digest=? AND expires_at>? RETURNING principal_id",
     )
-    .bind(entity_id_bytes(&principal_id).as_slice())
-    .bind(now_ts)
-    .execute(&state.pool)
-    .await
-    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    sqlx::query(
-        r#"
-        INSERT INTO pairing_requests (id, code, principal_id, expires_at, approved, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-        "#,
-    )
-    .bind(entity_id_bytes(&request_id).as_slice())
-    .bind(&code)
-    .bind(entity_id_bytes(&principal_id).as_slice())
-    .bind(expires_at)
-    .bind(approved)
-    .bind(now_ts)
-    .execute(&state.pool)
-    .await
-    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    seed_bot_for_principal(&state.pool, &principal_id)
-        .await
-        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    Ok(Json(PairingRequestResponse {
-        request_id: request_id.to_string(),
-        code,
-        expires_at: unix_to_rfc3339(expires_at),
-    }))
-}
-
-async fn pairing_complete(
-    State(state): State<AppState>,
-    Json(body): Json<PairingCompleteBody>,
-) -> Result<Json<PairingCompleteResponse>, axum::http::StatusCode> {
-    let row = sqlx::query_as::<_, (Vec<u8>, i64, i64)>(
-        r#"
-        SELECT principal_id, expires_at, approved
-        FROM pairing_requests
-        WHERE code = ?
-        "#,
-    )
-    .bind(body.code.to_uppercase())
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
-    .ok_or(axum::http::StatusCode::NOT_FOUND)?;
-
-    let (principal_bytes, expires_at, approved) = row;
-
-    if now_unix() > expires_at {
-        return Err(axum::http::StatusCode::GONE);
-    }
-
-    if approved == 0 {
-        return Err(axum::http::StatusCode::FORBIDDEN);
-    }
-
-    let principal_id =
-        entity_id_to_string(&principal_bytes).map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    let token = issue_device_token(&state, &principal_id)
-        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    Ok(Json(PairingCompleteResponse {
-        device_token: token,
-        principal_id,
-    }))
-}
-
-async fn seed_bot_for_principal(pool: &SqlitePool, principal_id: &Uuid) -> sqlx::Result<()> {
-    let bot_id = new_entity_id();
-  sqlx::query(
-        r#"
-        INSERT INTO bots (id, owner_principal_id, name, slug, instructions, default_model, accent_color, created_at)
-        VALUES (?, ?, 'Boots', 'default', ?, 'openai/gpt-4o-mini', '#3b82f6', ?)
-        "#,
-    )
-    .bind(entity_id_bytes(&bot_id).as_slice())
-    .bind(entity_id_bytes(principal_id).as_slice())
-    .bind("You are Boots, a helpful assistant.")
+    .bind(digest(&SHA256, body.code.trim().to_ascii_uppercase().as_bytes()).as_ref())
     .bind(now_unix())
-    .execute(pool)
-    .await?;
-    Ok(())
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?
+    .ok_or(Status::UNAUTHORIZED)?;
+    let new_account = existing.is_none();
+    let principal_id =
+        if let Some(id) = existing {
+            entity_id_to_string(&id).map_err(|_| Status::INTERNAL_SERVER_ERROR)?
+        } else {
+            let id = new_entity_id();
+            sqlx::query("INSERT INTO principals(id,display_name,created_at) VALUES(?,'Member',?)")
+                .bind(id.as_bytes().as_slice())
+                .bind(now_unix())
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+            sqlx::query(
+            "INSERT INTO bots(id,owner_principal_id,name,slug,instructions,accent_color,created_at)
+             VALUES(?,?,'Boots','default','You are Boots, a helpful assistant.','#3b82f6',?)"
+        ).bind(new_entity_id().as_bytes().as_slice())
+            .bind(id.as_bytes().as_slice()).bind(now_unix())
+            .execute(&mut *tx).await.map_err(db)?;
+            id.to_string()
+        };
+    let token = issue_device_token(&s, &principal_id).map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
+    tx.commit().await.map_err(db)?;
+    if new_account {
+        s.notify_all(boots_stream::LiveEvent::Members);
+    }
+    Ok(Json(
+        json!({"device_token":token,"principal_id":principal_id}),
+    ))
 }

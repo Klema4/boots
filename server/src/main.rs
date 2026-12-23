@@ -1,7 +1,9 @@
+mod bot_messages;
 mod auth;
 mod config;
 mod connectors;
 mod db;
+mod desktop;
 mod ids;
 mod memory;
 mod model_settings;
@@ -23,7 +25,7 @@ use tower_http::trace::TraceLayer;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::config::Config;
-use crate::model_settings::{load_global, save_global, GlobalModelSettings};
+use crate::model_settings::{load_global, save_global};
 use crate::models::ModelRegistry;
 use crate::state::AppState;
 
@@ -38,6 +40,11 @@ struct Cli {
 enum Commands {
     /// Run the HTTP API (default)
     Serve,
+    /// List account IDs, or issue a one-time sign-in code for an account.
+    Accounts {
+        #[arg(long)]
+        device_code: Option<String>,
+    },
     /// Interactive first-run setup (TUI)
     Setup {
         /// Path to secrets.env
@@ -82,6 +89,31 @@ async fn main() -> anyhow::Result<()> {
             opts.admin_email = admin_email;
             setup::run_setup(opts).await
         }
+        Commands::Accounts { device_code } => {
+            setup::ensure_config_loaded();
+            let pool = db::init_pool(&Config::from_env()?).await?;
+            db::run_migrations(&pool).await?;
+            let users = sqlx::query_as::<_, (Vec<u8>, String, bool)>(
+                "SELECT id, coalesce(display_name,'Member'), is_admin FROM principals
+                 WHERE id<>X'A0000000000070008000000000000001' ORDER BY created_at",
+            )
+            .fetch_all(&pool)
+            .await?;
+            for (id, name, admin) in users {
+                let uid = ids::entity_id_to_string(&id)?;
+                if let Some(target) = &device_code {
+                    if target == &uid {
+                        let (code, expires) = routes::pairing::issue(&pool, Some(&id)).await?;
+                        println!("One-time device code for {uid} (expires {expires}): {code}");
+                        return Ok(());
+                    }
+                } else {
+                    println!("{uid}  {}  {name}", if admin { "admin" } else { "member" });
+                }
+            }
+            anyhow::ensure!(device_code.is_none(), "Unknown account");
+            Ok(())
+        }
         Commands::Serve => serve().await,
     }
 }
@@ -98,6 +130,10 @@ async fn serve() -> anyhow::Result<()> {
         .init();
 
     let config = Config::from_env()?;
+    anyhow::ensure!(
+        config.jwt_secret.len() >= 32,
+        "Run setup or set BOOTS_JWT_SECRET to a random secret of at least 32 bytes"
+    );
     let listen = config.listen.clone();
     let pool = db::init_pool(&config).await?;
     db::run_migrations(&pool).await?;

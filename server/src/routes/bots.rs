@@ -14,6 +14,7 @@ use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/v1/bots/{bot_id}/permanent", axum::routing::delete(delete_bot))
         .route("/v1/bots", get(list_bots).post(create_bot))
         .route(
             "/v1/bots/{bot_id}",
@@ -26,6 +27,9 @@ struct BotRow {
     id: String,
     name: String,
     slug: Option<String>,
+    owned: bool,
+    shared: bool,
+    is_global: bool,
     last_reply_preview: Option<String>,
     instructions: String,
     /// Legacy alias for `chat_model`.
@@ -98,7 +102,7 @@ fn normalize_optional_field(raw: &str) -> Option<String> {
 // Find only the newest assistant row per session via (session_id, seq).
 // The autoincrement message id orders replies across chats even within one second.
 const BOT_SELECT: &str = r#"
-    SELECT id, name, slug, instructions, default_model, chat_model, sub_agent_model,
+    SELECT id, name, slug, owner_principal_id=?1 AS owned, is_global, (SELECT shared FROM bot_scope WHERE bot=bots.id) AS shared, CASE WHEN owner_principal_id=?1 THEN instructions ELSE '' END AS instructions, default_model, chat_model, sub_agent_model,
            role_overrides_json, accent_color, avatar_shape,
            (SELECT substr(content, 1, 256) FROM messages WHERE id = (
                SELECT MAX((
@@ -108,10 +112,10 @@ const BOT_SELECT: &str = r#"
                    ORDER BY m.seq DESC LIMIT 1
                ))
                FROM sessions s
-               WHERE s.bot_id = bots.id AND s.principal_id = bots.owner_principal_id
+               WHERE s.bot_id = bots.id
            )) AS last_reply_preview
     FROM bots
-    WHERE owner_principal_id = ? AND archived_at IS NULL
+    WHERE id IN (SELECT bot FROM bot_access WHERE viewer = ?1)
 "#;
 
 async fn list_bots(
@@ -212,6 +216,7 @@ async fn create_bot(
         .execute(&mut *tx).await.map_err(err)?;
     tx.commit().await.map_err(err)?;
 
+    state.notify_users(vec![principal], boots_stream::LiveEvent::Bots);
     fetch_bot(&state, &auth, &id.to_string()).await
 }
 
@@ -311,6 +316,7 @@ async fn update_bot(
             .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
     }
 
+    state.notify_bot(bot, boots_stream::LiveEvent::Bots).await;
     fetch_bot(&state, &auth, &bot_id).await
 }
 
@@ -336,6 +342,33 @@ async fn archive_bot(
     if res.rows_affected() == 0 {
         return Err(axum::http::StatusCode::NOT_FOUND);
     }
+    state.notify_bot(bot, boots_stream::LiveEvent::Bots).await;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+async fn delete_bot(
+    State(state): State<AppState>,
+    auth: AuthPrincipal,
+    Path(bot_id): Path<String>,
+) -> Result<axum::http::StatusCode, axum::http::StatusCode> {
+    let principal = parse_entity_id(&auth.principal_id)
+        .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
+    let bot = parse_entity_id(&bot_id).map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
+
+    let res = sqlx::query(
+        "DELETE FROM bots WHERE id = ? AND owner_principal_id = ? AND archived_at IS NULL",
+    )
+    .bind(entity_id_bytes(&bot).as_slice())
+    .bind(entity_id_bytes(&principal).as_slice())
+    .execute(&state.pool)
+    .await
+    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if res.rows_affected() == 0 {
+        return Err(axum::http::StatusCode::NOT_FOUND);
+    }
+    // The membership rows have already cascaded away.
+    state.notify_all(boots_stream::LiveEvent::Bots);
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -348,7 +381,7 @@ async fn fetch_bot(
         .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
     let bot = parse_entity_id(bot_id).map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
 
-    let row = sqlx::query_as::<_, BotDbRow>(&format!("{BOT_SELECT} AND id = ?"))
+    let row = sqlx::query_as::<_, BotDbRow>(&format!("{BOT_SELECT} AND id = ?2"))
         .bind(entity_id_bytes(&principal).as_slice())
         .bind(entity_id_bytes(&bot).as_slice())
         .fetch_optional(&state.pool)
@@ -371,6 +404,9 @@ struct BotDbRow {
     id: Vec<u8>,
     name: String,
     slug: Option<String>,
+    owned: bool,
+    shared: bool,
+    is_global: bool,
     last_reply_preview: Option<String>,
     instructions: String,
     default_model: Option<String>,
@@ -390,6 +426,9 @@ impl BotDbRow {
             .and_then(|j| serde_json::from_str::<HashMap<String, String>>(j).ok());
         Ok(BotRow {
             id,
+            owned: self.owned,
+            shared: self.shared,
+            is_global: self.is_global,
             name: self.name,
             slug: self.slug,
             instructions: self.instructions,
@@ -472,5 +511,49 @@ async fn new_bot_starts_with_one_persisted_question() -> anyhow::Result<()> {
     assert!(q.multiple && q.question.contains("Max"));
     assert_eq!(&q.question, content);
     assert_eq!(bot.last_reply_preview.as_ref(), Some(content));
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_owner_can_remove_bot_and_only_delete_erases_chats() -> anyhow::Result<()> {
+    use axum::http::StatusCode;
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await?;
+    crate::db::run_migrations(&pool).await?;
+    let owner = new_entity_id();
+    sqlx::query("INSERT INTO principals (id, created_at) VALUES (?, 1)")
+        .bind(owner.as_bytes().as_slice())
+        .execute(&pool)
+        .await?;
+    let state = AppState::new(
+        pool.clone(),
+        crate::config::Config::from_env()?,
+        crate::models::ModelRegistry::load(None)?,
+        Default::default(),
+    );
+    let auth = || AuthPrincipal { principal_id: owner.to_string() };
+    for permanent in [false, true] {
+        let Json(bot) = create_bot(
+            State(state.clone()),
+            auth(),
+            Json(serde_json::from_str(r#"{"name":"Test"}"#)?),
+        ).await.unwrap();
+        let target = || Path(bot.id.clone());
+        let other = || AuthPrincipal { principal_id: new_entity_id().to_string() };
+        assert_eq!(delete_bot(State(state.clone()), other(), target()).await, Err(StatusCode::NOT_FOUND));
+        assert_eq!(archive_bot(State(state.clone()), other(), target()).await, Err(StatusCode::NOT_FOUND));
+        let result = if permanent {
+            delete_bot(State(state.clone()), auth(), target()).await
+        } else {
+            archive_bot(State(state.clone()), auth(), target()).await
+        };
+        assert_eq!(result, Ok(StatusCode::NO_CONTENT));
+        let id = parse_entity_id(&bot.id)?;
+        let counts: (i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM bots WHERE id=?1 AND archived_at IS NOT NULL),
+                    (SELECT count(*) FROM sessions WHERE bot_id=?1),
+                    (SELECT count(*) FROM messages JOIN sessions ON sessions.id=messages.session_id WHERE bot_id=?1)"
+        ).bind(id.as_bytes().as_slice()).fetch_one(&pool).await?;
+        assert_eq!(counts, if permanent { (0,0,0) } else { (1,1,1) });
+    }
     Ok(())
 }

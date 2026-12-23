@@ -23,7 +23,7 @@ use crate::state::AppState;
 
 const MAX_IMAGES_PER_MESSAGE: usize = 4;
 const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
-const MAX_MESSAGE_BODY_BYTES: usize = 28 * 1024 * 1024;
+pub(super) const MAX_MESSAGE_BODY_BYTES: usize = 28 * 1024 * 1024;
 const PLACEHOLDER_IMAGE_TEXT: &str = "[Image]";
 const FORMATTING_MINI_PROMPT: &str = "Formatting rules: Write primarily in plain text. \
 The chat UI only renders plain paragraphs, simple '-' list items, sparing **bold**, inline `code`, and fenced ``` code blocks. \
@@ -34,6 +34,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/sessions", get(list_sessions).post(create_session))
         .route("/v1/sessions/{session_id}", delete(delete_session))
+        .route("/v1/sessions/{session_id}/desktop", get(super::desktop::upgrade))
         .route(
             "/v1/sessions/{session_id}/messages",
             get(list_messages)
@@ -72,7 +73,14 @@ struct MessageImage {
 
 #[derive(Serialize)]
 struct MessageRow {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tool_results: Vec<boots_stream::ToolResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    routine: Option<boots_stream::RoutineTrigger>,
+    author: Option<String>,
+    author_id: Option<String>,
     question: Option<boots_stream::Question>,
+    bot_exchange: Option<boots_stream::BotExchange>,
     seq: i64,
     role: String,
     content: String,
@@ -106,8 +114,6 @@ struct CreateSessionBody {
     bot_id: String,
     #[serde(default)]
     message: Option<String>,
-    #[serde(default)]
-    model: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -117,7 +123,7 @@ struct CreateSessionResponse {
 }
 
 #[derive(Deserialize)]
-struct PostMessageBody {
+pub(super) struct PostMessageBody {
     timezone: Option<String>,
     continuation_token: String,
     #[serde(default)]
@@ -186,9 +192,8 @@ async fn list_sessions(
                 r#"
                 SELECT id, bot_id, title, message_count, continuation_token, last_message_at, created_at
                 FROM sessions
-                WHERE principal_id = ? AND bot_id = ?
+                WHERE bot_id IN (SELECT bot FROM bot_access WHERE viewer=?) AND bot_id = ?
                 ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC
-                LIMIT 50
                 "#,
             )
             .bind(entity_id_bytes(&principal).as_slice())
@@ -201,7 +206,7 @@ async fn list_sessions(
                 r#"
                 SELECT id, bot_id, title, message_count, continuation_token, last_message_at, created_at
                 FROM sessions
-                WHERE principal_id = ?
+                WHERE bot_id IN (SELECT bot FROM bot_access WHERE viewer=?)
                 ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC
                 LIMIT 50
                 "#,
@@ -244,7 +249,7 @@ async fn list_messages(
     let session = parse_entity_id(&session_id).map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
 
     let token_bytes: Vec<u8> = sqlx::query_scalar(
-        "SELECT continuation_token FROM sessions WHERE id = ? AND principal_id = ?",
+        "SELECT continuation_token FROM sessions WHERE id = ? AND bot_id IN (SELECT bot FROM bot_access WHERE viewer=?)",
     )
     .bind(entity_id_bytes(&session).as_slice())
     .bind(entity_id_bytes(&principal).as_slice())
@@ -256,8 +261,27 @@ async fn list_messages(
     let continuation_token = entity_id_to_string(&token_bytes)
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let rows: Vec<(i64, String, String, Option<String>, Option<String>, i64, Option<String>)> = sqlx::query_as(
-        "SELECT seq, role, content, reactions_json, images_json, created_at, question_json FROM messages WHERE session_id = ? ORDER BY seq ASC",
+    #[derive(sqlx::FromRow)]
+    struct StoredMessage {
+        tool_results_json: Option<sqlx::types::Json<Vec<boots_stream::ToolResult>>>,
+        seq: i64,
+        role: String,
+        content: String,
+        reactions_json: Option<String>,
+        images_json: Option<String>,
+        created_at: i64,
+        question_json: Option<String>,
+        bot_exchange_json: Option<sqlx::types::Json<boots_stream::BotExchange>>,
+        routine_json: Option<sqlx::types::Json<boots_stream::RoutineTrigger>>,
+        author: Option<String>,
+        author_id: Option<Vec<u8>>,
+    }
+    let rows = sqlx::query_as::<_, StoredMessage>(
+        "SELECT m.seq, m.role, m.content, m.reactions_json, m.images_json, m.created_at,
+                m.question_json, m.tool_results_json, m.bot_exchange_json, m.routine_json, m.author AS author_id,
+                p.avatar || ' ' || COALESCE(p.display_name,'Member') || ' · ' || substr(hex(p.id),-6) AS author
+         FROM messages m LEFT JOIN principals p ON p.id=m.author
+         WHERE m.session_id = ? ORDER BY m.seq ASC",
     )
     .bind(entity_id_bytes(&session).as_slice())
     .fetch_all(&state.pool)
@@ -267,7 +291,20 @@ async fn list_messages(
     let messages = rows
         .into_iter()
         .map(
-            |(seq, role, content, reactions_json, images_json, created_at, question_json)| {
+            |StoredMessage {
+                tool_results_json,
+                seq,
+                role,
+                content,
+                reactions_json,
+                images_json,
+                created_at,
+                question_json,
+                bot_exchange_json,
+                routine_json,
+                author,
+                author_id,
+            }| {
                 let reactions = reactions_json
                     .as_deref()
                     .and_then(|j| serde_json::from_str::<Vec<String>>(j).ok())
@@ -277,7 +314,14 @@ async fn list_messages(
                     .and_then(|j| serde_json::from_str::<Vec<MessageImage>>(j).ok())
                     .unwrap_or_default();
                 MessageRow {
-                    question: question_json.as_deref().and_then(boots_stream::Question::parse),
+                    tool_results: tool_results_json.map(|value| value.0).unwrap_or_default(),
+                    bot_exchange: bot_exchange_json.map(|value| value.0),
+                    routine: routine_json.map(|value| value.0),
+                    author,
+                    author_id: author_id.and_then(|id| entity_id_to_string(&id).ok()),
+                    question: question_json
+                        .as_deref()
+                        .and_then(boots_stream::Question::parse),
                     seq,
                     role,
                     content,
@@ -305,16 +349,16 @@ async fn delete_session(
         .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
     let session = parse_entity_id(&session_id).map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
 
-    let res = sqlx::query("DELETE FROM sessions WHERE id = ? AND principal_id = ?")
-        .bind(entity_id_bytes(&session).as_slice())
-        .bind(entity_id_bytes(&principal).as_slice())
-        .execute(&state.pool)
-        .await
-        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if res.rows_affected() == 0 {
-        return Err(axum::http::StatusCode::NOT_FOUND);
-    }
+    let deleted = sqlx::query_scalar::<_, Uuid>(
+        "DELETE FROM sessions WHERE id = ? AND bot_id IN (SELECT bot FROM bot_scope WHERE owner=?) RETURNING bot_id",
+    )
+    .bind(entity_id_bytes(&session).as_slice())
+    .bind(entity_id_bytes(&principal).as_slice())
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(axum::http::StatusCode::NOT_FOUND)?;
+    state.chat_changed(deleted, session, true).await;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -332,17 +376,15 @@ async fn toggle_reaction(
         .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
     let session = parse_entity_id(&session_id).map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
 
-    let owns: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 FROM sessions WHERE id = ? AND principal_id = ?",
+    let visible: Option<Uuid> = sqlx::query_scalar(
+        "SELECT bot_id FROM sessions WHERE id = ? AND bot_id IN (SELECT bot FROM bot_access WHERE viewer=?)",
     )
     .bind(entity_id_bytes(&session).as_slice())
     .bind(entity_id_bytes(&principal).as_slice())
     .fetch_optional(&state.pool)
     .await
     .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-    if owns.is_none() {
-        return Err(axum::http::StatusCode::NOT_FOUND);
-    }
+    let bot = visible.ok_or(axum::http::StatusCode::NOT_FOUND)?;
 
     let current: Option<Option<String>> = sqlx::query_scalar(
         "SELECT reactions_json FROM messages WHERE session_id = ? AND seq = ?",
@@ -377,6 +419,7 @@ async fn toggle_reaction(
         .await
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    state.chat_changed(bot, session, false).await;
     Ok(Json(ToggleReactionResponse { seq, reactions }))
 }
 
@@ -393,14 +436,13 @@ async fn create_session(
     let continuation_token = new_opaque_token();
     let now_ts = now_unix();
 
-    let bot_exists: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 FROM bots WHERE id = ? AND owner_principal_id = ? AND archived_at IS NULL",
-    )
-    .bind(entity_id_bytes(&bot).as_slice())
-    .bind(entity_id_bytes(&principal).as_slice())
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+    let bot_exists: Option<i64> =
+        sqlx::query_scalar("SELECT 1 FROM bot_access WHERE bot=? AND viewer=?")
+            .bind(entity_id_bytes(&bot).as_slice())
+            .bind(entity_id_bytes(&principal).as_slice())
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
     if bot_exists.is_none() {
         return Err(axum::http::StatusCode::NOT_FOUND);
@@ -422,9 +464,12 @@ async fn create_session(
     .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
     if let Some(message) = body.message {
-        let _ = append_user_message(&state, &session_id, &body.model, &message, &[]).await;
+        append_user_message(&state, &session_id, &principal, &message, &[])
+            .await
+            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
     }
 
+    state.chat_changed(bot, session_id, false).await;
     Ok(Json(CreateSessionResponse {
         session_id: session_id.to_string(),
         continuation_token: continuation_token.to_string(),
@@ -437,16 +482,29 @@ async fn post_message(
     Path(session_id): Path<String>,
     Json(body): Json<PostMessageBody>,
 ) -> Result<axum::response::Response, axum::http::StatusCode> {
+    run_turn(state, auth, session_id, body, None).await
+}
+
+pub(super) async fn run_turn(
+    state: AppState,
+    auth: AuthPrincipal,
+    session_id: String,
+    body: PostMessageBody,
+    desktop: Option<crate::desktop::Desktop>,
+) -> Result<axum::response::Response, axum::http::StatusCode> {
     let principal = parse_entity_id(&auth.principal_id)
         .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
     let session = parse_entity_id(&session_id).map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
     let client_token = parse_token(&body.continuation_token)?;
 
-    let row = sqlx::query_as::<_, (Vec<u8>, Vec<u8>, Vec<u8>)>(
+    let turn = state
+        .begin_turn(session)
+        .ok_or(axum::http::StatusCode::CONFLICT)?;
+    let row = sqlx::query_as::<_, (Vec<u8>, Vec<u8>, Vec<u8>, bool, Vec<u8>)>(
         r#"
-        SELECT bot_id, continuation_token, id
-        FROM sessions
-        WHERE id = ? AND principal_id = ?
+        SELECT bot_id, continuation_token, id, shared, owner
+        FROM sessions JOIN bot_scope ON bot=bot_id
+        WHERE id = ? AND bot_id IN (SELECT bot FROM bot_access WHERE viewer=?)
         "#,
     )
     .bind(entity_id_bytes(&session).as_slice())
@@ -456,7 +514,12 @@ async fn post_message(
     .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
     .ok_or(axum::http::StatusCode::NOT_FOUND)?;
 
-    let (bot_bytes, stored_token_bytes, session_bytes) = row;
+    let (bot_bytes, stored_token_bytes, session_bytes, shared, owner) = row;
+    // Only the owner of a private bot may receive its full prompt and propose calls.
+    let local = desktop.is_some();
+    if local && (shared || owner != principal.as_bytes()) {
+        return Err(axum::http::StatusCode::FORBIDDEN);
+    }
     let bot_for_memory = bot_bytes.clone();
     let stored_token = Uuid::from_bytes(
         stored_token_bytes
@@ -479,24 +542,14 @@ async fn post_message(
         trimmed_message
     };
 
-    let seq = append_user_message(&state, &session, &body.model, stored_message, &images)
+    let seq = append_user_message(&state, &session, &principal, stored_message, &images)
         .await
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let model = if let Some(m) = body.model.as_deref() {
-        m.to_string()
-    } else if !images.is_empty() {
-        state
-            .role_model_for_bot(&bot_bytes, ModelRole::Vision)
-            .await
-            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
-    } else {
-        state
-            .chat_model_for_bot(&bot_bytes)
-            .await
-            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
-    };
-    let active_connectors = if images.is_empty() && is_chat_greeting(stored_message) {
+    let bot = Uuid::from_slice(&bot_bytes)
+        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+    state.chat_changed(bot, session, false).await;
+    let active_connectors = if shared || images.is_empty() && is_chat_greeting(stored_message) {
         Vec::new()
     } else {
         load_active_for_bot(
@@ -512,12 +565,21 @@ async fn post_message(
     } else {
         let mut tools = build_tool_set(&active_connectors);
         tools.chat = Some(crate::connectors::tools::ChatScope {
-            owner: principal.as_bytes().to_vec(),
+            owner: owner.clone(),
             bot: bot_bytes.clone(),
+            routine_session: (!shared).then_some(session),
         });
         tools.definitions.push(memory::definition());
         tools.definitions.push(crate::questions::definition());
-        crate::routines::attach(&mut tools, body.timezone.as_deref());
+        if !shared {
+            // The desktop client attaches this turn's images to every generation.
+            if (!local || images.is_empty())
+                && let Err(error) = crate::bot_messages::attach(&state.pool, &mut tools).await
+            {
+                tracing::warn!(%error, "could not list private bots");
+            }
+            crate::routines::attach(&mut tools, body.timezone.as_deref());
+        }
         Some(tools)
     };
     let connector_names: Vec<String> = active_connectors.iter().map(|c| c.label.clone()).collect();
@@ -528,7 +590,7 @@ async fn post_message(
 
     let (memories_block, summary_block, summary_up_to_seq) = memory::load_context_for_turn(
         &state.pool,
-        entity_id_bytes(&principal).as_slice(),
+        &owner,
         &session_bytes,
         &bot_bytes,
         stored_message,
@@ -547,74 +609,92 @@ async fn post_message(
     )
     .await?;
 
-    let (tx, rx) = tokio::sync::oneshot::channel::<(String, bool, Option<boots_stream::Question>)>();
+    let (tx, rx) = tokio::sync::oneshot::channel::<super::stream::TurnReply>();
     let (done_tx, done_rx) = tokio::sync::oneshot::channel();
     let pool = state.pool.clone();
     let sid = session_bytes.clone();
     let assistant_seq = seq + 1;
     let new_token = new_opaque_token();
     let memory_state = state.clone();
-    let principal_for_memory = entity_id_bytes(&principal);
+    let principal_for_memory = owner;
 
-    let token_stream = match Secrets::openrouter_key(&state.config) {
-        Some(api_key) => {
-            let client = Client::new();
-            match openrouter::stream_chat_with_tools(
-                client,
-                api_key,
-                model,
-                history,
-                tool_set,
-                state.pool.clone(),
-                state.config.clone(),
-            )
-            .await
-            {
-                Ok(s) => s,
-                Err(e) => {
-                    tracing::error!(%e, "openrouter failed, falling back to mock");
-                    openrouter::mock_stream(format!(
-                        "(OpenRouter error — mock reply) You said: {}",
-                        stored_message
-                    ))
+    let token_stream = if let Some(desktop) = desktop {
+        openrouter::stream_desktop(desktop, history, tool_set, state.clone())
+    } else {
+        let model = if let Some(m) = body.model.as_deref().filter(|_| !shared) {
+            m.to_string()
+        } else if !images.is_empty() {
+            state
+                .role_model_for_bot(&bot_bytes, ModelRole::Vision)
+                .await
+                .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
+        } else {
+            state
+                .chat_model_for_bot(&bot_bytes)
+                .await
+                .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
+        };
+        match Secrets::openrouter_key(&state.config) {
+            Some(api_key) => {
+                let client = Client::new();
+                match openrouter::stream_chat_with_tools(
+                    client,
+                    api_key,
+                    model,
+                    history,
+                    tool_set,
+                    state.clone(),
+                )
+                .await
+                {
+                    Ok(s) => s,
+                    Err(e) => {
+                        tracing::error!(%e, "openrouter failed, falling back to mock");
+                        openrouter::mock_stream(format!(
+                            "(OpenRouter error — mock reply) You said: {}",
+                            stored_message
+                        ))
+                    }
                 }
             }
-        }
-        None => {
-            let apps_hint = if connector_names.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    " (Connected apps: {} — set OPENROUTER_API_KEY for live tool calls)",
-                    connector_names.join(", ")
-                )
-            };
-            openrouter::mock_stream(format!(
-                "[mock stream] Boots received: {stored_message}{}{apps_hint}",
-                if images.is_empty() {
+            None => {
+                let apps_hint = if connector_names.is_empty() {
                     String::new()
                 } else {
-                    format!(" ({} image{})", images.len(), if images.len() == 1 { "" } else { "s" })
-                }
-            ))
+                    format!(
+                        " (Connected apps: {} — set OPENROUTER_API_KEY for live tool calls)",
+                        connector_names.join(", ")
+                    )
+                };
+                openrouter::mock_stream(format!(
+                    "[mock stream] Boots received: {stored_message}{}{apps_hint}",
+                    if images.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({} image{})", images.len(), if images.len() == 1 { "" } else { "s" })
+                    }
+                ))
+            }
         }
     };
 
     tokio::spawn(async move {
         let mut explicit_memory = false;
-        if let Ok((full, handled, question)) = rx.await {
-            explicit_memory = handled;
+        if let Ok(super::stream::TurnReply { full, tool_results, question, exchange }) = rx.await {
+            explicit_memory = tool_results.iter().any(|result| result.tool == crate::memory::TOOL);
             let now_ts = now_unix();
             let mut inserted = false;
-            if !full.is_empty() {
+            if !full.is_empty() || exchange.is_some() || !tool_results.is_empty() {
                 match sqlx::query(
-                    "INSERT INTO messages (session_id, seq, role, content, created_at, question_json) VALUES (?, ?, 'assistant', ?, ?, ?)",
+                    "INSERT INTO messages (session_id, seq, role, content, created_at, question_json, bot_exchange_json, tool_results_json) VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?)",
                 )
                 .bind(&sid)
                 .bind(assistant_seq)
                 .bind(&full)
                 .bind(now_ts)
                 .bind(question.map(sqlx::types::Json))
+                .bind(exchange.map(sqlx::types::Json))
+                .bind((!tool_results.is_empty()).then_some(sqlx::types::Json(tool_results)))
                 .execute(&pool)
                 .await
                 {
@@ -641,7 +721,13 @@ async fn post_message(
                 tracing::warn!(%e, "failed to update session after assistant turn");
             }
         }
+        drop(turn);
+        memory_state.chat_changed(bot, session, false).await;
         let _ = done_tx.send(());
+        // A desktop turn must not silently incur OpenRouter memory work.
+        if local {
+            return;
+        }
         memory::schedule_post_turn_jobs(
             &memory_state,
             principal_for_memory.as_slice(),
@@ -662,11 +748,10 @@ async fn post_message(
 async fn append_user_message(
     state: &AppState,
     session_id: &Uuid,
-    override_model: &Option<String>,
+    author: &Uuid,
     content: &str,
     images: &[MessageImage],
 ) -> sqlx::Result<i64> {
-    let _ = override_model;
     let session_bytes = entity_id_bytes(session_id);
     let seq: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE session_id = ?",
@@ -680,13 +765,13 @@ async fn append_user_message(
         .flatten();
     let now_ts = now_unix();
     sqlx::query(
-        "INSERT INTO messages (session_id, seq, role, content, images_json, created_at) VALUES (?, ?, 'user', ?, ?, ?)",
+        "INSERT INTO messages (session_id, seq, role, content, images_json, created_at, author) VALUES (?, ?, 'user', ?, ?, ?, ?)",
     )
     .bind(session_bytes.as_slice())
     .bind(seq)
     .bind(content)
     .bind(&images_json)
-    .bind(now_ts)
+    .bind(now_ts).bind(author.as_bytes().as_slice())
     .execute(&state.pool)
     .await?;
 
@@ -735,9 +820,9 @@ async fn load_chat_history(
     summary_up_to_seq: i64,
 ) -> Result<Vec<ChatMessage>, axum::http::StatusCode> {
     let (instructions, personal) = sqlx::query_as::<_, (String, String)>(
-        "SELECT b.instructions, p.custom_instructions
-         FROM sessions s JOIN principals p ON p.id = s.principal_id
-         JOIN bots b ON b.id = s.bot_id WHERE s.id = ? AND b.id = ?",
+        "SELECT b.instructions, CASE WHEN (SELECT shared FROM bot_scope WHERE bot=b.id)=0 THEN p.custom_instructions ELSE '' END
+         FROM sessions s JOIN bots b ON b.id = s.bot_id
+         JOIN principals p ON p.id = b.owner_principal_id WHERE s.id = ? AND b.id = ?",
     )
     .bind(session_id)
     .bind(bot_id)
@@ -747,7 +832,8 @@ async fn load_chat_history(
 
     let mut rows = sqlx::query_as::<_, (String, String, Option<String>, Option<String>)>(
         r#"
-        SELECT role, content, images_json, question_json
+        SELECT role, CASE WHEN author IS NOT NULL AND (SELECT shared FROM bot_scope JOIN sessions ON bot=bot_id WHERE id=messages.session_id) THEN
+          (SELECT coalesce(display_name,'Member') || ' #' || substr(hex(id),-6) FROM principals WHERE id=author) || ': ' || content ELSE content END, images_json, question_json
         FROM messages
         WHERE session_id = ? AND seq > ?
         ORDER BY seq DESC
@@ -953,6 +1039,7 @@ async fn memory_is_available_before_first_save_and_recalled_in_a_new_chat() -> a
     tools.chat = Some(ChatScope {
         owner: owner.clone(),
         bot: bot.clone(),
+        routine_session: None,
     });
     for invalid in [
         json!({"content":" "}),

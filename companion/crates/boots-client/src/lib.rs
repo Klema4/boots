@@ -1,7 +1,7 @@
 use anyhow::Context;
 use async_stream::stream;
 use boots_stream::parse_ndjson_line;
-pub use boots_stream::Question;
+pub use boots_stream::{Dialogue, Question, RoutineTrigger};
 use futures::{Stream, StreamExt};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -10,14 +10,17 @@ use std::pin::Pin;
 
 #[derive(Debug, Clone)]
 pub enum StreamItem {
+    DialogueUpdated(Dialogue),
     Question(Question),
     TextDelta(String),
     ToolStarted {
+        dialogue: Option<Dialogue>,
         connector: String,
         tool: String,
         summary: String,
     },
     ToolCompleted {
+        dialogue: Option<Dialogue>,
         connector: String,
         tool: String,
         summary: String,
@@ -35,8 +38,17 @@ pub struct BootsClient {
     http: Client,
 }
 
+fn default_owned() -> bool {
+    true
+}
 #[derive(Debug, Clone, Deserialize)]
 pub struct Bot {
+    #[serde(default = "default_owned")]
+    pub owned: bool,
+    #[serde(default)]
+    pub shared: bool,
+    #[serde(default)]
+    pub is_global: bool,
     pub id: String,
     pub name: String,
     pub instructions: String,
@@ -107,6 +119,12 @@ pub struct MessageImage {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct MessageRecord {
+    #[serde(default)]
+    pub tool_results: Vec<boots_stream::ToolResult>,
+    pub bot_exchange: Option<boots_stream::BotExchange>,
+    pub routine: Option<RoutineTrigger>,
+    pub author: Option<String>,
+    pub author_id: Option<String>,
     pub question: Option<Question>,
     pub seq: i64,
     pub role: String,
@@ -548,7 +566,15 @@ impl BootsClient {
     }
 
     pub async fn archive_bot(&self, bot_id: &str) -> anyhow::Result<()> {
-        let url = format!("{}/v1/bots/{bot_id}", self.base_url);
+        self.remove_bot(bot_id, "").await
+    }
+
+    pub async fn delete_bot(&self, bot_id: &str) -> anyhow::Result<()> {
+        self.remove_bot(bot_id, "/permanent").await
+    }
+
+    async fn remove_bot(&self, bot_id: &str, suffix: &str) -> anyhow::Result<()> {
+        let url = format!("{}/v1/bots/{bot_id}{suffix}", self.base_url);
         let resp = self
             .http
             .delete(&url)
@@ -671,46 +697,8 @@ impl BootsClient {
                     let bytes: Vec<_> = buffer.drain(..=pos).collect();
                     let line = String::from_utf8_lossy(&bytes);
                     if let Some(event) = parse_ndjson_line(&line) {
-                        match event.event_type.as_str() {
-                            "question" => {
-                                if let Some(q) = event.question {
-                                    yield Ok(StreamItem::Question(q));
-                                }
-                            }
-                            "text.delta" => {
-                                if let Some(text) = event.text {
-                                    yield Ok(StreamItem::TextDelta(text));
-                                }
-                            }
-                            "tool.started" => {
-                                yield Ok(StreamItem::ToolStarted {
-                                    connector: event.connector.unwrap_or_default(),
-                                    tool: event.tool.unwrap_or_default(),
-                                    summary: event.summary.unwrap_or_default(),
-                                });
-                            }
-                            "tool.completed" => {
-                                yield Ok(StreamItem::ToolCompleted {
-                                    connector: event.connector.unwrap_or_default(),
-                                    tool: event.tool.unwrap_or_default(),
-                                    summary: event.summary.unwrap_or_default(),
-                                    ok: event.ok.unwrap_or(true),
-                                });
-                            }
-                            "turn.completed" => {
-                                if let Some(token) = event.continuation_token {
-                                    yield Ok(StreamItem::TurnCompleted {
-                                        continuation_token: token,
-                                    });
-                                }
-                            }
-                            "error" => {
-                                yield Err(anyhow::anyhow!(
-                                    event.message.unwrap_or_else(|| "stream error".into())
-                                ));
-                                break;
-                            }
-                            _ => {}
+                        if let Some(item) = stream_item(event) {
+                            yield item;
                         }
                     }
                 }
@@ -971,6 +959,10 @@ impl BootsClient {
 pub struct Routine {
     pub id: String,
     pub bot_id: String,
+    pub session_id: Option<String>,
+    pub run_id: Option<i64>,
+    pub started_at: Option<i64>,
+    pub delivery_seq: Option<i64>,
     pub spec: RoutineSpec,
     pub next: Option<String>,
     pub paused: bool,
@@ -1044,3 +1036,133 @@ impl BootsClient {
         Ok(())
     }
 }
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Member {
+    pub id: String,
+    pub name: String,
+    pub avatar: String,
+    pub admin: bool,
+    pub me: bool,
+    pub shares: Vec<String>,
+}
+impl Member {
+    pub fn label(&self) -> String {
+        let suffix = self
+            .id
+            .chars()
+            .rev()
+            .take(6)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<String>();
+        format!(
+            "{} {} · {}",
+            self.avatar,
+            self.name,
+            suffix.to_ascii_uppercase()
+        )
+    }
+}
+impl Bot {
+    pub fn label(&self) -> String {
+        if self.is_global {
+            format!("{} · Server", self.name)
+        } else if self.shared {
+            format!("{} · Shared", self.name)
+        } else {
+            self.name.clone()
+        }
+    }
+}
+impl BootsClient {
+    pub async fn register(&self, password: &str) -> anyhow::Result<PairingRequestResponse> {
+        Ok(self
+            .http
+            .post(format!("{}/v1/pairing/request", self.base_url))
+            .json(&serde_json::json!({"password":password}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
+    }
+    pub async fn members(&self) -> anyhow::Result<Vec<Member>> {
+        Ok(self
+            .http
+            .get(format!("{}/v1/members", self.base_url))
+            .bearer_auth(self.bearer()?)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
+    }
+    pub async fn update_members(
+        &self,
+        bot: Option<&str>,
+        body: serde_json::Value,
+    ) -> anyhow::Result<()> {
+        let route = bot
+            .map(|b| format!("bots/{b}/access"))
+            .unwrap_or_else(|| "members".into());
+        self.http
+            .put(format!("{}/v1/{route}", self.base_url))
+            .bearer_auth(self.bearer()?)
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+    pub async fn invite(&self, device: bool) -> anyhow::Result<String> {
+        #[derive(Deserialize)]
+        struct Invite {
+            code: String,
+        }
+        Ok(self
+            .http
+            .post(format!("{}/v1/invitations", self.base_url))
+            .bearer_auth(self.bearer()?)
+            .json(&serde_json::json!({"device":device}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<Invite>()
+            .await?
+            .code)
+    }
+}
+
+mod desktop;
+mod live;
+
+fn stream_item(event: boots_stream::StreamEvent) -> Option<anyhow::Result<StreamItem>> {
+    Some(Ok(match event.event_type.as_str() {
+        "dialogue.updated" => StreamItem::DialogueUpdated(event.dialogue?),
+        "question" => StreamItem::Question(event.question?),
+        "text.delta" => StreamItem::TextDelta(event.text?),
+        "tool.started" => StreamItem::ToolStarted {
+            dialogue: event.dialogue,
+            connector: event.connector.unwrap_or_default(),
+            tool: event.tool.unwrap_or_default(),
+            summary: event.summary.unwrap_or_default(),
+        },
+        "tool.completed" => StreamItem::ToolCompleted {
+            dialogue: event.dialogue,
+            connector: event.connector.unwrap_or_default(),
+            tool: event.tool.unwrap_or_default(),
+            summary: event.summary.unwrap_or_default(),
+            ok: event.ok.unwrap_or(true),
+        },
+        "turn.completed" => StreamItem::TurnCompleted {
+            continuation_token: event.continuation_token?,
+        },
+        "error" => return Some(Err(anyhow::anyhow!(
+            event.message.unwrap_or_else(|| "stream error".into())
+        ))),
+        _ => return None,
+    }))
+}
+pub use live::LiveEvent;

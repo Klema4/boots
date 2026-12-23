@@ -106,9 +106,17 @@ pub fn error_event(message: &str) -> StreamEvent {
     }
 }
 
+#[derive(Default)]
+pub struct TurnReply {
+    pub full: String,
+    pub tool_results: Vec<boots_stream::ToolResult>,
+    pub question: Option<boots_stream::Question>,
+    pub exchange: Option<boots_stream::BotExchange>,
+}
+
 pub fn into_ndjson_response(
     mut token_stream: BoxStream<'static, TurnEvent>,
-    full_reply_sink: tokio::sync::oneshot::Sender<(String, bool, Option<boots_stream::Question>)>,
+    full_reply_sink: tokio::sync::oneshot::Sender<TurnReply>,
     persisted_rx: tokio::sync::oneshot::Receiver<()>,
     continuation_token: String,
 ) -> axum::response::Response {
@@ -117,34 +125,65 @@ pub fn into_ndjson_response(
 
     let stream = async_stream::stream! {
         yield Ok::<_, std::convert::Infallible>(ndjson_line(&turn_started()));
-        let mut full = String::new();
-        let mut explicit_memory = false;
-        let mut question = None;
+        let mut reply = TurnReply::default();
         while let Some(ev) = token_stream.next().await {
             match ev {
+                TurnEvent::DialogueUpdated(dialogue) => {
+                    yield Ok(format!("{}\n", serde_json::json!({"type":"dialogue.updated","dialogue":dialogue})));
+                }
+                TurnEvent::Dialogue(ref dialogue) | TurnEvent::DialogueFinished(ref dialogue) => {
+                    let done = matches!(ev, TurnEvent::DialogueFinished(_));
+                    let route = format!("{} → {}", dialogue.sender, dialogue.recipient);
+                    let mut summary = format!("Message\n{}", dialogue.message);
+                    let event = if done {
+                        let ok = dialogue.reply.is_some() && !dialogue.interrupted;
+                        summary.push_str("\n\nReply\n");
+                        summary.push_str(dialogue.reply.as_deref().unwrap_or("No reply received."));
+                        for (i,text) in dialogue.followups.iter().enumerate() {
+                            let speaker = if i % 2 == 0 { &dialogue.sender } else { &dialogue.recipient };
+                            summary.push_str(&format!("\n\n{speaker}\n{text}"));
+                        }
+                        reply.exchange = Some(boots_stream::BotExchange {
+                            dialogue: Some(dialogue.clone()), route: route.clone(), summary: summary.clone(), ok,
+                        });
+                        tool_completed(&route, crate::bot_messages::TOOL, &summary, ok)
+                    } else {
+                        tool_started(&route, crate::bot_messages::TOOL, &summary)
+                    };
+                    let mut frame = serde_json::json!(event);
+                    frame["dialogue"] = serde_json::json!(dialogue);
+                    yield Ok(format!("{frame}\n"));
+                }
                 TurnEvent::Question(q) => {
                     yield Ok(format!("{}\n", serde_json::json!({"type":"question","question":&q})));
-                    question = Some(q);
+                    reply.question = Some(q);
                 }
                 TurnEvent::Failed(reason) => {
                     let message = format!("\n\n({reason})");
-                    full.push_str(&message);
+                    reply.full.push_str(&message);
                     yield Ok(ndjson_line(&text_delta(&message)));
                 }
                 TurnEvent::TextDelta(delta) => {
-                    full.push_str(&delta);
+                    reply.full.push_str(&delta);
                     yield Ok(ndjson_line(&text_delta(&delta)));
                 }
                 TurnEvent::ToolStarted { connector, tool, summary } => {
                     yield Ok(ndjson_line(&tool_started(&connector, &tool, &summary)));
                 }
                 TurnEvent::ToolCompleted { connector, tool, summary, ok } => {
-                    explicit_memory |= tool == crate::memory::TOOL;
-                    yield Ok(ndjson_line(&tool_completed(&connector, &tool, &summary, ok)));
+                    let line = ndjson_line(&tool_completed(&connector, &tool, &summary, ok));
+                    if tool == crate::bot_messages::TOOL {
+                        reply.exchange = Some(boots_stream::BotExchange {
+                            dialogue: None, route: connector, summary, ok,
+                        });
+                    } else {
+                        reply.tool_results.push(boots_stream::ToolResult { connector, tool, summary, ok });
+                    }
+                    yield Ok(line);
                 }
             }
         }
-        let _ = full_reply_sink.send((full, explicit_memory, question));
+        let _ = full_reply_sink.send(reply);
         let _ = persisted_rx.await;
         yield Ok(ndjson_line(&turn_completed(&continuation_token)));
     };
@@ -182,7 +221,7 @@ async fn question_survives_stream_and_persistence_handoff() {
     let response = into_ndjson_response(stream, tx, persisted, "next".into());
     let read = axum::body::to_bytes(response.into_body(), 4096);
     let persist = async {
-        let (text, _, question) = rx.await.unwrap();
+        let TurnReply { full: text, question, .. } = rx.await.unwrap();
         assert_eq!(text, q.question);
         assert_eq!(question.as_ref(), Some(&q));
         done.send(()).unwrap();

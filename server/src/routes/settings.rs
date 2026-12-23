@@ -51,6 +51,7 @@ async fn save_instructions(
 }
 
 async fn get_models(
+    _auth: AuthPrincipal,
     State(state): State<AppState>,
 ) -> Result<Json<ModelSettingsView>, axum::http::StatusCode> {
     let global = load_global(&state.pool)
@@ -79,6 +80,7 @@ async fn patch_models(
     _auth: AuthPrincipal,
     Json(body): Json<PatchModelSettingsBody>,
 ) -> Result<Json<ModelSettingsView>, axum::http::StatusCode> {
+    super::members::admin(&state.pool, &_auth).await?;
     let Some(mut global) = body.global else {
         return Err(axum::http::StatusCode::BAD_REQUEST);
     };
@@ -101,7 +103,7 @@ async fn patch_models(
         *guard = global;
     }
 
-    get_models(State(state)).await
+    get_models(_auth, State(state)).await
 }
 #[tokio::test]
 async fn custom_instructions_are_private_editable_and_clearable() {

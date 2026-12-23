@@ -1,17 +1,14 @@
 use anyhow::Context;
-use chrono::Duration;
+use crate::config::Config;
+use crate::db;
+use crate::ids::{entity_id_bytes, new_entity_id, now_unix};
+use crate::model_settings::{GlobalModelSettings, save_global};
+use crate::models::{ModelRegistry, ModelRole};
 use inquire::{Confirm, Password, Text};
 use rand::Rng;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use crate::config::Config;
-use crate::db;
-use crate::ids::{
-    entity_id_bytes, new_entity_id, new_opaque_token, now_unix, unix_to_rfc3339,
-};
-use crate::model_settings::{GlobalModelSettings, save_global};
-use crate::models::{ModelRegistry, ModelRole};
 
 pub struct SetupOptions {
     pub env_file: PathBuf,
@@ -211,6 +208,8 @@ fn write_secrets_file(
     writeln!(file, "BOOTS_JWT_SECRET={jwt_secret}")?;
     writeln!(file, "BOOTS_PUBLIC_URL={public_url}")?;
     writeln!(file, "BOOTS_SETUP_COMPLETE=1")?;
+    writeln!(file, "BOOTS_ALLOW_REGISTRATION=false")?;
+    writeln!(file, "# BOOTS_JOIN_PASSWORD=use-a-random-password")?;
     if let Some(email) = admin_email {
         writeln!(file, "# BOOTS_ADMIN_EMAIL={email}")?;
     }
@@ -273,45 +272,11 @@ pub fn ensure_config_loaded() {
 
 async fn create_bootstrap_pairing(pool: &sqlx::SqlitePool) -> anyhow::Result<(String, String)> {
     let principal_id = new_entity_id();
-    let request_id = new_entity_id();
-    let code: String = rand::thread_rng()
-        .sample_iter(&rand::distributions::Alphanumeric)
-        .take(6)
-        .map(char::from)
-        .collect::<String>()
-        .to_uppercase();
-
     let now_ts = now_unix();
-    let expires_at = now_ts + Duration::hours(24).num_seconds();
-
     sqlx::query(
-        r#"
-        INSERT OR IGNORE INTO principals (id, display_name, created_at)
-        VALUES (X'A0000000000070008000000000000001', 'Bootstrap user', ?)
-        "#,
-    )
-    .bind(now_ts)
-    .execute(pool)
-    .await?;
-
-    sqlx::query(
-        "INSERT INTO principals (id, display_name, created_at) VALUES (?, 'Setup device', ?)",
+        "INSERT INTO principals (id, display_name, created_at,is_admin) VALUES (?, 'Admin', ?,1)",
     )
     .bind(entity_id_bytes(&principal_id).as_slice())
-    .bind(now_ts)
-    .execute(pool)
-    .await?;
-
-    sqlx::query(
-        r#"
-        INSERT INTO pairing_requests (id, code, principal_id, expires_at, approved, created_at)
-        VALUES (?, ?, ?, ?, 1, ?)
-        "#,
-    )
-    .bind(entity_id_bytes(&request_id).as_slice())
-    .bind(&code)
-    .bind(entity_id_bytes(&principal_id).as_slice())
-    .bind(expires_at)
     .bind(now_ts)
     .execute(pool)
     .await?;
@@ -333,5 +298,5 @@ async fn create_bootstrap_pairing(pool: &sqlx::SqlitePool) -> anyhow::Result<(St
     .execute(pool)
     .await?;
 
-    Ok((code, unix_to_rfc3339(expires_at)))
+    Ok(crate::routes::pairing::issue(pool, Some(principal_id.as_bytes())).await?)
 }

@@ -292,7 +292,8 @@ mod tests {
             google_oauth_client_secret: None,
             openrouter_api_key: None,
             default_chat_model: "openai/gpt-4o-mini".into(),
-            pairing_auto_approve: true,
+            allow_registration: true,
+            join_password: None,
             public_url: None,
             setup_complete: false,
         }
