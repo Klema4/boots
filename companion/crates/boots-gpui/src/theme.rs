@@ -57,6 +57,16 @@ pub fn hover_strong() -> Hsla {
     rgb(0x343434).into()
 }
 
+// A nested control and its parent row can both be hovered at once.
+// Keep the control above even the brightest row background.
+pub fn nested_control(open: bool) -> Hsla {
+    rgb(if open { 0x4b4b4b } else { 0x414141 }).into()
+}
+
+pub fn nested_control_hover() -> Hsla {
+    rgb(0x585858).into()
+}
+
 pub fn selected_bg() -> Hsla {
     rgb(0x202020).into()
 }

@@ -43,6 +43,9 @@ use crate::widgets::{
     sidebar_search_input, sidebar_section_label, sidebar_top_bar,
 };
 
+mod exchange;
+mod groups;
+
 const MAX_IMAGES_PER_MESSAGE: usize = 4;
 const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 const PLACEHOLDER_IMAGE_TEXT: &str = "[Image]";
@@ -128,12 +131,30 @@ enum BotAction {
     NewChat,
     Memory,
     Edit,
+    Share,
+    Group,
     TogglePin,
+    Archive,
+    Delete,
+}
+
+pub(crate) struct BotRemoval {
+    id: String,
+    pub(crate) name: String,
+    pub(crate) permanent: bool,
+    pub(crate) focus: FocusHandle,
+    previous_focus: Option<FocusHandle>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BotTab {
+    Settings,
+    Sharing,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BotProfileTab {
-    Settings,
+    Overview,
     Connectors,
     Knowledge,
 }
@@ -152,7 +173,6 @@ pub(crate) enum SettingsTab {
     General,
     Account,
     Models,
-    Bot,
     Usage,
 }
 
@@ -164,6 +184,7 @@ pub(crate) enum Overlay {
     Memory,
     Connectors,
     Settings(SettingsTab),
+    Bot(BotTab),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -174,6 +195,8 @@ pub(crate) enum Role {
 
 #[derive(Clone)]
 pub(crate) struct ChatLine {
+    author: Option<String>,
+    pub(crate) routine: Option<boots_client::RoutineTrigger>,
     pub(crate) choices: Option<Choices>,
     pub(crate) seq: Option<i64>,
     pub(crate) role: Role,
@@ -181,19 +204,23 @@ pub(crate) struct ChatLine {
     pub(crate) images: Vec<ChatImage>,
     pub(crate) reactions: Vec<String>,
     pub(crate) tool_calls: Vec<ToolActivity>,
+    dialogue: Option<boots_client::Dialogue>,
     tools_expanded: bool,
 }
 
 impl ChatLine {
     fn apply_delta(&mut self, event: StreamItem) {
         match event {
+            StreamItem::DialogueUpdated(d) => self.dialogue = Some(d),
             StreamItem::Question(q) => self.choices = Some(Choices::new(q)),
             StreamItem::TextDelta(text) => self.text.push_str(&text),
             StreamItem::ToolStarted {
+                dialogue,
                 connector,
                 tool,
                 summary,
             } => {
+                if dialogue.is_some() { self.dialogue = dialogue; }
                 self.tool_calls.push(ToolActivity {
                     connector,
                     tool,
@@ -203,11 +230,13 @@ impl ChatLine {
                 });
             }
             StreamItem::ToolCompleted {
+                dialogue,
                 connector,
                 tool,
                 summary,
                 ok,
             } => {
+                if dialogue.is_some() { self.dialogue = dialogue; }
                 let completed = ToolActivity {
                     connector,
                     tool,
@@ -247,6 +276,8 @@ pub struct BootsApp {
     pub(crate) screen: Screen,
     pub(crate) creds: Option<StoredCredentials>,
     pub(crate) prefs: UiPrefs,
+    pub(crate) provider_settings: crate::providers_ui::ProviderSettings,
+    desktop_turn: Option<tokio::task::AbortHandle>,
     window_size_save: Option<gpui::Task<()>>,
 
     // Inputs
@@ -254,6 +285,10 @@ pub struct BootsApp {
     pub(crate) code_field: Entity<LineInput>,
     pub(crate) composer_field: Entity<LineInput>,
     pub(crate) search_field: Entity<LineInput>,
+    pub(crate) members: Vec<boots_client::Member>,
+    pub(crate) sharing: crate::members_ui::SharingUi,
+    pub(crate) avatar: String,
+    register: bool,
     pub(crate) display_name_field: Entity<LineInput>,
     pub(crate) instructions_field: Entity<LineInput>,
     pub(crate) instructions_state: InstructionsState,
@@ -269,6 +304,10 @@ pub struct BootsApp {
     pub(crate) creating_bot: bool,
 
     // Active bot editor fields (shared by Bot Profile & Settings -> Bot)
+    group_menu_open: bool,
+    group_field: Entity<LineInput>,
+    sidebar_drag: Option<groups::DragSession>,
+    sidebar_scroll: ScrollHandle,
     pub(crate) edit_name_field: Entity<LineInput>,
     pub(crate) edit_instructions_field: Entity<LineInput>,
     pub(crate) edit_chat_model_field: Entity<LineInput>,
@@ -276,7 +315,6 @@ pub struct BootsApp {
     pub(crate) edit_shape: BlobShape,
     pub(crate) edit_color_hex: String,
     pub(crate) saving_bot: bool,
-    pub(crate) confirm_archive_bot_id: Option<String>,
 
     // Library new-prompt form
     pub(crate) adding_prompt: bool,
@@ -290,6 +328,7 @@ pub struct BootsApp {
     pub(crate) oauth_redirect_uri: String,
     pub(crate) google_oauth_status: Option<GoogleOAuthStatus>,
     pub(crate) connector_override_google_oauth: bool,
+    pub(crate) connector_fetch: Option<gpui::Task<()>>,
     pub(crate) connector_error: Option<String>,
     pub(crate) connected_tab: bool,
     pub(crate) expanded_connector_id: Option<String>,
@@ -324,7 +363,7 @@ pub struct BootsApp {
     pub(crate) health_status: Option<SharedString>,
     pub(crate) toast_message: Option<SharedString>,
     pub(crate) toast_seq: u64,
-    toast_visible: bool,
+    pub(crate) toast_visible: bool,
     pub(crate) bots: Vec<Bot>,
     pub(crate) routines: crate::routines_ui::RoutineUi,
     pub(crate) sessions: Vec<SessionSummary>,
@@ -342,8 +381,9 @@ pub struct BootsApp {
     pub(crate) bot_profile_tab: BotProfileTab,
     pub(crate) overlay: Overlay,
     presence: Presence,
+    turn_motion: Option<crate::motion::Turn>,
     pub(crate) profile_menu_open: bool,
-    bot_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
+    bot_menu: Option<Layer>,
     pub(crate) composer_plus_open: bool,
     pub(crate) composer_prompts_open: bool,
     pub(crate) reply_preview: Option<String>,
@@ -355,11 +395,15 @@ pub struct BootsApp {
     pub(crate) show_all_sessions: bool,
     pub(crate) hovered_pinned_bot_id: Option<String>,
     pub(crate) resize_drag: Option<ResizeDrag>,
+    exchange_view: Option<exchange::View>,
     pub(crate) chat_scroll: ScrollHandle,
     pub(crate) settings_focus: FocusHandle,
+    pub(crate) removal: Option<BotRemoval>,
     unread_bots: std::collections::HashSet<String>,
     pub(crate) last_session_by_bot: std::collections::HashMap<String, String>,
     session_request_seq: u64,
+    live_task: Option<gpui::Task<()>>,
+    bots_request: u64,
     shape_patch_seq: u64,
     color_patch_seq: u64,
 }
@@ -403,6 +447,8 @@ impl BootsApp {
             },
             creds,
             prefs,
+            provider_settings: crate::providers_ui::ProviderSettings::new(cx),
+            desktop_turn: None,
             window_size_save: None,
             url_field: cx.new(|cx| {
                 LineInput::new("http://127.0.0.1:8080", "https://your-server.example", cx)
@@ -410,6 +456,10 @@ impl BootsApp {
             code_field: cx.new(LineInput::pairing_code),
             composer_field,
             search_field,
+            members: vec![],
+            sharing: crate::members_ui::SharingUi::new(cx),
+            avatar: "👤".into(),
+            register: false,
             display_name_field,
             instructions_field: cx.new(|cx| LineInput::textarea(
                 "My name is… I work on… I prefer replies in…", cx,
@@ -423,6 +473,10 @@ impl BootsApp {
             create_shape: BlobShape::Drop,
             create_color_hex: BOT_COLOR_SWATCHES[2],
             creating_bot: false,
+            group_menu_open: false,
+            group_field: cx.new(|cx| LineInput::new("", "New group name", cx)),
+            sidebar_drag: None,
+            sidebar_scroll: ScrollHandle::new(),
             edit_name_field: cx.new(|cx| LineInput::new("", "Bot name", cx)),
             edit_instructions_field: cx.new(|cx| LineInput::new("", "Instructions", cx)),
             edit_chat_model_field: cx.new(|cx| LineInput::new("", "Use default", cx)),
@@ -430,7 +484,6 @@ impl BootsApp {
             edit_shape: BlobShape::Hexagon,
             edit_color_hex: "#ff9310".into(),
             saving_bot: false,
-            confirm_archive_bot_id: None,
             adding_prompt: false,
             prompt_title_field: cx.new(|cx| LineInput::new("", "Short title", cx)),
             prompt_body_field: cx.new(|cx| LineInput::new("", "Prompt text to insert", cx)),
@@ -440,6 +493,7 @@ impl BootsApp {
             oauth_redirect_uri: String::new(),
             google_oauth_status: None,
             connector_override_google_oauth: false,
+            connector_fetch: None,
             connector_error: None,
             connected_tab: false,
             expanded_connector_id: None,
@@ -489,9 +543,10 @@ impl BootsApp {
             settings_view: None,
             right_rail_tab: RightRailTab::Sessions,
             bot_profile_open: false,
-            bot_profile_tab: BotProfileTab::Settings,
+            bot_profile_tab: BotProfileTab::Overview,
             overlay: Overlay::None,
             presence: Presence::default(),
+            turn_motion: None,
             profile_menu_open: false,
             bot_menu: None,
             composer_plus_open: false,
@@ -505,18 +560,24 @@ impl BootsApp {
             show_all_sessions: false,
             hovered_pinned_bot_id: None,
             resize_drag: None,
+            exchange_view: None,
             chat_scroll: ScrollHandle::new(),
             settings_focus: cx.focus_handle(),
+            removal: None,
             unread_bots: Default::default(),
             last_session_by_bot: std::collections::HashMap::new(),
             session_request_seq: 0,
+            live_task: None,
+            bots_request: 0,
             shape_patch_seq: 0,
             color_patch_seq: 0,
         };
 
         Self::watch_routines(cx);
+
         if app.creds.is_some() {
             app.start_load_bots(cx);
+            app.watch_shared(cx);
             app.fetch_model_settings(cx);
             app.fetch_connectors(cx);
         }
@@ -580,8 +641,12 @@ impl BootsApp {
         window.focus_prev(cx);
     }
 
-    fn on_escape(&mut self, _: &CancelOverlay, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.bot_menu.take().is_some() {
+    fn on_escape(&mut self, _: &CancelOverlay, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sidebar_drag.take().is_some() && cx.stop_active_drag(window) {
+            cx.notify();
+        } else if self.removal.is_some() {
+            self.dismiss_removal(window, cx);
+        } else if self.bot_menu.take().is_some() {
             cx.notify();
         } else if self.connector_form_provider.is_some()
             && self.overlay == Overlay::Connectors
@@ -589,24 +654,30 @@ impl BootsApp {
             self.close_connector_form(cx);
         } else if self.overlay != Overlay::None {
             self.overlay = Overlay::None;
-            self.confirm_archive_bot_id = None;
             self.connector_confirm_delete_id = None;
+            cx.notify();
+        } else if self.exchange_view.take().is_some() {
             cx.notify();
         } else if self.react_menu_idx.take().is_some() || self.more_menu_idx.take().is_some() {
             cx.notify();
         } else if self.profile_menu_open {
             self.profile_menu_open = false;
             cx.notify();
-        } else if self.composer_plus_open || self.composer_prompts_open {
+        } else if self.provider_settings.picker.open && self.provider_settings.picker.expanded.take().is_some() {
+            cx.notify();
+        } else if self.composer_plus_open
+            || self.composer_prompts_open
+            || self.provider_settings.picker.open
+        {
             self.composer_plus_open = false;
             self.composer_prompts_open = false;
+            self.provider_settings.picker.open = false;
             cx.notify();
         } else if self.reply_preview.take().is_some() {
             self.sync_composer_theme(cx);
             cx.notify();
         } else if self.bot_profile_open {
             self.bot_profile_open = false;
-            self.confirm_archive_bot_id = None;
             cx.notify();
         } else if self.search_open {
             self.search_open = false;
@@ -864,25 +935,54 @@ impl BootsApp {
         let Ok(client) = self.client() else {
             return;
         };
+        self.bots_request += 1;
+        let request = self.bots_request;
+        let account = self.creds.as_ref().map(|c| c.paired_at.clone());
         cx.spawn(async move |this, cx| {
-            let bots_res = runtime::block_on(client.list_bots());
-            let all_sessions_len = runtime::block_on(client.list_sessions(None))
+            let bots_res = runtime::run({
+                let c = client.clone();
+                async move { c.list_bots().await }
+            })
+            .await;
+            let all_sessions_len = runtime::run(async move { client.list_sessions(None).await })
+                .await
                 .map(|v| v.len())
                 .unwrap_or(0);
             match bots_res {
                 Ok(bots) => {
                     let _ = this.update(cx, |app, cx| {
+                        if request != app.bots_request
+                            || app.creds.as_ref().map(|c| &c.paired_at) != account.as_ref()
+                        {
+                            return;
+                        }
                         app.bots = bots;
+                        app.sync_groups();
+                        app.load_members(cx);
                         app.all_sessions_count = all_sessions_len;
                         let valid = app
                             .selected_bot_id
                             .as_deref()
                             .is_some_and(|id| app.bots.iter().any(|b| b.id == id));
                         if !valid {
+                            if matches!(app.overlay, Overlay::Bot(_)) {
+                                app.overlay = Overlay::None;
+                            }
+                            app.session_id = None;
+                            app.continuation_token = None;
+                            app.messages.clear();
+                            app.sessions.clear();
+                            app.reset_memory(cx);
+                            app.reply_preview = None;
+                            app.attachments.clear();
+                            app.composer_field.update(cx, |f, cx| f.clear(cx));
                             app.selected_bot_id = app.bots.first().map(|b| b.id.clone());
                         }
                         app.status_line = "Ready.".into();
-                        app.sync_edit_fields_from_selected_bot(cx);
+                        // Reloading permissions must not discard a draft on the settings tab.
+                        if !matches!(app.overlay, Overlay::Bot(_)) {
+                            app.sync_edit_fields_from_selected_bot(cx);
+                        }
                         app.sync_composer_theme(cx);
                         if let Some(id) = app.selected_bot_id.clone() {
                             app.load_sessions_for_bot(&id, app.session_id.is_none(), cx);
@@ -964,6 +1064,66 @@ impl BootsApp {
         .detach();
     }
 
+    fn apply_messages(&mut self, resp: boots_client::SessionMessagesResponse) {
+        let same_chat = self.session_id.as_ref() == Some(&resp.session_id);
+        self.turn_motion = None;
+        let previous = std::mem::take(&mut self.messages);
+        self.session_id = Some(resp.session_id);
+        self.continuation_token = Some(resp.continuation_token);
+        self.messages = resp
+            .messages
+            .into_iter()
+            .filter(|m| m.role == "user" || m.role == "assistant")
+            .enumerate()
+            .map(|(index, m)| {
+                let role = if m.role == "user" { Role::User } else { Role::Assistant };
+                // Preserve local choices, expanded tool details and decoded images on live updates.
+                if same_chat && let Some(old) = previous.get(index)
+                    && old.seq == Some(m.seq) && old.role == role && old.text == m.content {
+                    let mut line = old.clone();
+                    line.author = m.author;
+                    line.routine = m.routine;
+                    line.reactions = m.reactions;
+                    return line;
+                }
+                ChatLine {
+                    author: m.author,
+                    routine: m.routine,
+                    choices: m.question.map(Choices::new),
+                    seq: Some(m.seq),
+                    role,
+                    text: m.content,
+                    images: chat_images_from_records(m.images),
+                    reactions: m.reactions,
+                    dialogue: m.bot_exchange.as_ref().and_then(|e| e.transcript(m.created_at)),
+                    tool_calls: m.tool_results.into_iter().map(|result| ToolActivity {
+                        connector: result.connector,
+                        tool: result.tool,
+                        summary: result.summary,
+                        done: true,
+                        ok: result.ok,
+                    }).chain(m.bot_exchange.into_iter().map(|exchange| ToolActivity {
+                        connector: exchange.route,
+                        tool: "message_bot".into(),
+                        summary: exchange.summary,
+                        done: true,
+                        ok: exchange.ok,
+                    })).collect(),
+                    tools_expanded: false,
+                }
+            })
+            .collect();
+        // Refresh the preview when a new remote answer arrives.
+        if let Some(bot) = self.bots.iter_mut().find(|b| Some(&b.id) == self.selected_bot_id.as_ref())
+            && (same_chat || bot.last_reply_preview.is_none())
+            && let Some(line) = self.messages.iter().rev().find(|line| {
+                line.role == Role::Assistant && !line.text.trim().is_empty()
+            })
+        {
+            bot.last_reply_preview = Some(theme::truncate_preview(&line.text, 100));
+        }
+    }
+
     pub(crate) fn open_existing_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if self.streaming {
             self.show_toast("Wait for current reply to finish", cx);
@@ -976,11 +1136,12 @@ impl BootsApp {
         let req_seq = self.session_request_seq;
         let expected_bot_id = self.selected_bot_id.clone();
         let sid = session_id.to_string();
-        cx.spawn(
-            async move |this, cx| match runtime::block_on(client.list_messages(&sid)) {
+        cx.spawn(async move |this, cx| {
+            match runtime::run(async move { client.list_messages(&sid).await }).await {
                 Ok(resp) => {
                     let _ = this.update(cx, |app, cx| {
-                        if app.session_request_seq != req_seq
+                        if app.streaming
+                            || app.session_request_seq != req_seq
                             || app.selected_bot_id != expected_bot_id
                         {
                             return;
@@ -988,36 +1149,7 @@ impl BootsApp {
                         if let Some(bid) = expected_bot_id {
                             app.last_session_by_bot.insert(bid, resp.session_id.clone());
                         }
-                        app.session_id = Some(resp.session_id);
-                        app.continuation_token = Some(resp.continuation_token);
-                        app.messages = resp
-                            .messages
-                            .into_iter()
-                            .filter(|m| m.role == "user" || m.role == "assistant")
-                            .map(|m| ChatLine {
-                                choices: m.question.map(Choices::new),
-                                seq: Some(m.seq),
-                                role: if m.role == "user" {
-                                    Role::User
-                                } else {
-                                    Role::Assistant
-                                },
-                                text: m.content,
-                                images: chat_images_from_records(m.images),
-                                reactions: m.reactions,
-                                tool_calls: Vec::new(),
-                                tools_expanded: false,
-                            })
-                            .collect();
-                        // Older servers omit the preview. Remember the loaded assistant reply.
-                        if let Some(bot) = app.bots.iter_mut().find(|b| Some(&b.id) == app.selected_bot_id.as_ref())
-                            && bot.last_reply_preview.is_none()
-                            && let Some(line) = app.messages.iter().rev().find(|line| {
-                                line.role == Role::Assistant && !line.text.trim().is_empty()
-                            })
-                        {
-                            bot.last_reply_preview = Some(theme::truncate_preview(&line.text, 100));
-                        }
+                        app.apply_messages(resp);
                         app.react_menu_idx = None;
                         app.more_menu_idx = None;
                         app.reply_preview = None;
@@ -1028,7 +1160,8 @@ impl BootsApp {
                 }
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
-                        if app.session_request_seq != req_seq
+                        if app.streaming
+                            || app.session_request_seq != req_seq
                             || app.selected_bot_id != expected_bot_id
                         {
                             return;
@@ -1036,8 +1169,8 @@ impl BootsApp {
                         app.show_toast(format!("Failed to load messages: {e}"), cx);
                     });
                 }
-            },
-        )
+            }
+        })
         .detach();
     }
 
@@ -1056,7 +1189,8 @@ impl BootsApp {
             async move |this, cx| match runtime::block_on(client.create_session(&bot_id)) {
                 Ok(session) => {
                     let _ = this.update(cx, |app, cx| {
-                        if app.session_request_seq != req_seq
+                        if app.streaming
+                            || app.session_request_seq != req_seq
                             || app.selected_bot_id.as_deref() != Some(bot_id.as_str())
                         {
                             return;
@@ -1074,7 +1208,8 @@ impl BootsApp {
                 }
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
-                        if app.session_request_seq != req_seq
+                        if app.streaming
+                            || app.session_request_seq != req_seq
                             || app.selected_bot_id.as_deref() != Some(bot_id.as_str())
                         {
                             return;
@@ -1104,7 +1239,7 @@ impl BootsApp {
                         app.all_sessions_count = app.all_sessions_count.saturating_sub(1);
                         if was_active {
                             app.session_request_seq = app.session_request_seq.wrapping_add(1);
-                            app.streaming = false;
+                            app.finish_reply();
                             app.session_id = None;
                             app.continuation_token = None;
                             app.messages.clear();
@@ -1146,8 +1281,9 @@ impl BootsApp {
 
     fn pair(&mut self, cx: &mut Context<Self>) {
         let url = self.url_field.read(cx).text().trim().to_string();
-        let code = self.code_field.read(cx).text().trim().to_uppercase();
-        if url.is_empty() || code.len() < 4 {
+        let code = self.code_field.read(cx).text().trim().to_string();
+        let register = self.register;
+        if url.is_empty() || (!register && code.len() < 4) {
             self.status_line = "Enter a server URL and pairing code.".into();
             cx.notify();
             return;
@@ -1155,12 +1291,23 @@ impl BootsApp {
         self.status_line = "Pairing…".into();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = runtime::block_on(boots_pairing::pair_with_code(&url, &code));
+            let result = runtime::run(async move {
+                let code = if register {
+                    BootsClient::new(&url).register(&code).await?.code
+                } else {
+                    code
+                };
+                boots_pairing::pair_with_code(&url, &code).await
+            })
+            .await;
             let _ = this.update(cx, |app, cx| {
                 match result {
                     Ok(creds) => {
                         app.creds = Some(creds);
+                        app.watch_shared(cx);
                         app.screen = Screen::Main;
+                        app.register = false;
+                        app.code_field.update(cx, |f, cx| f.clear(cx));
                         app.status_line = "Paired. Loading bots…".into();
                         app.start_load_bots(cx);
                         app.refresh_routines(cx);
@@ -1183,13 +1330,21 @@ impl BootsApp {
             return;
         }
         self.stop_speaking();
-        self.streaming = false;
+        self.finish_reply();
+        self.live_task = None;
+        self.removal = None;
+        self.prefs.providers.clear();
+        self.provider_settings.picker = Default::default();
+        self.prefs.save();
         self.creds = None;
         self.routines.reset();
         self.instructions_seq += 1;
         self.instructions_state = InstructionsState::Idle;
         self.instructions_field.update(cx, |field, cx| field.clear(cx));
         self.bots.clear();
+        self.members.clear();
+        self.sharing = crate::members_ui::SharingUi::new(cx);
+        self.avatar = "👤".into();
         self.sessions.clear();
         self.messages.clear();
         self.selected_bot_id = None;
@@ -1204,6 +1359,7 @@ impl BootsApp {
         self.connector_catalog.clear();
         self.google_oauth_status = None;
         self.connector_override_google_oauth = false;
+        self.connector_fetch = None;
         self.connector_error = None;
         self.close_connector_form(cx);
         self.overlay = Overlay::None;
@@ -1211,6 +1367,7 @@ impl BootsApp {
         self.profile_menu_open = false;
         self.composer_plus_open = false;
         self.composer_prompts_open = false;
+        self.provider_settings.picker.open = false;
         self.reply_preview = None;
         self.attachments.clear();
         self.react_menu_idx = None;
@@ -1223,7 +1380,8 @@ impl BootsApp {
 
     fn show_bot_menu(&mut self, id: String, event: &gpui::MouseDownEvent, cx: &mut Context<Self>) {
         self.prepare_modal();
-        self.bot_menu = Some((id, event.position));
+        self.group_menu_open = false;
+        self.bot_menu = Some(Layer::Bot(id, event.position));
         cx.stop_propagation();
         cx.notify();
     }
@@ -1262,15 +1420,7 @@ impl BootsApp {
             self.fetch_connectors(cx);
         }
 
-        if action == BotAction::Edit {
-            self.bot_profile_tab = BotProfileTab::Settings;
-            if !switching && !self.bot_profile_open {
-                self.open_bot_profile(cx);
-            }
-            self.bot_profile_open = true;
-        } else {
-            self.bot_profile_open = false;
-        }
+        self.bot_profile_open = false;
         if action == BotAction::NewChat {
             self.create_new_session_for_bot(&bot_id, cx);
         } else if self.session_id.is_none() {
@@ -1279,9 +1429,135 @@ impl BootsApp {
         }
     }
 
-    fn render_bot_menu(&self, layer: &Layer, frame: Frame, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+    fn assign_group(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
+        let name = name.trim();
+        let layout = self.groups_mut();
+        if !layout.groups.iter().any(|g| g.name == name)
+            && let Err(message) = layout.edit("", Some(name))
+        {
+            self.show_toast(message, cx);
+            return;
+        }
+        if layout.group_of(id).is_some_and(|group| group.name != name) {
+            layout.move_bot(id, name, usize::MAX);
+        }
+        self.prefs.save();
+        self.bot_menu = None;
+        cx.notify();
+    }
+
+    fn group_picker(&self, id: &str, cx: &Context<Self>) -> impl IntoElement {
+        let layout = self.groups();
+        let groups = layout.groups.iter().filter(|g| !g.name.is_empty()).map(|g| g.name.clone());
+        let current = layout.group_of(id).filter(|g| !g.name.is_empty()).map(|g| &g.name);
+        let target = id.to_owned();
+        let submit_id = id.to_owned();
+        let options = div().flex().flex_col().gap(px(6.))
+            .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "enter" {
+                    cx.stop_propagation();
+                    let name = this.group_field.read(cx).text();
+                    if !name.trim().is_empty() {
+                        this.assign_group(&submit_id, &name, cx);
+                    }
+                }
+            }))
+            .child(div().id("group-options").max_h(px(180.)).overflow_y_scroll()
+                .children(groups.enumerate().map(|(index, name)| {
+                    let target = id.to_owned();
+                    let active = current == Some(&name);
+                    div().id(("group-option", index)).h(px(32.)).px(px(10.))
+                        .rounded(theme::radius_md()).flex().items_center().justify_between()
+                        .text_size(px(14.)).text_color(theme::text_primary())
+                        .cursor_pointer().hover(|s| s.bg(theme::hover_strong()))
+                        .child(div().min_w_0().truncate().child(name.clone()))
+                        .when(active, |row| row.child(icons::icon(icons::IconName::Check, 14., theme::text_secondary())))
+                        .on_click(cx.listener(move |this, _, _, cx| this.assign_group(&target, &name, cx)))
+                })))
+            .when(current.is_some(), |col| {
+                let target = id.to_owned();
+                col.child(crate::widgets::popover_menu_item(
+                    "remove-group", icons::IconName::X, "Remove from group", false,
+                    cx.listener(move |this, _, _, cx| this.assign_group(&target, "", cx)),
+                ))
+            })
+            .child(line_input::labeled_field("New group", self.group_field.clone()))
+            .child(div().flex().justify_between().p(px(4.))
+                .child(compact_button("group-back", "Back", None, true,
+                    cx.listener(|this, _, _, cx| {
+                        this.group_menu_open = false;
+                        cx.notify();
+                    })))
+                .child(compact_button("create-group", "Create group", Some(self.effective_accent()), true,
+                    cx.listener(move |this, _, _, cx| {
+                        let name = this.group_field.read(cx).text();
+                        if !name.trim().is_empty() {
+                            this.assign_group(&target, &name, cx);
+                        }
+                    }))));
+        crate::motion::reveal("group-picker", options)
+    }
+
+    fn edit_group(&mut self, old: &str, new: Option<&str>, cx: &mut Context<Self>) {
+        if let Err(message) = self.groups_mut().edit(old, new) {
+            self.show_toast(message, cx);
+            return;
+        }
+        if old.is_empty() {
+            self.search_field.update(cx, |field, cx| field.clear(cx));
+            self.scroll_to_group(new.unwrap_or_default().trim());
+        }
+        self.prefs.save();
+        self.bot_menu = None;
+        cx.notify();
+    }
+
+    fn render_bot_menu(
+        &self,
+        layer: &Layer,
+        frame: Frame,
+        cx: &Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         use icons::IconName;
-        let Layer::Bot(id, position) = layer else { return None };
+        if let Layer::Group(name, position) = layer {
+            let submit_name = name.clone();
+            let creating = name.is_empty();
+            let old = name.clone();
+            let remove = name.clone();
+            let editor = div().id("edit-group").occlude().w(px(272.)).p(px(12.))
+                .rounded(theme::radius_card()).bg(theme::popover_bg()).shadow_lg()
+                .border_1().border_color(theme::composer_border())
+                .flex().flex_col().gap(px(10.))
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.bot_menu = None;
+                    cx.notify();
+                }))
+                .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "enter" {
+                        cx.stop_propagation();
+                        let name = this.group_field.read(cx).text();
+                        this.edit_group(&submit_name, Some(&name), cx);
+                    }
+                }))
+                .child(line_input::labeled_field(if creating { "New group" } else { "Group name" }, self.group_field.clone()))
+                .child(div().flex().items_center().justify_between()
+                    .when(!creating, |row| row.child(div().w(px(124.)).child(crate::widgets::popover_menu_item(
+                        "delete-group", IconName::FolderMinus, "Ungroup", true,
+                        cx.listener(move |this, _, _, cx| this.edit_group(&remove, None, cx)),
+                    ))))
+                    .when(creating, |row| row.child(compact_button("group-cancel", "Cancel", None, true,
+                        cx.listener(|this, _, _, cx| { this.bot_menu = None; cx.notify(); }))))
+                    .child(compact_button("rename-group", if creating { "Create group" } else { "Rename" }, Some(self.effective_accent()), true,
+                        cx.listener(move |this, _, _, cx| {
+                            let name = this.group_field.read(cx).text();
+                            this.edit_group(&old, Some(&name), cx);
+                        }))));
+            return Some(gpui::anchored().position(*position).snap_to_window_with_margin(px(8.))
+                .child(frame.surface(editor)).into_any_element());
+        }
+        let Layer::Bot(id, position) = layer else {
+            return None;
+        };
         let bot = self.bots.iter().find(|bot| &bot.id == id)?;
         let pinned = self.prefs.pinned_bot_ids.contains(id);
         let items = [
@@ -1293,18 +1569,32 @@ impl BootsApp {
                 BotAction::NewChat,
             ),
             ("bot-memory", IconName::Brain, "Memory", BotAction::Memory),
-            ("bot-edit", IconName::Pencil, "Edit bot", BotAction::Edit),
+            (
+                "bot-edit",
+                IconName::Settings,
+                "Bot settings",
+                BotAction::Edit,
+            ),
+            (
+                "bot-share",
+                IconName::Share,
+                if bot.owned { "Share bot" } else { "Bot access" },
+                BotAction::Share,
+            ),
+            ("bot-group", IconName::Folder, "Move to group…", BotAction::Group),
             (
                 "bot-pin",
                 IconName::Pin,
                 if pinned { "Unpin" } else { "Pin" },
                 BotAction::TogglePin,
             ),
+            ("bot-menu-archive", IconName::Archive, "Archive bot", BotAction::Archive),
+            ("bot-menu-delete", IconName::Trash, "Delete bot", BotAction::Delete),
         ];
         let menu = div()
             .id("bot-context-menu")
             .occlude()
-            .w(px(196.))
+            .w(px(if self.group_menu_open { 248. } else { 196. }))
             .p(px(6.))
             .rounded(theme::radius_card())
             .bg(theme::popover_bg())
@@ -1327,22 +1617,47 @@ impl BootsApp {
                     .text_color(theme::text_secondary())
                     .child(bot.name.clone()),
             )
-            .children(items.into_iter().map(|(key, icon, label, action)| {
-                let target = id.clone();
-                crate::widgets::popover_menu_item(
-                    key,
-                    icon,
-                    label,
-                    false,
-                    cx.listener(move |this, _, window, cx| {
-                        if action == BotAction::Memory {
-                            this.open_memory(target.clone(), window, cx);
-                        } else {
-                            this.bot_action(target.clone(), action, cx);
-                        }
+            .when(self.group_menu_open, |menu| menu.child(self.group_picker(id, cx)))
+            .when(!self.group_menu_open, |menu| menu.children(
+                items
+                    .into_iter()
+                    .filter(|(_, _, _, action)| bot.owned || !matches!(action, BotAction::Edit | BotAction::Archive | BotAction::Delete))
+                    .map(|(key, icon, label, action)| {
+                        let target = id.clone();
+                        crate::widgets::popover_menu_item(
+                            key,
+                            icon,
+                            label,
+                            action == BotAction::Delete,
+                            cx.listener(move |this, _, window, cx| match action {
+                                BotAction::Group => {
+                                    this.group_menu_open = true;
+                                    this.group_field.update(cx, |field, cx| field.clear(cx));
+                                    window.focus(&this.group_field.read(cx).focus_handle(cx), cx);
+                                    cx.notify();
+                                }
+                                BotAction::Archive | BotAction::Delete => {
+                                    this.confirm_remove_bot(target.clone(), action == BotAction::Delete, window, cx);
+                                }
+                                BotAction::Memory => this.open_memory(target.clone(), window, cx),
+                                BotAction::Edit | BotAction::Share => {
+                                    this.bot_action(target.clone(), BotAction::Open, cx);
+                                    if this.selected_bot_id.as_ref() == Some(&target)
+                                        && !this.streaming
+                                    {
+                                        let tab = if action == BotAction::Share {
+                                            BotTab::Sharing
+                                        } else {
+                                            BotTab::Settings
+                                        };
+                                        this.open_bot_dialog(tab, window, cx);
+                                    }
+                                }
+                                _ => this.bot_action(target.clone(), action, cx),
+                            }),
+                        )
                     }),
-                )
-            }));
+            ));
         Some(
             gpui::anchored()
                 .position(*position)
@@ -1373,6 +1688,7 @@ impl BootsApp {
         self.profile_menu_open = false;
         self.composer_plus_open = false;
         self.composer_prompts_open = false;
+        self.provider_settings.picker.open = false;
         self.create_name_field.update(cx, |f, cx| f.clear(cx));
         self.create_instructions_field
             .update(cx, |f, cx| f.clear(cx));
@@ -1416,7 +1732,8 @@ impl BootsApp {
                     let _ = this.update(cx, |app, cx| {
                         let new_id = bot.id.clone();
                         let new_name = bot.name.clone();
-                        app.bots.push(bot);
+                        if !app.bots.iter().any(|b| b.id == new_id) { app.bots.push(bot); }
+                        app.sync_groups();
                         app.creating_bot = false;
                         if app.overlay == Overlay::CreateBot && !app.streaming {
                             app.overlay = Overlay::None;
@@ -1674,35 +1991,87 @@ impl BootsApp {
         .detach();
     }
 
-    pub(crate) fn archive_active_bot(&mut self, cx: &mut Context<Self>) {
-        let Some(bot_id) = self.selected_bot_id.clone() else {
+    pub(crate) fn confirm_remove_bot(
+        &mut self,
+        bot_id: String,
+        permanent: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.bot_menu = None;
+        cx.notify();
+        if self.streaming || self.saving_bot {
+            self.show_toast("Wait for the current reply or save to finish", cx);
+            return;
+        }
+        let Some(bot) = self.bots.iter().find(|b| b.id == bot_id && b.owned) else {
             return;
         };
-        if self.confirm_archive_bot_id.as_deref() != Some(bot_id.as_str()) {
-            self.confirm_archive_bot_id = Some(bot_id);
-            self.show_toast("Click Archive again to confirm", cx);
-            cx.notify();
+        let focus = cx.focus_handle();
+        self.removal = Some(BotRemoval {
+            id: bot_id,
+            name: bot.name.clone(),
+            permanent,
+            previous_focus: window.focused(cx),
+            focus: focus.clone(),
+        });
+        window.focus(&focus, cx);
+    }
+
+    pub(crate) fn dismiss_removal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(previous) = self.removal.take().and_then(|r| r.previous_focus) {
+            window.focus(&previous, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn remove_confirmed_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(request) = &self.removal else { return };
+        let bot_id = request.id.clone();
+        let permanent = request.permanent;
+        let valid = self.bots.iter().any(|b| b.id == bot_id && b.owned && b.name == request.name);
+        self.dismiss_removal(window, cx);
+        if !valid || self.streaming || self.saving_bot {
+            self.show_toast("Bot state changed. Please try again.", cx);
             return;
         }
         let Ok(client) = self.client() else {
+            self.show_toast("Could not connect to the server", cx);
             return;
         };
-        self.confirm_archive_bot_id = None;
-        cx.spawn(
-            async move |this, cx| match runtime::block_on(client.archive_bot(&bot_id)) {
+        let verb = if permanent { "Delete" } else { "Archive" };
+        cx.spawn(async move |this, cx| {
+            let result = runtime::block_on(async {
+                if permanent {
+                    client.delete_bot(&bot_id).await
+                } else {
+                    client.archive_bot(&bot_id).await
+                }
+            });
+            match result {
                 Ok(()) => {
                     let _ = this.update(cx, |app, cx| {
                         app.bots.retain(|b| b.id != bot_id);
                         app.prefs.pinned_bot_ids.retain(|id| id != &bot_id);
+                        app.prefs.providers.remove(&bot_id);
+                        app.groups_mut().remove(&bot_id);
                         app.prefs.save();
+                        app.last_session_by_bot.remove(&bot_id);
+                        app.show_toast(if permanent { "Bot deleted" } else { "Bot archived" }, cx);
+                        if app.selected_bot_id.as_ref() != Some(&bot_id) {
+                            cx.notify();
+                            return;
+                        }
                         app.bot_profile_open = false;
                         app.overlay = Overlay::None;
-                        app.last_session_by_bot.remove(&bot_id);
+                        app.attachments.clear();
+                        app.reply_preview = None;
+                        app.stop_speaking();
                         app.session_request_seq = app.session_request_seq.wrapping_add(1);
                         app.selected_bot_id = app.bots.first().map(|b| b.id.clone());
                         app.messages.clear();
                         app.sessions.clear();
-                        app.streaming = false;
+                        app.finish_reply();
                         app.session_id = None;
                         app.continuation_token = None;
                         if let Some(next_id) = app.selected_bot_id.clone() {
@@ -1710,17 +2079,16 @@ impl BootsApp {
                             app.sync_composer_theme(cx);
                             app.load_sessions_for_bot(&next_id, true, cx);
                         }
-                        app.show_toast("Bot archived", cx);
                         cx.notify();
                     });
                 }
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
-                        app.show_toast(format!("Archive failed: {e}"), cx);
+                        app.show_toast(format!("{verb} failed: {e}"), cx);
                     });
                 }
-            },
-        )
+            }
+        })
         .detach();
     }
 
@@ -1729,11 +2097,11 @@ impl BootsApp {
         self.profile_menu_open = false;
         self.composer_plus_open = false;
         self.composer_prompts_open = false;
+        self.provider_settings.picker.open = false;
         self.react_menu_idx = None;
         self.more_menu_idx = None;
         self.hovered_pinned_bot_id = None;
         self.resize_drag = None;
-        self.confirm_archive_bot_id = None;
     }
 
     pub(crate) fn open_settings(
@@ -1746,8 +2114,10 @@ impl BootsApp {
         self.display_name_field.update(cx, |f, cx| {
             f.set_content(self.prefs.display_name.clone(), cx)
         });
-        self.sync_edit_fields_from_selected_bot(cx);
         self.overlay = Overlay::Settings(tab);
+        if tab == SettingsTab::Models {
+            self.refresh_providers(cx);
+        }
         if self.instructions_state != InstructionsState::Saving {
             self.instructions_state = InstructionsState::Idle;
             if tab == SettingsTab::Account {
@@ -1763,9 +2133,10 @@ impl BootsApp {
         self.profile_menu_open = false;
         self.composer_plus_open = false;
         self.composer_prompts_open = false;
-        self.confirm_archive_bot_id = None;
+        self.provider_settings.picker.open = false;
         self.sync_edit_fields_from_selected_bot(cx);
         self.bot_profile_open = true;
+        self.bot_profile_tab = BotProfileTab::Overview;
         self.fetch_connectors(cx);
         if let Some(id) = self.selected_bot_id.clone() {
             self.load_sessions_for_bot(&id, false, cx);
@@ -1936,18 +2307,26 @@ impl BootsApp {
             self.show_toast("Display name cannot be empty", cx);
             return;
         }
-        self.prefs.display_name = name;
-        self.prefs.save();
-        self.show_toast("Display name saved", cx);
-        cx.notify();
+        self.update_members(
+            None,
+            serde_json::json!({"name":name,"avatar":self.avatar}),
+            cx,
+        );
     }
 
-    fn chat_at_bottom(&self) -> bool {
+    pub(crate) fn chat_at_bottom(&self) -> bool {
         self.chat_scroll.max_offset().y + self.chat_scroll.offset().y <= px(2.)
     }
 
     fn pending_choices(&self) -> Option<&Choices> {
         self.messages.last()?.choices.as_ref()
+    }
+
+    fn finish_reply(&mut self) {
+        self.streaming = false;
+        if let Some(worker) = self.desktop_turn.take() {
+            worker.abort();
+        }
     }
 
     pub(crate) fn send_message(&mut self, cx: &mut Context<Self>) {
@@ -1975,7 +2354,21 @@ impl BootsApp {
             return;
         };
         let request = self.session_request_seq;
-
+        let selection = self.desktop_selection().cloned();
+        if let Some(selection) = &selection {
+            if !self.selected_bot().is_some_and(|bot| bot.owned && !bot.shared) {
+                self.show_toast("Shared bot · Choose Boots server in Settings → Models", cx);
+                return;
+            }
+            if selection.provider == crate::providers::Provider::Antigravity
+                && self.attachments.iter().any(|a| matches!(a.kind, AttachmentKind::Image { .. }))
+            {
+                self.show_toast("Antigravity supports text only. Remove images or switch provider.", cx);
+                return;
+            }
+        }
+        let desktop = selection.is_some();
+        let mut retry_files = desktop.then(|| self.attachments.clone());
         let mut payload = String::new();
         if let Some(quote) = self.reply_preview.take() {
             let short = theme::truncate_preview(&quote, 220);
@@ -2025,34 +2418,45 @@ impl BootsApp {
         self.composer_field.update(cx, |field, cx| field.clear(cx));
         self.composer_plus_open = false;
         self.composer_prompts_open = false;
+        self.provider_settings.picker.open = false;
         self.react_menu_idx = None;
         self.more_menu_idx = None;
         self.sync_composer_theme(cx);
         self.messages.push(ChatLine {
+            author: self.members.iter().find(|m| m.me).map(|m| m.label()),
+            routine: None,
             choices: None,
             seq: Some(next_seq),
             role: Role::User,
             text: text.clone(),
             images: local_images,
             reactions: Vec::new(),
+            dialogue: None,
             tool_calls: Vec::new(),
             tools_expanded: false,
         });
         self.messages.push(ChatLine {
+            author: None,
+            routine: None,
             choices: None,
             seq: Some(next_seq + 1),
             role: Role::Assistant,
             text: String::new(),
             images: Vec::new(),
             reactions: Vec::new(),
+            dialogue: None,
             tool_calls: Vec::new(),
             tools_expanded: false,
         });
+        self.turn_motion = Some(crate::motion::Turn::new(cx.background_executor().now()));
         self.streaming = true;
         self.chat_scroll.scroll_to_bottom();
         cx.notify();
 
-        let events = runtime::reply_events(client, session_id, continuation, text, outgoing_images);
+        let (events, worker) = runtime::reply_events(
+            client, session_id, continuation, text, outgoing_images, selection,
+        );
+        self.desktop_turn = desktop.then_some(worker);
         cx.spawn(async move |this, cx| {
             use futures::StreamExt;
             let mut batches = events.ready_chunks(64);
@@ -2066,7 +2470,7 @@ impl BootsApp {
                         match event {
                             Ok(StreamItem::TurnCompleted { continuation_token }) => {
                                 app.continuation_token = Some(continuation_token);
-                                app.streaming = false;
+                                app.finish_reply();
                                 if let Some(id) = app.selected_bot_id.clone() {
                                     if let Some(line) = app.messages.last()
                                         && line.role == Role::Assistant && !line.text.trim().is_empty()
@@ -2080,7 +2484,20 @@ impl BootsApp {
                                 break;
                             }
                             Err(error) => {
-                                app.streaming = false;
+                                app.finish_reply();
+                                if desktop || app.selected_bot().is_some_and(|b| b.shared) {
+                                    if app.composer_field.read(cx).text().is_empty() {
+                                        if app.attachments.is_empty() && let Some(files) = retry_files.take() {
+                                            app.attachments = files;
+                                        }
+                                        app.composer_field.update(cx, |f, cx| {
+                                            f.set_content(raw_text.clone(), cx)
+                                        });
+                                    }
+                                    if let Some(sid) = app.session_id.clone() {
+                                        app.open_existing_session(&sid, cx);
+                                    }
+                                }
                                 app.show_toast(format!("Reply failed: {error}"), cx);
                                 break;
                             }
@@ -2096,7 +2513,14 @@ impl BootsApp {
                                     }
                                 }
                                 if let Some(line) = app.messages.last_mut() {
+                                    let updated = matches!(&event, StreamItem::DialogueUpdated(_) | StreamItem::ToolCompleted { dialogue: Some(_), .. });
                                     line.apply_delta(event);
+                                    if updated && let Some(view) = &app.exchange_view
+                                        && view.index + 1 == app.messages.len()
+                                        && view.scroll.max_offset().y + view.scroll.offset().y <= px(3.)
+                                    {
+                                        view.scroll.scroll_to_bottom();
+                                    }
                                 }
                             }
                         }
@@ -2115,7 +2539,7 @@ impl BootsApp {
             }
             let _ = this.update(cx, |app, cx| {
                 if app.session_request_seq == request && app.streaming {
-                    app.streaming = false;
+                    app.finish_reply();
                     app.show_toast("Reply interrupted", cx);
                 }
             });
@@ -2171,7 +2595,7 @@ impl BootsApp {
 
     pub(crate) fn selected_bot_name(&self) -> SharedString {
         self.selected_bot()
-            .map(|b| b.name.clone().into())
+            .map(|b| b.label().into())
             .unwrap_or_else(|| "Boots".into())
     }
 
@@ -2201,6 +2625,18 @@ impl BootsApp {
     }
 
     pub(crate) fn effective_chat_model(&self) -> String {
+        if let Some(selection) = self.desktop_selection() {
+            let label = selection.provider.label();
+            return if selection.model.is_empty() {
+                label.to_owned()
+            } else {
+                format!("{label} · {}", selection.model)
+            };
+        }
+        self.server_chat_model()
+    }
+
+    pub(crate) fn server_chat_model(&self) -> String {
         if let Some(m) = self.selected_bot().and_then(|b| b.chat_model.clone()) {
             return m;
         }
@@ -2251,7 +2687,7 @@ impl BootsApp {
             .iter()
             .map(|m| {
                 let who = if m.role == Role::User {
-                    self.prefs.display_name.as_str()
+                    m.author.as_deref().unwrap_or(&self.prefs.display_name)
                 } else {
                     bot_name.as_ref()
                 };
@@ -2295,6 +2731,7 @@ impl BootsApp {
         self.composer_field
             .update(cx, |f, cx| f.set_content(prompt, cx));
         self.composer_prompts_open = false;
+        self.provider_settings.picker.open = false;
         self.bot_profile_open = false;
         window.focus(&focus, cx);
         cx.notify();
@@ -2418,9 +2855,37 @@ impl BootsApp {
                             ),
                     )
                     .child(line_input::labeled_field("Server", url_field))
-                    .child(line_input::labeled_field("Pairing code", code_field))
+                    .child(line_input::labeled_field(
+                        if self.register {
+                            "Server password (if required)"
+                        } else {
+                            "Invitation or device code"
+                        },
+                        code_field,
+                    ))
+                    .child(compact_button(
+                        "register-mode",
+                        if self.register {
+                            "Use an invitation"
+                        } else {
+                            "Create a new account"
+                        },
+                        None,
+                        true,
+                        cx.listener(|app, _, _, cx| {
+                            app.register = !app.register;
+                            app.code_field.update(cx, |f, cx| f.clear(cx));
+                            app.status_line = if app.register {
+                                "Registration must be enabled on this server."
+                            } else {
+                                "Enter a one-time code."
+                            }
+                            .into();
+                            cx.notify();
+                        }),
+                    ))
                     .child(primary_button(
-                        "Connect",
+                        if self.register { "Register" } else { "Connect" },
                         accent,
                         true,
                         cx.listener(|this, _, _, cx| {
@@ -2440,14 +2905,16 @@ impl BootsApp {
     fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let target = if self.overlay != Overlay::None {
             Layer::Modal(self.overlay)
-        } else if let Some((id, position)) = &self.bot_menu {
-            Layer::Bot(id.clone(), *position)
+        } else if let Some(menu) = &self.bot_menu {
+            menu.clone()
         } else if self.profile_menu_open {
             Layer::Profile
         } else if self.composer_plus_open {
             Layer::Plus
         } else if self.composer_prompts_open {
             Layer::Prompts
+        } else if self.provider_settings.picker.open {
+            Layer::Models
         } else {
             Layer::Hidden
         };
@@ -2461,6 +2928,7 @@ impl BootsApp {
             && let Some(id) = &selected
         {
             self.unread_bots.remove(id);
+            self.mark_visible_routines_read(cx);
         }
         let composer_field = self.composer_field.clone();
         let search_field = self.search_field.clone();
@@ -2495,19 +2963,7 @@ impl BootsApp {
         let accent = self.effective_accent();
         let compact = self.prefs.compact_messages;
 
-        let filtered_bots: Vec<(usize, &Bot)> = self
-            .bots
-            .iter()
-            .enumerate()
-            .filter(|(_, bot)| {
-                if query.is_empty() {
-                    return true;
-                }
-                bot.name.to_lowercase().contains(&query)
-                    || bot.instructions.to_lowercase().contains(&query)
-            })
-            .collect();
-
+        let bot_list = self.render_groups(&query, window, cx);
         let pinned_bots = self.pinned_bots_list();
         let tile_right = self
             .hovered_pinned_bot_id
@@ -2552,6 +3008,9 @@ impl BootsApp {
                     }
                     cx.notify();
                 }),
+                cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                    this.open_group_editor("", event.position(), window, cx);
+                }),
                 cx.listener(|this, _, window, cx| {
                     this.open_create_bot_modal(window, cx);
                 }),
@@ -2581,7 +3040,7 @@ impl BootsApp {
                             let menu_id = bot.id.clone();
                             let bot_id = bot.id.clone();
                             let hover_id = bot.id.clone();
-                            let name = bot.name.clone();
+                            let name = bot.label();
                             let shape = BlobShape::from_bot(
                                 bot.avatar_shape.as_deref(),
                                 &bot.id,
@@ -2589,8 +3048,8 @@ impl BootsApp {
                             );
                             let color =
                                 theme::bot_accent_for_index(*orig_idx, bot.accent_color.as_deref());
-                            let show_dot =
-                                self.unread_bots.contains(&bot.id);
+                            let show_dot = self.unread_bots.contains(&bot.id)
+                                || self.routines.unread_for_bot(&bot.id);
                             pinned_bot_tile(
                                 bot_id.clone(),
                                 name,
@@ -2614,6 +3073,9 @@ impl BootsApp {
                                     }
                                     cx.notify();
                                 }),
+                            ).on_drag(
+                                groups::Moving::Bot(bot.id.clone()),
+                                self.start_drag(bot.label(), Some((shape, color)), cx),
                             )
                         })),
                 )
@@ -2623,69 +3085,7 @@ impl BootsApp {
                     .relative()
                     .flex_1()
                     .min_h(px(0.))
-                    .child(
-                        div()
-                            .id("bot-list-scroll")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .px(px(8.))
-                            .pb(px(28.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .child(sidebar_section_label("Workspace"))
-                            .when(filtered_bots.is_empty(), |el| {
-                                el.child(
-                                    div()
-                                        .px(px(12.))
-                                        .py(px(10.))
-                                        .text_size(px(12.5))
-                                        .text_color(theme::text_muted())
-                                        .child(if self.bots.is_empty() {
-                                            "No bots yet. Click + to create one."
-                                        } else {
-                                            "No matching bots."
-                                        }),
-                                )
-                            })
-                            .children(filtered_bots.iter().map(|(orig_idx, bot)| {
-                                let active = selected.as_deref() == Some(bot.id.as_str());
-                                let pinned = self.prefs.pinned_bot_ids.contains(&bot.id);
-                                let menu_id = bot.id.clone();
-                                let bot_id = bot.id.clone();
-                                let pin_id = bot.id.clone();
-                                let name = bot.name.clone();
-                                let preview = self.bot_preview(bot);
-                                let shape = BlobShape::from_bot(
-                                    bot.avatar_shape.as_deref(),
-                                    &bot.id,
-                                    *orig_idx,
-                                );
-                                let color = theme::bot_accent_for_index(
-                                    *orig_idx,
-                                    bot.accent_color.as_deref(),
-                                );
-                                bot_list_row(
-                                    bot_id.clone(),
-                                    name,
-                                    preview,
-                                    shape,
-                                    color,
-                                    active,
-                                    pinned,
-                                    cx.listener(move |this, event, _, cx| {
-                                        this.show_bot_menu(menu_id.clone(), event, cx);
-                                    }),
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.bot_action(bot_id.clone(), BotAction::Open, cx);
-                                    }),
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.toggle_pin_bot(pin_id.clone(), cx);
-                                    }),
-                                )
-                            }))
-                            .when(query.is_empty(), |col| col.child(self.render_routine_list(cx))),
-                    )
+                    .child(bot_list)
                     .child(
                         div()
                             .absolute()
@@ -2696,6 +3096,12 @@ impl BootsApp {
                     ),
             )
             .child(profile_footer(
+                self.members
+                    .iter()
+                    .find(|member| member.me)
+                    .map(|member| member.avatar.trim())
+                    .filter(|avatar| !avatar.is_empty())
+                    .map(str::to_owned),
                 self.prefs.user_initials(),
                 self.prefs.display_name.clone(),
                 self.profile_menu_open,
@@ -2719,6 +3125,15 @@ impl BootsApp {
         let raw_bot_accent = self.selected_bot_raw_accent();
         let effective_model = self.effective_chat_model();
         let messages = &self.messages;
+        let animate = !cx.reduce_motion() && window.is_window_active();
+        let turn = crate::motion::Turn::render(
+            &mut self.turn_motion,
+            messages.last().map_or("", |line| line.text.as_str()),
+            streaming,
+            animate,
+            window,
+            cx,
+        );
         let last_assistant_idx = messages.iter().rposition(|m| m.role == Role::Assistant);
         let react_idx = self.react_menu_idx;
         let more_idx = self.more_menu_idx;
@@ -2736,7 +3151,10 @@ impl BootsApp {
             .enumerate()
             .map(|(idx, line)| {
                 let is_user = line.role == Role::User;
-                let grouped_prev = idx > 0 && messages[idx - 1].role == line.role;
+                let grouped_prev = idx > 0
+                    && line.routine.is_none()
+                    && messages[idx - 1].role == line.role
+                    && messages[idx - 1].author == line.author;
                 let show_actions = Some(idx) == last_assistant_idx && !streaming;
                 let reply_text = line.text.clone();
                 let copy_text = line.text.clone();
@@ -2749,9 +3167,18 @@ impl BootsApp {
                 );
                 let view_rx = cx.entity();
                 let memory_view = cx.entity();
-                chat_message_row(
+                let exchange = line.dialogue.as_ref().map(|d| self.exchange_link(idx, d, message_width, cx));
+                let row = chat_message_row(
                     MessageRow {
-                        choices: line.choices.as_ref()
+                        selection: crate::widgets::BubbleSelection::new(&msg_id_str, window, cx),
+                        routine: line.routine.as_ref(),
+                        author: line
+                            .author
+                            .clone()
+                            .filter(|_| self.selected_bot().is_some_and(|b| b.shared)),
+                        choices: line
+                            .choices
+                            .as_ref()
                             .filter(|_| !streaming && idx + 1 == messages.len())
                             .map(|q| q.render(accent, cx)),
                         idx,
@@ -2760,15 +3187,20 @@ impl BootsApp {
                         text: line.text.clone(),
                         images: &line.images,
                         reactions: &line.reactions,
-                        tool_calls: &line.tool_calls,
+                        tool_calls: if exchange.is_some() { &[] } else { &line.tool_calls },
                         tools_expanded: line.tools_expanded,
                         accent,
                         grouped_with_prev: grouped_prev,
-                        grouped_with_next: messages
-                            .get(idx + 1)
-                            .is_some_and(|next| next.role == line.role),
+                        grouped_with_next: messages.get(idx + 1).is_some_and(|next| {
+                            next.routine.is_none() && next.role == line.role && next.author == line.author
+                        }),
                         show_actions,
                         pending: streaming && idx + 1 == messages.len(),
+                        shape,
+                        animate_status: animate,
+                        turn: turn.as_ref().filter(|_| {
+                            messages.len() - idx == if is_user { 2 } else { 1 }
+                        }),
                         compact,
                         react_menu_open: react_idx == Some(idx),
                         more_menu_open: more_idx == Some(idx),
@@ -2828,10 +3260,19 @@ impl BootsApp {
                     cx.listener(move |this, _, _, cx| {
                         this.toggle_speak_message(idx, &speak_text, cx);
                     }),
-                )
+                );
+                if let Some(link) = exchange {
+                    div().w_full().flex_shrink_0().child(link)
+                        .when(!line.text.is_empty() || line.choices.is_some(), |el| el.child(row))
+                        .into_any_element()
+                } else {
+                    row.into_any_element()
+                }
             })
             .collect();
 
+        let running_routines = self.running_routine_notices(accent);
+        let empty_chat = messages.is_empty() && running_routines.is_empty();
         let chat_body = div()
             .id("chat-messages")
             .track_scroll(&self.chat_scroll)
@@ -2844,7 +3285,7 @@ impl BootsApp {
             .pb(px(38.))
             .flex()
             .flex_col()
-            .when(messages.is_empty(), |el| {
+            .when(empty_chat, |el| {
                 el.child(empty_chat_hero(
                     bot_name.clone(),
                     bot_instructions,
@@ -2853,13 +3294,15 @@ impl BootsApp {
                     Some(effective_model.clone()),
                 ))
             })
-            .when(!messages.is_empty(), |el| {
+            .when(!empty_chat, |el| {
                 el.child(context_divider(shape, raw_bot_accent, session_label))
                     .children(message_rows)
+                    .children(running_routines)
             });
 
         let plus_menu_open = self.composer_plus_open;
         let prompts_open = self.composer_prompts_open;
+        let models_open = self.provider_settings.picker.open;
         let saved_prompts = &self.prefs.saved_prompts;
         let reply_preview = self.reply_preview.clone();
         let attachments = &self.attachments;
@@ -2903,8 +3346,8 @@ impl BootsApp {
                         this.create_new_session_for_bot(&bid, cx);
                     }
                 }),
-                cx.listener(|this, _, _, cx| {
-                    this.copy_conversation(cx);
+                cx.listener(|this, _, window, cx| {
+                    this.open_bot_dialog(BotTab::Sharing, window, cx);
                 }),
                 cx.listener(|this, _, _, cx| {
                     this.prefs.right_rail_open = true;
@@ -2951,6 +3394,7 @@ impl BootsApp {
                             }),
                         ))
                     })
+                    .when(layer == Layer::Models, |el| el.child(self.model_picker(frame, cx)))
                     .when(layer == Layer::Prompts, |el| {
                         let view = cx.entity();
                         el.child(composer_prompts_popover(
@@ -2975,8 +3419,10 @@ impl BootsApp {
                         accent,
                         has_text,
                         streaming,
+                        self.desktop_turn.is_some(),
                         composer_focused,
                         plus_menu_open || prompts_open,
+                        self.provider_button(cx),
                         reply_preview,
                         attachments,
                         cx.listener(|this, _, _, cx| {
@@ -3005,7 +3451,15 @@ impl BootsApp {
                             cx.notify();
                         }),
                         cx.listener(|this, _, _, cx| {
-                            this.send_message(cx);
+                            if this.desktop_turn.is_some() {
+                                this.finish_reply();
+                                if let Some(id) = this.session_id.clone() {
+                                    this.open_existing_session(&id, cx);
+                                }
+                                cx.notify();
+                            } else {
+                                this.send_message(cx);
+                            }
                         }),
                     )),
             );
@@ -3098,7 +3552,10 @@ impl BootsApp {
                                                         let del_id = sess.id.clone();
                                                         session_row(
                                                             sess,
+                                                            self.selected_bot()
+                                                                .is_some_and(|b| b.owned),
                                                             is_active,
+                                                            self.routines.unread_for_chat(&sess.id),
                                                             accent,
                                                             cx.listener(move |this, _, _, cx| {
                                                                 this.open_existing_session(
@@ -3144,6 +3601,7 @@ impl BootsApp {
                                                 )
                                             }),
                                     )
+                                    .child(self.render_routine_list(cx))
                                     .child(rail_section_header("Active bot", None))
                                     .child(active_bot_status_card(
                                         bot_name.to_string(),
@@ -3272,11 +3730,15 @@ impl BootsApp {
                                         ),
                                         rail_action_row(
                                             "rail-act-edit",
-                                            icons::IconName::Pencil,
-                                            "Edit bot",
+                                            icons::IconName::Settings,
+                                            if self.selected_bot().is_some_and(|b| b.owned) {
+                                                "Bot settings"
+                                            } else {
+                                                "Bot access"
+                                            },
                                             true,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.open_bot_profile(cx);
+                                            cx.listener(|this, _, window, cx| {
+                                                this.open_bot_dialog(BotTab::Settings, window, cx);
                                             }),
                                         ),
                                         rail_action_row(
@@ -3289,6 +3751,30 @@ impl BootsApp {
                                             }),
                                         ),
                                     ]))
+                                    .when_some(self.selected_bot().filter(|b| b.owned), |panel, bot| {
+                                        let archive_id = bot.id.clone();
+                                        let delete_id = bot.id.clone();
+                                        panel.child(rail_card(vec![
+                                            rail_action_row(
+                                                "rail-act-archive",
+                                                icons::IconName::Archive,
+                                                "Archive bot",
+                                                false,
+                                                cx.listener(move |app, _, window, cx| {
+                                                    app.confirm_remove_bot(archive_id.clone(), false, window, cx);
+                                                }),
+                                            ),
+                                            rail_action_row(
+                                                "rail-act-delete",
+                                                icons::IconName::Trash,
+                                                "Delete bot",
+                                                true,
+                                                cx.listener(move |app, _, window, cx| {
+                                                    app.confirm_remove_bot(delete_id.clone(), true, window, cx);
+                                                }),
+                                            ),
+                                        ]))
+                                    })
                             })
                             .when(!sessions_tab, |panel_view| {
                                 panel_view
@@ -3398,6 +3884,18 @@ impl BootsApp {
             .resize_drag
             .is_some_and(|d| d.side == ResizeSide::Right);
 
+        let chat = if let Some(view) = &self.exchange_view
+            && self.session_id.as_ref() == Some(&view.session)
+            && let Some(line) = self.messages.get(view.index)
+            && let Some(dialogue) = &line.dialogue
+            && dialogue.sent_at == view.sent_at
+        {
+            self.exchange_chat(view, dialogue, message_width, chat_inset, cx)
+        } else {
+            self.exchange_view = None;
+            chat.into_any_element()
+        };
+
         let right_side = if self.bot_profile_open {
             self.render_bot_profile(cx).into_any_element()
         } else {
@@ -3432,7 +3930,6 @@ impl BootsApp {
                 .into_any_element()
         };
 
-        let toast = self.toast_message.clone();
         let profile_menu_open = self.profile_menu_open;
         let overlay = match layer { Layer::Modal(overlay) => overlay, _ => Overlay::None };
         let total_bots = self.bots.len();
@@ -3459,6 +3956,7 @@ impl BootsApp {
                 profile_menu_open
                     || plus_menu_open
                     || prompts_open
+                    || models_open
                     || react_idx.is_some()
                     || more_idx.is_some(),
                 |el| {
@@ -3470,6 +3968,9 @@ impl BootsApp {
                         }
                         if plus_menu_open {
                             this.composer_plus_open = false;
+                        }
+                        if models_open {
+                            this.provider_settings.picker.open = false;
                         }
                         if prompts_open {
                             this.composer_prompts_open = false;
@@ -3540,6 +4041,13 @@ impl BootsApp {
                 ))
             })
             .when_some(self.render_bot_menu(&layer, frame, cx), |el, menu| el.child(menu))
+            .when_some(
+                match overlay {
+                    Overlay::Bot(tab) => Some(tab),
+                    _ => None,
+                },
+                |el, tab| el.child(self.render_bot_dialog(tab, frame, cx)),
+            )
             .when(overlay == Overlay::Memory, |el| {
                 el.child(self.render_memory_modal(frame, cx))
             })
@@ -3559,7 +4067,20 @@ impl BootsApp {
                 },
                 |el, tab| el.child(self.render_settings_modal(tab, frame, cx)),
             )
-            .when_some(toast, |el, msg| el.child(floating_toast(msg, self.toast_visible)))
+            .when_some(self.removal.as_ref(), |el, request| {
+                el.child(self.render_bot_removal(request, cx))
+            })
+            .when_some(self.toast_message.clone(), |el, msg| {
+                if self.removal.is_none() && matches!(overlay, Overlay::Settings(_)) {
+                    return el; // Rendered inside the settings content pane.
+                }
+                let (left, right) = if overlay == Overlay::None && self.removal.is_none() {
+                    (sidebar_w + 1., if right_w > 0. { right_w + 1. } else { 0. })
+                } else {
+                    (0., 0.)
+                };
+                el.child(floating_toast(msg, self.toast_visible, left, right))
+            })
     }
 }
 
@@ -3642,4 +4163,174 @@ pub fn init(cx: &mut App) {
 #[allow(dead_code)]
 fn _app_ref() {
     let _ = application;
+}
+
+impl BootsApp {
+    fn watch_shared(&mut self, cx: &mut Context<Self>) {
+        use boots_client::LiveEvent;
+        use futures::StreamExt;
+        let Ok(client) = self.client() else { return };
+        let (events, connection) = runtime::live_events(client.clone());
+        let (tx, missed) = futures::channel::mpsc::channel(1);
+        self.routines.chat_refresh = Some(tx);
+        let mut events = futures::stream::select(events, missed);
+        self.live_task = Some(cx.spawn(async move |this, cx| {
+            let _connection = connection;
+            while let Some(event) = events.next().await {
+                if event == LiveEvent::Routines {
+                    if this.update(cx, |app, cx| app.refresh_routines(cx)).is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                let Ok((bot, sid, seq, sending, token)) = this.update(cx, |app, _| {
+                    (
+                        app.selected_bot_id.clone(),
+                        app.session_id.clone(),
+                        app.session_request_seq,
+                        app.streaming,
+                        app.continuation_token.clone(),
+                    )
+                }) else {
+                    break;
+                };
+                let sync = event == LiveEvent::Sync;
+                let mut refresh_bots = sync || event == LiveEvent::Bots;
+                let mut refresh_sessions = sync;
+                let mut refresh_messages = sync || event == LiveEvent::Members;
+                if let LiveEvent::Chat {
+                    bot_id,
+                    session_id,
+                    deleted,
+                } = &event
+                {
+                    if bot.as_ref() == Some(bot_id) {
+                        refresh_sessions = true;
+                        refresh_messages = !deleted && sid.as_ref() == Some(session_id);
+                        refresh_bots = sid.as_ref() != Some(session_id);
+                    } else {
+                        refresh_bots = true;
+                    }
+                }
+                let c = client.clone();
+                let selected = bot.clone();
+                let current = sid.clone();
+                // Serialize snapshots so a slower request cannot overwrite a newer event.
+                let snapshot = runtime::run(async move {
+                    let bots = if refresh_bots {
+                        Some(c.list_bots().await?)
+                    } else {
+                        None
+                    };
+                    let sessions = if refresh_sessions && let Some(id) = selected {
+                        Some(c.list_sessions(Some(&id)).await?)
+                    } else {
+                        None
+                    };
+                    let messages = if refresh_messages
+                        && !sending
+                        && let Some(id) = current
+                        && sessions
+                            .as_ref()
+                            .is_none_or(|rows| rows.iter().any(|s| s.id == id))
+                    {
+                        Some(c.list_messages(&id).await?)
+                    } else {
+                        None
+                    };
+                    Ok((bots, sessions, messages))
+                })
+                .await;
+                let Ok((bots, sessions, messages)) = snapshot else {
+                    let _ = this.update(cx, |app, cx| app.start_load_bots(cx));
+                    continue;
+                };
+                if this
+                    .update(cx, |app, cx| {
+                        if matches!(
+                            event,
+                            LiveEvent::Members | LiveEvent::Bots | LiveEvent::Sync
+                        ) {
+                            app.load_members(cx);
+                        }
+                        if let Some(bots) = bots {
+                            let revoked = app
+                                .selected_bot_id
+                                .as_ref()
+                                .is_some_and(|id| !bots.iter().any(|b| &b.id == id));
+                            app.bots = bots;
+                            app.sync_groups();
+                            app.bots_request += 1;
+                            if app.overlay == Overlay::Memory && !app.bots.iter().any(|b| b.id==app.memory.bot) {
+                                app.reset_memory(cx);
+                                app.overlay=Overlay::None;
+                            }
+                            if revoked || (app.selected_bot_id.is_none() && !app.bots.is_empty()) {
+                                app.session_request_seq += 1;
+                                app.finish_reply();
+                                app.session_id = None;
+                                app.continuation_token = None;
+                                app.messages.clear();
+                                app.sessions.clear();
+                                app.stop_speaking();
+                                app.reset_memory(cx);
+                                app.overlay = Overlay::None;
+                                app.bot_profile_open = false;
+                                app.reply_preview = None;
+                                app.attachments.clear();
+                                app.composer_field.update(cx, |field, cx| field.clear(cx));
+                                app.selected_bot_id = app.bots.first().map(|b| b.id.clone());
+                                app.sync_edit_fields_from_selected_bot(cx);
+                                app.sync_composer_theme(cx);
+                                if let Some(id) = app.selected_bot_id.clone() {
+                                    app.load_sessions_for_bot(&id, true, cx);
+                                }
+                                cx.notify();
+                                return;
+                            }
+                        }
+                        cx.notify();
+                        if app.selected_bot_id != bot
+                            || app.session_request_seq != seq
+                            || app.session_id != sid
+                        {
+                            return;
+                        }
+                        if let Some(sessions) = sessions {
+                            let missing = sid
+                                .as_ref()
+                                .is_some_and(|id| !sessions.iter().any(|s| &s.id == id));
+                            app.sessions = sessions;
+                            if missing {
+                                app.finish_reply();
+                                app.session_request_seq += 1;
+                                app.session_id = None;
+                                app.continuation_token = None;
+                                app.messages.clear();
+                                if let Some(next) = app.sessions.first().map(|s| s.id.clone()) {
+                                    app.open_existing_session(&next, cx);
+                                } else if let Some(id) = bot {
+                                    app.create_new_session_for_bot(&id, cx);
+                                }
+                                return;
+                            }
+                        }
+                        if let Some(resp) = messages
+                            && !app.streaming
+                            && app.continuation_token == token
+                        {
+                            let follow = app.chat_at_bottom();
+                            app.apply_messages(resp);
+                            if follow {
+                                app.chat_scroll.scroll_to_bottom();
+                            }
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+    }
 }

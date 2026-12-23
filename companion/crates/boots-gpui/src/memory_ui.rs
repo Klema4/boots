@@ -10,7 +10,7 @@ use gpui::{Context, FontWeight, Window, div, prelude::*, px};
 
 #[derive(Default)]
 pub(crate) struct MemoryUi {
-    bot: String,
+    pub(crate) bot: String,
     items: Vec<MemoryView>,
     shared: Option<String>,
     loading: bool,
@@ -180,7 +180,10 @@ impl BootsApp {
             .filter(|item| matches(item, &m.bot, &query))
             .collect();
         let shared = m.shared.as_deref().unwrap_or("").trim();
-        let show_shared = !shared.is_empty() && shared.to_lowercase().contains(&query);
+        let owned = bot.is_some_and(|b| b.owned);
+        let show_shared = bot.is_some_and(|b| !b.shared)
+            && !shared.is_empty()
+            && shared.to_lowercase().contains(&query);
         let empty = if query.is_empty() {
             "No memories saved yet. Ask this bot to remember something."
         } else {
@@ -218,7 +221,7 @@ impl BootsApp {
                                     date.format("%d %b %Y")
                                 )),
                         )
-                        .when(!m.busy, |el| {
+                        .when(owned && !m.busy, |el| {
                             el.child(
                                 div()
                                     .id(format!("forget-{id}"))

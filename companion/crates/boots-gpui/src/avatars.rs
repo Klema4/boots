@@ -121,6 +121,7 @@ pub const BOT_COLOR_SWATCHES: [&str; 11] = [
 pub enum AvatarMotion {
     Static,
     Sidebar,
+    Upright,
     Picker,
     Idle,
     Active,
@@ -282,7 +283,11 @@ impl MotionState {
         approach(&mut self.pose.perk, target.perk, 15.);
 
         let mut pose = self.pose;
-        if matches!(motion, AvatarMotion::Idle | AvatarMotion::Active) || target.perk > 0.1 {
+        if matches!(
+            motion,
+            AvatarMotion::Upright | AvatarMotion::Idle | AvatarMotion::Active
+        ) || target.perk > 0.1
+        {
             if let Some(elapsed) = now.checked_duration_since(self.blink_at) {
                 let t = elapsed.as_secs_f32();
                 if t < 0.165 {
@@ -372,12 +377,21 @@ impl Avatar {
         })
     }
 
+    fn head_angle(&self, pose: Pose, shape_tilt: f32) -> f32 {
+        let tilt = if matches!(self.motion, AvatarMotion::Upright | AvatarMotion::Picker) {
+            0.
+        } else {
+            shape_tilt.to_radians()
+        };
+        let nod = -0.10 * (pose.turn - Pose::rest(self.shape, self.motion).turn);
+        tilt + nod
+    }
+
     fn paint(&self, bounds: Bounds<Pixels>, pose: Pose, window: &mut Window) {
         let silhouette = self.shape.silhouette();
         let scale = self.size / 64.;
         let center = bounds.center();
-        let nod = -0.10 * (pose.turn - Pose::rest(self.shape, self.motion).turn);
-        let (sin, cos) = (silhouette.tilt.to_radians() + nod).sin_cos();
+        let (sin, cos) = self.head_angle(pose, silhouette.tilt).sin_cos();
         let lift = 1.35 * pose.bob - 0.6 * pose.blink;
         let stretch = 0.025 * pose.perk + 0.018 * pose.bob - 0.018 * pose.blink;
         let project =
@@ -491,6 +505,7 @@ mod tests {
     fn only_workspace_rows_keep_their_side_glance() {
         for shape in BlobShape::ALL {
             for mode in [
+                AvatarMotion::Upright,
                 AvatarMotion::Idle,
                 AvatarMotion::Active,
                 AvatarMotion::Picker,
@@ -501,6 +516,25 @@ mod tests {
             }
             let row = Pose::rest(shape, AvatarMotion::Sidebar);
             assert!(row.x > 0. && row.y < 0.);
+        }
+    }
+
+    #[test]
+    fn pinned_and_preview_avatars_rest_upright_and_still_follow_the_pointer() {
+        for shape in BlobShape::ALL {
+            let tilt = shape.silhouette().tilt;
+            for motion in [AvatarMotion::Upright, AvatarMotion::Picker] {
+                let avatar = Avatar::new(shape, Hsla::default(), 60., motion);
+                let rest = Pose::rest(shape, motion);
+                assert_eq!(avatar.head_angle(rest, tilt), 0.);
+                assert!(avatar.head_angle(rest.looking_at(20., 0., 60.), tilt) < 0.);
+            }
+
+            let row = Avatar::new(shape, Hsla::default(), 36., AvatarMotion::Sidebar);
+            assert_eq!(
+                row.head_angle(Pose::rest(shape, row.motion), tilt),
+                tilt.to_radians()
+            );
         }
     }
 

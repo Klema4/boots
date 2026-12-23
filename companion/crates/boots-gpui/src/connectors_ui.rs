@@ -509,28 +509,40 @@ impl BootsApp {
             return;
         };
         let bot_id = self.selected_bot_id.clone();
-        cx.spawn(async move |this, cx| {
-            let catalog_res = runtime::block_on(client.list_connector_catalog());
-            let list_res = runtime::block_on(client.list_connectors(bot_id.as_deref()));
+        self.connector_error = None;
+        // Replacing the task cancels delivery of results for the previous bot.
+        self.connector_fetch = Some(cx.spawn(async move |this, cx| {
+            let result = runtime::run(async move {
+                Ok(futures::join!(
+                    client.list_connector_catalog(),
+                    client.list_connectors(bot_id.as_deref())
+                ))
+            })
+            .await;
             let _ = this.update(cx, |app, cx| {
-                if let Ok(cat) = catalog_res {
-                    app.connector_catalog = cat.providers;
-                    app.connector_mcp_presets = cat.mcp_presets;
-                    app.oauth_redirect_uri = cat.oauth_redirect_uri;
-                    app.google_oauth_status = cat.google_oauth;
-                }
-                match list_res {
-                    Ok(list) => {
-                        app.connectors = list;
+                app.connector_error = match result {
+                    Ok((catalog, list)) => {
+                        let mut error = None;
+                        match catalog {
+                            Ok(cat) => {
+                                app.connector_catalog = cat.providers;
+                                app.connector_mcp_presets = cat.mcp_presets;
+                                app.oauth_redirect_uri = cat.oauth_redirect_uri;
+                                app.google_oauth_status = cat.google_oauth;
+                            }
+                            Err(e) => error = Some(format!("Could not load app catalog: {e}")),
+                        }
+                        match list {
+                            Ok(list) => app.connectors = list,
+                            Err(e) => error = Some(format!("Could not load connectors: {e}")),
+                        }
+                        error
                     }
-                    Err(e) => {
-                        app.connector_error = Some(format!("Could not load connectors: {e}"));
-                    }
-                }
+                    Err(e) => Some(format!("Could not load connectors: {e}")),
+                };
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     pub(crate) fn open_connectors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1401,7 +1413,17 @@ impl BootsApp {
                         .bg(theme::danger_bg())
                         .text_size(px(12.5))
                         .text_color(theme::danger_text())
-                        .child(msg),
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(div().flex_1().child(msg))
+                        .child(compact_button(
+                            "retry-connectors",
+                            "Retry",
+                            Some(accent),
+                            true,
+                            cx.listener(|this, _, _, cx| this.fetch_connectors(cx)),
+                        )),
                 )
             });
         if let Some(form) = form_el {
@@ -1796,7 +1818,7 @@ impl BootsApp {
                     )),
             )
             .when(expanded, |card| {
-                card.child(self.connector_actions(conn, accent, cx))
+                card.child(crate::motion::reveal("connector-actions", self.connector_actions(conn, accent, cx)))
             })
             .into_any_element()
     }
@@ -1806,7 +1828,7 @@ impl BootsApp {
         conn: &ConnectorView,
         accent: Hsla,
         cx: &Context<Self>,
-    ) -> gpui::AnyElement {
+    ) -> gpui::Div {
         let testing = self.connector_testing_id.as_ref() == Some(&conn.id);
         let confirming = self.connector_confirm_delete_id.as_ref() == Some(&conn.id);
         let write_id = conn.id.clone();
@@ -1884,7 +1906,6 @@ impl BootsApp {
                         }),
                     )),
             )
-            .into_any_element()
     }
 
     fn render_connector_form(

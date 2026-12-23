@@ -137,7 +137,7 @@ impl LineInput {
             area: None,
             focus_handle: cx.focus_handle(),
             content: "".into(),
-            placeholder: "Pairing code".into(),
+            placeholder: "Enter code or password".into(),
             variant: LineInputVariant::Form,
             caret_color: None,
             key_context: "PairingInput",
@@ -148,7 +148,7 @@ impl LineInput {
             last_bounds: None,
             scroll_x: px(0.),
             is_selecting: false,
-            masked: false,
+            masked: true,
             on_paste_image: None,
         }
     }
@@ -1080,6 +1080,13 @@ pub fn register_line_input_bindings(cx: &mut App) {
             gpui::KeyBinding::new("end", End, c),
         ]);
     }
+    let bubble = Some("BubbleText");
+    bindings.extend([
+        gpui::KeyBinding::new("cmd-c", Copy, bubble),
+        gpui::KeyBinding::new("cmd-a", SelectAll, bubble),
+        gpui::KeyBinding::new("ctrl-c", Copy, bubble),
+        gpui::KeyBinding::new("ctrl-a", SelectAll, bubble),
+    ]);
     let area = Some("TextArea");
     bindings.extend([
         gpui::KeyBinding::new("enter", NewLine, area),

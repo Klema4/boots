@@ -28,16 +28,44 @@ pub fn reply_events(
     continuation: String,
     text: String,
     images: Vec<boots_client::MessageImage>,
-) -> futures::channel::mpsc::Receiver<anyhow::Result<boots_client::StreamItem>> {
+    selection: Option<crate::providers::Selection>,
+) -> (
+    futures::channel::mpsc::Receiver<anyhow::Result<boots_client::StreamItem>>,
+    tokio::task::AbortHandle,
+) {
     use boots_client::StreamItem;
     use futures::{SinkExt, StreamExt};
 
     let (mut tx, rx) = futures::channel::mpsc::channel(64);
-    runtime().spawn(async move {
-        let mut stream = match client
-            .post_message_stream(&session_id, &continuation, &text, images)
-            .await
-        {
+    let worker = runtime().spawn(async move {
+        let result = if let Some(selection) = selection {
+            if !matches!(
+                selection.provider.status().await,
+                crate::providers::Status::Ready(_)
+            ) {
+                let _ = tx
+                    .send(Err(anyhow::anyhow!(
+                        "Check {} in Settings → Models",
+                        selection.provider.label()
+                    )))
+                    .await;
+                return;
+            }
+            let selection = selection.resolve_default().await;
+            let local_images = std::sync::Arc::new(images.clone());
+            client
+                .post_desktop_message(&session_id, &continuation, &text, images, move |prompt| {
+                    let selection = selection.clone();
+                    let images = local_images.clone();
+                    async move { selection.generate(prompt, &images).await }
+                })
+                .await
+        } else {
+            client
+                .post_message_stream(&session_id, &continuation, &text, images)
+                .await
+        };
+        let mut stream = match result {
             Ok(stream) => stream,
             Err(error) => {
                 let _ = tx.send(Err(error)).await;
@@ -52,7 +80,7 @@ pub fn reply_events(
         }
         let _ = tx.send(Err(anyhow::anyhow!("Reply interrupted"))).await;
     });
-    rx
+    (rx, worker.abort_handle())
 }
 
 pub async fn run<T: Send + 'static>(
@@ -105,7 +133,14 @@ mod tests {
             .unwrap();
         });
 
-        let mut events = reply_events(client, "chat".into(), "start".into(), "Hi".into(), vec![]);
+        let (mut events, _) = reply_events(
+            client,
+            "chat".into(),
+            "start".into(),
+            "Hi".into(),
+            vec![],
+            None,
+        );
         assert!(events.next().now_or_never().is_none());
         advance.send(()).unwrap();
         assert!(matches!(futures::executor::block_on(events.next()),
@@ -116,5 +151,34 @@ mod tests {
             Some(Ok(StreamItem::TurnCompleted { continuation_token })) if continuation_token == "next"));
         assert!(futures::executor::block_on(events.next()).is_none());
         server.join().unwrap();
+    }
+}
+
+/// Dropping the GPUI consumer on sign-out cancels both the socket and reconnect timer.
+pub fn live_events(
+    client: boots_client::BootsClient,
+) -> (
+    futures::channel::mpsc::Receiver<boots_client::LiveEvent>,
+    LiveConnection,
+) {
+    use futures::{SinkExt, StreamExt};
+
+    let (mut tx, rx) = futures::channel::mpsc::channel(32);
+    let worker = runtime().spawn(async move {
+        let events = client.live_events();
+        futures::pin_mut!(events);
+        while let Some(event) = events.next().await {
+            if tx.send(event).await.is_err() {
+                break;
+            }
+        }
+    });
+    (rx, LiveConnection(worker))
+}
+
+pub struct LiveConnection(tokio::task::JoinHandle<()>);
+impl Drop for LiveConnection {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }

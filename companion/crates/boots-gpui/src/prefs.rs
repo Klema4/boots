@@ -1,3 +1,5 @@
+mod sidebar;
+pub(crate) use sidebar::Sidebar;
 use std::fs;
 use std::path::PathBuf;
 
@@ -109,6 +111,11 @@ pub struct UiPrefs {
     pub send_with_cmd_enter: bool,
     pub compact_messages: bool,
     pub display_name: String,
+    /// Local chat overrides keyed by bot UUID. No login data lives here.
+    pub providers: std::collections::HashMap<String, crate::providers::Selection>,
+    pub(crate) sidebars: std::collections::HashMap<String, Sidebar>,
+    /// Legacy memberships, imported by UUID as bots become available.
+    pub bot_groups: std::collections::HashMap<String, String>,
     pub pinned_bot_ids: Vec<String>,
     pub saved_prompts: Vec<SavedPrompt>,
 }
@@ -124,6 +131,9 @@ impl Default for UiPrefs {
             send_with_cmd_enter: false,
             compact_messages: false,
             display_name: "You".into(),
+            providers: Default::default(),
+            sidebars: Default::default(),
+            bot_groups: Default::default(),
             pinned_bot_ids: Vec::new(),
             saved_prompts: vec![
                 SavedPrompt {
@@ -215,6 +225,34 @@ impl UiPrefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_memberships_migrate_without_changing_pins() {
+        let mut prefs: UiPrefs = serde_json::from_str(r#"{"pinned_bot_ids":["a"],"bot_groups":{"a":"Práce","b":"Práce","x":"Other"}}"#).unwrap();
+        let list = prefs.sidebars.entry("pair".into()).or_default();
+        list.sync(["b", "a", "c"].into_iter(), &mut prefs.bot_groups);
+        let saved = serde_json::to_vec(&prefs).unwrap();
+        let restored: UiPrefs = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(restored.sidebars["pair"].groups[0].bots, ["b", "a"]);
+        assert_eq!(restored.sidebars["pair"].groups[0].name, "Práce");
+        assert_eq!(restored.bot_groups["x"], "Other");
+        assert_eq!(restored.pinned_bot_ids, ["a"]);
+    }
+
+    #[test]
+    fn chat_models_survive_restart_independently_for_each_bot() {
+        use crate::providers::{Provider, Selection};
+        let mut prefs: UiPrefs = serde_json::from_str("{}").unwrap();
+        assert!(prefs.providers.is_empty());
+        for (bot, provider, id) in [("first", Provider::Codex, "model-a"), ("second", Provider::Antigravity, "model-b")] {
+            prefs.providers.insert(bot.into(), Selection { provider, model: id.into(), effort: Some("high".into()) });
+        }
+        let restored: UiPrefs = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert_eq!(restored.providers["first"].model, "model-a");
+        assert_eq!(restored.providers["first"].effort.as_deref(), Some("high"));
+        assert_eq!(restored.providers["second"].provider, Provider::Antigravity);
+        assert_eq!(restored.providers["second"].model, "model-b");
+    }
 
     #[test]
     fn window_size_survives_restart_and_ignores_invalid_resize_events() {

@@ -5,7 +5,7 @@ use crate::{
     widgets::compact_button,
 };
 use boots_client::Question;
-use gpui::{AnyElement, Context, Hsla, div, prelude::*, px};
+use gpui::{AnimationExt, AnyElement, Context, Hsla, div, prelude::*, px};
 
 #[derive(Clone)]
 pub(crate) struct Choices {
@@ -78,16 +78,6 @@ impl Choices {
                     .justify_center()
                     .rounded(px(if multiple { 5. } else { 8. }))
                     .border_1()
-                    .border_color(if active {
-                        theme::accent_surface(accent)
-                    } else {
-                        theme::text_muted()
-                    })
-                    .bg(if active {
-                        theme::accent_surface(accent)
-                    } else {
-                        theme::input_bg()
-                    })
                     .when(active && multiple, |el| {
                         el.child(icons::icon(IconName::Check, 12., theme::user_bubble_text()))
                     })
@@ -98,6 +88,11 @@ impl Choices {
                                 .rounded_full()
                                 .bg(theme::user_bubble_text()),
                         )
+                    })
+                    .with_spring("choice", crate::motion::response(active), move |el, t| {
+                        let fill = theme::accent_surface(accent).opacity(t.clamp(0., 1.));
+                        el.bg(theme::input_bg().blend(fill))
+                            .border_color(theme::text_muted().blend(fill))
                     });
                 div()
                     .id(("question-option", i))

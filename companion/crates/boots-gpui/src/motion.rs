@@ -1,7 +1,7 @@
 //! GPUI presentation transitions. Layout never depends on the animation clock.
 use crate::app::Overlay;
 use gpui::{
-    Animation, App, Div, Element, Hsla, IntoElement, SpringAnimation, SpringConfig,
+    Animation, AnimationExt, App, Div, Element, Hsla, IntoElement, SpringAnimation, SpringConfig,
     Stateful, Window, ease_out_quint, prelude::*, rgb,
 };
 use gpui::{
@@ -13,6 +13,16 @@ pub fn fade(ms: u64) -> Animation {
     Animation::new(Duration::from_millis(ms)).with_easing(ease_out_quint())
 }
 
+/// Animate the surface inside its anchor so snapping and scroll extents stay fixed.
+pub fn reveal(
+    id: impl Into<gpui::ElementId>,
+    surface: impl IntoElement + Styled + 'static,
+) -> impl IntoElement {
+    surface.with_animation(id, fade(160), |el, t| {
+        el.opacity(t).top(px(-4. * (1. - t)))
+    })
+}
+
 #[derive(Clone, PartialEq, Default)]
 pub enum Layer {
     #[default]
@@ -21,7 +31,9 @@ pub enum Layer {
     Profile,
     Plus,
     Prompts,
+    Models,
     Bot(String, Point<Pixels>),
+    Group(String, Point<Pixels>),
 }
 
 #[derive(Default)]
@@ -59,7 +71,7 @@ impl Presence {
                 (
                     Layer::Modal(Overlay::Settings(_)),
                     Layer::Modal(Overlay::Settings(_))
-                )
+                ) | (Layer::Modal(Overlay::Bot(_)), Layer::Modal(Overlay::Bot(_)))
             );
         if opening {
             if !same {
@@ -114,6 +126,108 @@ impl Frame {
             offset: px(6. * (1. - self.opacity())),
         }
     }
+}
+
+/// Only a locally submitted turn starts this timeline. The stream and scroll
+/// position always use the complete message, even while its newest text fades in.
+pub struct Turn {
+    sent: Instant,
+    reply: Option<Instant>,
+    finished: Option<Instant>,
+    seen: usize,
+    recent: Vec<(std::ops::Range<usize>, Instant)>,
+}
+
+pub struct TurnFrame {
+    pub sent: f32,
+    pub reply: f32,
+    pub actions: f32,
+    pub highlights: Vec<(std::ops::Range<usize>, f32)>,
+}
+
+impl Turn {
+    pub fn new(sent: Instant) -> Self {
+        Self {
+            sent,
+            reply: None,
+            finished: None,
+            seen: 0,
+            recent: Vec::new(),
+        }
+    }
+
+    pub fn render(
+        active: &mut Option<Self>,
+        text: &str,
+        streaming: bool,
+        animate: bool,
+        window: &Window,
+        cx: &App,
+    ) -> Option<TurnFrame> {
+        if !animate {
+            *active = None;
+            return None;
+        }
+        let turn = active.as_mut()?;
+        let now = cx.background_executor().now();
+        if !streaming {
+            turn.finished.get_or_insert(now);
+        }
+        let frame = turn.sample(text, now);
+        if frame.sent < 1. || frame.reply < 1. || frame.actions < 1. || !frame.highlights.is_empty()
+        {
+            window.request_animation_frame();
+        } else if !streaming {
+            *active = None;
+        }
+        Some(frame)
+    }
+
+    fn sample(&mut self, text: &str, now: Instant) -> TurnFrame {
+        let progress = |start, ms: f32| {
+            let t = (now.saturating_duration_since(start).as_secs_f32() * 1000. / ms).min(1.);
+            1. - (1. - t).powi(3)
+        };
+        let sent = progress(self.sent, 300.);
+        // Group all deltas received between two paints. Never dim earlier words
+        // again, even if the server flushes many tokens in one batch.
+        if text.len() > self.seen {
+            if self.reply.is_some() {
+                self.recent.push((self.seen..text.len(), now));
+            } else if !text.trim().is_empty() {
+                self.reply = Some(now);
+            }
+            self.seen = text.len();
+        }
+        let reply = match self.reply {
+            Some(start) => progress(start, 230.),
+            None => progress(self.sent + Duration::from_millis(75), 260.),
+        };
+        self.recent
+            .retain(|(_, at)| now.duration_since(*at) < Duration::from_millis(180));
+        let highlights = self
+            .recent
+            .iter()
+            .map(|(range, at)| (range.clone(), progress(*at, 180.)))
+            .collect();
+        TurnFrame {
+            sent,
+            reply,
+            actions: self.finished.map_or(1., |start| progress(start, 180.)),
+            highlights,
+        }
+    }
+}
+
+pub fn arrive(row: impl IntoElement + Styled, progress: f32, distance: f32) -> AnyElement {
+    if progress >= 1. {
+        return row.into_any_element();
+    }
+    Panel {
+        child: row.opacity(progress).into_any_element(),
+        offset: px(distance * (1. - progress)),
+    }
+    .into_any_element()
 }
 
 // Offset during prepaint so layout stays fixed and hitboxes follow the panel.
@@ -192,7 +306,41 @@ impl Feedback for Stateful<Div> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::SettingsTab;
+    use crate::app::{BotTab, SettingsTab};
+
+    #[test]
+    fn sent_message_leads_the_status_and_first_reply_has_its_own_entrance() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut turn = Turn::new(start);
+        let early = turn.sample("", at(50));
+        assert!(early.sent > 0. && early.sent < 1.);
+        assert_eq!(early.reply, 0.);
+        assert_eq!(turn.sample(" ", at(350)).reply, 1.);
+        let first = turn.sample(" Hello", at(400));
+        assert_eq!(first.sent, 1.);
+        assert_eq!(first.reply, 0.);
+        assert!(turn.sample(" Hello", at(480)).reply > 0.);
+        assert_eq!(turn.sample(" Hello", at(650)).reply, 1.);
+    }
+
+    #[test]
+    fn only_fresh_bytes_fade_and_repaints_do_not_restart_them() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut turn = Turn::new(start);
+        turn.sample("Pří", start);
+        let text = "Příliš\r\n🌱";
+        let frame = turn.sample(text, at(250));
+        assert_eq!(frame.highlights.len(), 1);
+        assert_eq!(&text[frame.highlights[0].0.clone()], "liš\r\n🌱");
+        let frame = turn.sample("Příliš\r\n🌱!", at(290));
+        assert_eq!(frame.reply, 1.);
+        assert_eq!(frame.highlights.len(), 2);
+        assert!(frame.highlights[0].1 > frame.highlights[1].1);
+        assert_eq!(turn.sample("Příliš\r\n🌱!", at(430)).highlights.len(), 1);
+        assert!(turn.sample("Příliš\r\n🌱!", at(480)).highlights.is_empty());
+    }
 
     #[test]
     fn closing_keeps_the_panel_until_the_last_frame() {
@@ -238,6 +386,9 @@ mod tests {
         let account = state.sample(settings(SettingsTab::Account), start, false);
         assert_eq!(general.opacity(), 1.);
         assert_eq!(account.opacity(), 1.);
+        let bot = |tab| Layer::Modal(Overlay::Bot(tab));
+        state.sample(bot(BotTab::Settings), start, true);
+        assert_eq!(state.sample(bot(BotTab::Sharing), start, false).opacity(), 1.);
         assert_eq!(state.sample(Layer::Hidden, start, true).opacity(), 0.);
         assert!(state.mounted == Layer::Hidden && state.last.is_none());
     }

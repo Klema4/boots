@@ -1,20 +1,32 @@
 use gpui::{
-    Context, FontWeight, IntoElement, ParentElement,
+    AnimationExt, Context, FontWeight, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, linear_color_stop, linear_gradient,
     prelude::*, px, rgb, transparent_black,
 };
 
-use crate::app::{BootsApp, BotProfileTab, InstructionsState, Overlay, SettingsTab};
+use crate::app::{BootsApp, BotProfileTab, BotTab, InstructionsState, Overlay, SettingsTab};
 use crate::avatars::{Avatar, AvatarMotion, BlobShape};
 use crate::icons;
 use crate::line_input;
 use crate::prefs::{AccentMode, DEFAULT_RIGHT_RAIL_WIDTH, DEFAULT_SIDEBAR_WIDTH};
 use crate::theme;
 use crate::widgets::{
-    avatar_picker_panel, circle_button, color_swatch, compact_button, danger_button, modal_close,
+    avatar_picker_panel, circle_button, color_swatch, compact_button, danger_button, fade_bottom, fade_top, modal_close,
     panel, rail_card, rail_kv_row, session_row, settings_group_title, settings_nav_item, settings_row,
     stat_tile, tab_pill, toggle_switch,
 };
+
+fn bot_access(bot: &boots_client::Bot) -> (&'static str, icons::IconName) {
+    if bot.is_global {
+        ("Everyone on this server", icons::IconName::World)
+    } else if !bot.owned {
+        ("Shared with you", icons::IconName::Users)
+    } else if bot.shared {
+        ("Shared with selected people", icons::IconName::Users)
+    } else {
+        ("Private", icons::IconName::Lock)
+    }
+}
 
 fn profile_cover(accent: gpui::Hsla) -> impl IntoElement {
     let stop =
@@ -44,14 +56,20 @@ impl BootsApp {
     // Bot profile
     // -----------------------------------------------------------------------
     pub(crate) fn render_bot_profile(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let bot_name = self.selected_bot_name();
+        let bot_name = self
+            .selected_bot()
+            .map(|b| b.name.clone())
+            .unwrap_or_default();
+        let (access, access_icon) = self
+            .selected_bot()
+            .map(bot_access)
+            .unwrap_or(("Private", icons::IconName::Lock));
         let raw_accent = self.selected_bot_raw_accent();
         let accent = self.effective_accent();
-        let edit_color = theme::parse_hex_color(&self.edit_color_hex).unwrap_or(raw_accent);
-        let edit_shape = self.edit_shape;
         let model_label = self.effective_chat_model();
         let profile_tab = self.bot_profile_tab;
-        let settings_selected = profile_tab == BotProfileTab::Settings;
+        let owned = self.selected_bot().is_some_and(|b| b.owned);
+        let overview_selected = profile_tab == BotProfileTab::Overview;
         let connectors_selected = profile_tab == BotProfileTab::Connectors;
         let knowledge_selected = profile_tab == BotProfileTab::Knowledge;
         let server_host = self.server_host();
@@ -59,17 +77,6 @@ impl BootsApp {
             .health_status
             .clone()
             .unwrap_or_else(|| "Tap to verify".into());
-        let saving = self.saving_bot;
-        let confirming_archive = self.confirm_archive_bot_id.as_deref().is_some()
-            && self.confirm_archive_bot_id == self.selected_bot_id;
-
-        let edit_name = self.edit_name_field.clone();
-        let edit_instr = self.edit_instructions_field.clone();
-        let edit_chat = self.edit_chat_model_field.clone();
-        let edit_sub = self.edit_sub_model_field.clone();
-        let edit_color_hex = self.edit_color_hex.clone();
-        let view = cx.entity();
-        let view_color = cx.entity();
         let sessions = self.sessions.clone();
         let active_sid = self.session_id.clone();
 
@@ -89,7 +96,7 @@ impl BootsApp {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .child(profile_cover(edit_color))
+                    .child(profile_cover(raw_accent))
                     // The avatar straddles the cover and the profile body.
                     .child(
                         div()
@@ -108,22 +115,22 @@ impl BootsApp {
                                     .flex_row()
                                     .items_center()
                                     .gap(px(8.))
-                                    .child(compact_button(
-                                        "bp-save-top",
-                                        if saving { "Saving…" } else { "Save" },
-                                        Some(accent),
-                                        !saving,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.save_active_bot(cx);
-                                        }),
-                                    ))
-                                    .child(compact_button(
-                                        "bp-share",
-                                        "Share",
+                                    .when(owned, |row| row.child(compact_button(
+                                        "bp-settings",
+                                        "Bot settings",
                                         None,
                                         true,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.copy_conversation(cx);
+                                        cx.listener(|this, _, window, cx| {
+                                            this.open_bot_dialog(BotTab::Settings, window, cx);
+                                        }),
+                                    )))
+                                    .child(compact_button(
+                                        "bp-share",
+                                        if owned { "Share" } else { "Bot access" },
+                                        Some(accent),
+                                        true,
+                                        cx.listener(|this, _, window, cx| {
+                                            this.open_bot_dialog(BotTab::Sharing, window, cx);
                                         }),
                                     ))
                                     .child(circle_button(
@@ -132,7 +139,6 @@ impl BootsApp {
                                         false,
                                         cx.listener(|this, _, _, cx| {
                                             this.bot_profile_open = false;
-                                            this.confirm_archive_bot_id = None;
                                             cx.notify();
                                         }),
                                     )),
@@ -143,8 +149,8 @@ impl BootsApp {
                                     .bottom_0()
                                     .left(px(44.))
                                     .child(Avatar::new(
-                                        edit_shape,
-                                        edit_color,
+                                        self.selected_bot_shape(),
+                                        raw_accent,
                                         64.,
                                         if self.streaming {
                                             AvatarMotion::Active
@@ -188,15 +194,14 @@ impl BootsApp {
                                             .text_size(px(theme::LABEL))
                                             .text_color(theme::text_secondary())
                                             .child(icons::icon(
-                                                icons::IconName::Lock,
+                                                access_icon,
                                                 17.,
                                                 theme::text_muted(),
                                             ))
-                                            .child(format!("Private · {model_label}")),
+                                            .child(access),
                                     ),
                             )
-                            // Segmented tabs: Settings | Connectors | Knowledge
-                            .child(
+                            .when(owned, |col| col.child(
                                 div()
                                     .pt(px(16.))
                                     .pb(px(6.))
@@ -206,12 +211,12 @@ impl BootsApp {
                                     .items_center()
                                     .gap(px(6.))
                                     .child(tab_pill(
-                                        "bp-tab-settings",
-                                        "Settings",
-                                        settings_selected,
+                                        "bp-tab-overview",
+                                        "Overview",
+                                        overview_selected,
                                         true,
                                         cx.listener(|this, _, _, cx| {
-                                            this.bot_profile_tab = BotProfileTab::Settings;
+                                            this.bot_profile_tab = BotProfileTab::Overview;
                                             cx.notify();
                                         }),
                                     ))
@@ -236,63 +241,18 @@ impl BootsApp {
                                             cx.notify();
                                         }),
                                     )),
-                            )
-                            .when(settings_selected, |col| {
-                                col.child(settings_group_title("Identity"))
-                                    .child(
-                                        panel().p(px(14.))
-                                            .gap(px(12.))
-                                            .child(line_input::labeled_field("Name", edit_name))
-                                            .child(avatar_picker_panel(
-                                                "bp",
-                                                true,
-                                                edit_shape,
-                                                &edit_color_hex,
-                                                move |shape, _, cx| {
-                                                    view.update(cx, |this, cx| {
-                                                        this.set_active_bot_shape(shape, cx);
-                                                    });
-                                                },
-                                                move |hex, _, cx| {
-                                                    view_color.update(cx, |this, cx| {
-                                                        this.set_active_bot_color(hex, cx);
-                                                    });
-                                                },
-                                            )),
-                                    )
-                                    .child(settings_group_title("Models"))
-                                    .child(
-                                        panel().p(px(14.))
-                                            .gap(px(12.))
-                                            .child(line_input::labeled_field(
-                                                "Model",
-                                                edit_chat,
-                                            ))
-                                            .child(line_input::labeled_field(
-                                                "Helper model",
-                                                edit_sub,
-                                            ))
-                                            .child(
-                                                div()
-                                                    .pt(px(2.))
-                                                    .flex()
-                                                    .flex_row()
-                                                    .justify_end()
-                                                    .child(compact_button(
-                                                        "bp-save-bot",
-                                                        if saving {
-                                                            "Saving…"
-                                                        } else {
-                                                            "Save changes"
-                                                        },
-                                                        Some(accent),
-                                                        !saving,
-                                                        cx.listener(|this, _, _, cx| {
-                                                            this.save_active_bot(cx);
-                                                        }),
-                                                    )),
-                                            ),
-                                    )
+                            ))
+                            .when(!owned, |col| col.child(
+                                div().pt(px(20.)).text_color(theme::text_secondary())
+                                    .child("You can start chats, reply and add memories. Only the owner can change this bot’s settings and access.")
+                            ))
+                            .when(overview_selected && owned, |col| {
+                                col.child(settings_group_title("Details"))
+                                    .child(rail_card(vec![
+                                        rail_kv_row("Model", model_label, false),
+                                        rail_kv_row("Helper", self.selected_bot().and_then(|b| b.sub_agent_model.clone()).unwrap_or_else(|| "Global".into()), true),
+                                        rail_kv_row("Chats", self.sessions.len().to_string(), true),
+                                    ]))
                                     .child(settings_group_title("Server"))
                                     .child(rail_card(vec![
                                         settings_row(
@@ -338,61 +298,24 @@ impl BootsApp {
                                                 .into_any_element(),
                                         ),
                                     ]))
-                                    .child(settings_group_title("Access"))
-                                    .child(rail_card(vec![settings_row(
-                                        "Remove bot",
-                                        Some("Hide this bot from your sidebar."),
-                                        false,
-                                        danger_button(
-                                            "bp-archive-bot",
-                                            if confirming_archive {
-                                                "Confirm"
-                                            } else {
-                                                "Remove"
-                                            },
-                                            cx.listener(|this, _, _, cx| {
-                                                this.archive_active_bot(cx);
-                                            }),
-                                        )
-                                        .into_any_element(),
-                                    )]))
                             })
-                            .when(connectors_selected, |col| {
+                            .when(connectors_selected && owned, |col| {
                                 col.child(self.render_bot_connectors_tab(accent, cx))
                             })
-                            .when(knowledge_selected, |col| {
+                            .when(knowledge_selected && owned, |col| {
                                 col.child(settings_group_title("Instructions"))
                                     .child(
                                         panel().p(px(14.))
                                             .gap(px(10.))
                                             .child(
-                                                div()
-                                                    .text_size(px(theme::CAPTION))
-                                                    .line_height(px(17.))
-                                                    .text_color(theme::text_muted())
-                                                    .child(
-                                                        "Tell this bot how to reply and what to focus on.",
-                                                    ),
+                                                div().text_color(theme::text_secondary())
+                                                    .child(self.selected_bot().map(|b| b.instructions.clone()).filter(|text| !text.is_empty())
+                                                        .unwrap_or_else(|| "No instructions yet.".into())),
                                             )
-                                            .child(edit_instr)
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .justify_end()
-                                                    .child(compact_button(
-                                                        "bp-save-instr",
-                                                        if saving {
-                                                            "Saving…"
-                                                        } else {
-                                                            "Save instructions"
-                                                        },
-                                                        Some(accent),
-                                                        !saving,
-                                                        cx.listener(|this, _, _, cx| {
-                                                            this.save_active_bot(cx);
-                                                        }),
-                                                    )),
-                                            ),
+                                            .child(div().flex().justify_end().child(compact_button(
+                                                "bp-edit-instr", "Edit instructions", None, true,
+                                                cx.listener(|app, _, window, cx| app.open_bot_dialog(BotTab::Settings, window, cx)),
+                                            ))),
                                     )
                                     .child(settings_group_title("Memory"))
                                     .child(rail_card(vec![crate::widgets::rail_action_row(
@@ -421,7 +344,9 @@ impl BootsApp {
                                                     == Some(sess.id.as_str());
                                                 session_row(
                                                     sess,
+                                                    self.selected_bot().is_some_and(|b| b.owned),
                                                     is_active,
+                                                    self.routines.unread_for_chat(&sess.id),
                                                     accent,
                                                     cx.listener(move |this, _, _, cx| {
                                                         if !this.streaming {
@@ -533,7 +458,7 @@ impl BootsApp {
                                 shape,
                                 preview_color,
                                 if compact { 44. } else { 84. },
-                                AvatarMotion::Idle,
+                                AvatarMotion::Upright,
                             )),
                     )
                     .child(line_input::labeled_field("Name", name_field))
@@ -650,7 +575,6 @@ impl BootsApp {
             SettingsTab::General => "General",
             SettingsTab::Account => "Account",
             SettingsTab::Models => "Models",
-            SettingsTab::Bot => "Bot",
             SettingsTab::Usage => "Usage",
         };
 
@@ -658,7 +582,6 @@ impl BootsApp {
             SettingsTab::General => self.render_settings_general(accent, cx).into_any_element(),
             SettingsTab::Account => self.render_settings_account(accent, cx).into_any_element(),
             SettingsTab::Models => self.render_settings_models(accent, cx).into_any_element(),
-            SettingsTab::Bot => self.render_settings_bot(accent, cx).into_any_element(),
             SettingsTab::Usage => self.render_settings_usage().into_any_element(),
         };
 
@@ -682,7 +605,6 @@ impl BootsApp {
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.overlay = Overlay::None;
-                this.confirm_archive_bot_id = None;
                 cx.stop_propagation();
                 cx.notify();
             }))
@@ -749,18 +671,8 @@ impl BootsApp {
                                 tab == SettingsTab::Models,
                                 cx.listener(|this, _, _, cx| {
                                     this.overlay = Overlay::Settings(SettingsTab::Models);
+                                    this.refresh_providers(cx);
                                     this.fetch_model_settings(cx);
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(settings_nav_item(
-                                "sn-bot",
-                                icons::IconName::Robot,
-                                "Bot",
-                                tab == SettingsTab::Bot,
-                                cx.listener(|this, _, _, cx| {
-                                    this.sync_edit_fields_from_selected_bot(cx);
-                                    this.overlay = Overlay::Settings(SettingsTab::Bot);
                                     cx.notify();
                                 }),
                             ))
@@ -778,6 +690,7 @@ impl BootsApp {
                     // Right content pane
                     .child(
                         div()
+                            .relative()
                             .flex_1()
                             .min_w(px(0.))
                             .h_full()
@@ -790,6 +703,7 @@ impl BootsApp {
                                     .pl(px(46.))
                                     .pr(px(12.))
                                     .pt(px(12.))
+                                    .when(tab == SettingsTab::Models, |el| el.pb(px(10.)))
                                     .flex()
                                     .flex_row()
                                     .items_start()
@@ -807,7 +721,6 @@ impl BootsApp {
                                         "settings-modal-close",
                                         cx.listener(|this, _, _, cx| {
                                             this.overlay = Overlay::None;
-                                            this.confirm_archive_bot_id = None;
                                             cx.notify();
                                         }),
                                     )),
@@ -824,7 +737,10 @@ impl BootsApp {
                                     .flex()
                                     .flex_col()
                                     .child(content),
-                            ),
+                            )
+                            .when_some(self.toast_message.clone().filter(|_| self.removal.is_none()), |el, msg| {
+                                el.child(crate::widgets::floating_toast(msg, self.toast_visible, 0., 0.))
+                            }),
                     ),
             ));
         frame.surface(backdrop)
@@ -852,18 +768,8 @@ impl BootsApp {
                     .px(px(10.))
                     .py(px(4.))
                     .rounded_full()
-                    .bg(if is_auto {
-                        rgb(0xf5f5f5)
-                    } else {
-                        rgb(0x303030)
-                    })
                     .text_size(px(12.))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(if is_auto {
-                        theme::chat_bg()
-                    } else {
-                        theme::text_secondary()
-                    })
                     .cursor_pointer()
                     .when(!is_auto, |el| el.hover(|s| s.bg(theme::hover_strong())))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -873,6 +779,12 @@ impl BootsApp {
                         cx.notify();
                     }))
                     .child("Auto")
+                    .with_spring("auto-accent", crate::motion::response(is_auto), |el, t| {
+                        let t = t.clamp(0., 1.);
+                        let light = gpui::Hsla::from(rgb(0xf5f5f5));
+                        el.bg(theme::elevated().blend(light.opacity(t)))
+                            .text_color(theme::text_secondary().blend(theme::chat_bg().opacity(t)))
+                    })
             })
             .children(
                 AccentMode::ALL
@@ -1012,9 +924,10 @@ impl BootsApp {
                     .p(px(14.))
                     .gap(px(12.))
                     .child(line_input::labeled_field("Display name", name_field))
+                    .child(self.profile_avatars(accent,cx))
                     .child(div().flex().justify_end().child(compact_button(
                         "acc-save-name",
-                        "Save name",
+                        "Save profile",
                         Some(accent),
                         true,
                         cx.listener(|this, _, _, cx| {
@@ -1022,6 +935,7 @@ impl BootsApp {
                         }),
                     ))),
             )
+            .child(self.invitations(accent,cx))
             .child(settings_group_title("Custom instructions"))
             .child(
                 panel()
@@ -1029,7 +943,7 @@ impl BootsApp {
                     .gap(px(12.))
                     .text_size(px(theme::CAPTION))
                     .text_color(theme::text_secondary())
-                    .child("Tell every bot about yourself and how you prefer to work. These instructions are sent to the model with each message, including in existing chats.")
+                    .child("Tell your private bots about yourself. Shared chats exclude these instructions.")
                     .child(match self.instructions_state {
                         InstructionsState::Idle | InstructionsState::Loading => {
                             div().child("Loading…").into_any_element()
@@ -1170,7 +1084,8 @@ impl BootsApp {
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .child(settings_group_title("Defaults"))
+            .child(self.render_providers(accent, cx))
+            .child(settings_group_title("Server defaults"))
             .child(
                 panel()
                     .p(px(14.))
@@ -1273,99 +1188,347 @@ impl BootsApp {
             }))
     }
 
-    fn render_settings_bot(
+    pub(crate) fn open_bot_dialog(
         &mut self,
-        accent: gpui::Hsla,
+        tab: BotTab,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        if self.selected_bot().is_none() {
-            return div()
-                .py(px(24.))
-                .text_size(px(13.))
-                .text_color(theme::text_muted())
-                .child("No bot selected. Create one using the + button in the sidebar.")
-                .into_any_element();
+    ) {
+        let Some(bot) = self.selected_bot() else {
+            self.show_toast("Select a bot first", cx);
+            return;
+        };
+        let tab = if bot.owned { tab } else { BotTab::Sharing };
+        if !matches!(self.overlay, Overlay::Bot(_)) {
+            self.prepare_modal();
+            self.sync_edit_fields_from_selected_bot(cx);
+            self.sharing.search.update(cx, |f, cx| f.clear(cx));
         }
+        self.sharing.confirm_global = false;
+        self.overlay = Overlay::Bot(tab);
+        if tab == BotTab::Sharing && self.selected_bot().is_some_and(|bot| bot.owned) {
+            self.load_members(cx);
+        }
+        window.focus(&self.settings_focus, cx);
+        cx.notify();
+    }
 
-        let name_field = self.edit_name_field.clone();
-        let instr_field = self.edit_instructions_field.clone();
-        let chat_field = self.edit_chat_model_field.clone();
-        let sub_field = self.edit_sub_model_field.clone();
-        let shape = self.edit_shape;
-        let color_hex = self.edit_color_hex.clone();
-        let saving = self.saving_bot;
-        let confirming = self.confirm_archive_bot_id.is_some()
-            && self.confirm_archive_bot_id == self.selected_bot_id;
-        let view_s = cx.entity();
-        let view_c = cx.entity();
+    pub(crate) fn render_bot_dialog(
+        &self,
+        tab: BotTab,
+        frame: crate::motion::Frame,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let Some(bot) = self.selected_bot() else {
+            return div().into_any_element();
+        };
+        let header = self.bot_dialog_header(bot, cx);
+        let settings = bot.owned && tab == BotTab::Settings;
+        let nav = |id: &'static str, label: &'static str, glyph, target| {
+            let selected = tab == target;
+            let color = if selected {
+                theme::text_primary()
+            } else {
+                theme::text_secondary()
+            };
+            div()
+                .id(id)
+                .flex_1()
+                .h(px(34.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(7.))
+                .rounded(px(9.))
+                .text_color(color)
+                .font_weight(FontWeight::MEDIUM)
+                .child(icons::icon(glyph, 17., color))
+                .child(label)
+                .when(selected, |el| el.shadow_sm())
+                .when(!selected, |el| {
+                    el.cursor_pointer()
+                        .hover(|s| s.bg(theme::surface_card_hover()))
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            app.open_bot_dialog(target, window, cx)
+                        }))
+                })
+                .with_spring(format!("{id}-tab"), crate::motion::response(selected), |el, t| {
+                    el.bg(theme::elevated().opacity(t.clamp(0., 1.)))
+                })
+        };
+        let shell_focus = self.settings_focus.clone();
+        let content = div()
+            .id("bot-dialog")
+            .track_focus(&self.settings_focus)
+            .w_full()
+            .max_w(px(572.))
+            .min_h(px(0.))
+            .max_h(px(690.))
+            // Keep the search field still while filtering a long member list.
+            .when(
+                !settings && bot.owned && self.members.len() > crate::members_ui::SEARCH_THRESHOLD,
+                |el| el.h_full(),
+            )
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded(px(20.))
+            .bg(theme::modal_bg())
+            .border_1()
+            .border_color(theme::border_card())
+            .text_color(theme::text_primary())
+            .text_size(px(theme::LABEL))
+            .line_height(px(20.))
+            .shadow_lg()
+            .on_any_mouse_down(move |_, window, cx| {
+                if !window.default_prevented() {
+                    window.focus(&shell_focus, cx);
+                }
+                cx.stop_propagation();
+            })
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(header)
+            .when(bot.owned, |el| {
+                el.child(
+                    div()
+                        .mx(px(22.))
+                        .flex()
+                        .flex_shrink_0()
+                        .p(px(4.))
+                        .gap(px(4.))
+                        .rounded(theme::radius_lg())
+                        .bg(theme::surface_recessed())
+                        .child(nav(
+                            "bot-settings-tab",
+                            "Bot settings",
+                            icons::IconName::Settings,
+                            BotTab::Settings,
+                        ))
+                        .child(nav(
+                            "bot-sharing-tab",
+                            "Sharing",
+                            icons::IconName::Users,
+                            BotTab::Sharing,
+                        )),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .min_h(px(0.))
+                    .child(
+                        div()
+                            .id(if settings {
+                                "bot-settings-scroll"
+                            } else {
+                                "bot-sharing-scroll"
+                            })
+                            .min_h(px(0.))
+                            .overflow_y_scroll()
+                            .px(px(22.))
+                            .pb(px(22.))
+                            .pt(px(if bot.owned { 20. } else { 6. }))
+                            .child(if settings {
+                                self.render_bot_fields(cx).into_any_element()
+                            } else {
+                                self.render_sharing(bot, cx).into_any_element()
+                            }),
+                    )
+                    .when(bot.owned, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right_0()
+                                .child(fade_top(theme::modal_bg(), 16.)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .child(fade_bottom(theme::modal_bg(), 18.)),
+                    ),
+            )
+            .when(settings, |el| el.child(self.bot_dialog_footer(bot, cx)));
+        let backdrop = div()
+            .id("bot-dialog-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(theme::modal_backdrop())
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .p(px(20.))
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.overlay = Overlay::None;
+                cx.notify();
+                cx.stop_propagation();
+            }))
+            .child(frame.panel(content));
+        frame.surface(backdrop).into_any_element()
+    }
 
+    fn bot_dialog_header(&self, bot: &boots_client::Bot, cx: &Context<Self>) -> impl IntoElement {
+        let (access, glyph) = bot_access(bot);
+        let count = self
+            .members
+            .iter()
+            .filter(|m| m.shares.contains(&bot.id))
+            .count();
+        let access = if bot.owned && bot.shared && !bot.is_global && count > 0 {
+            format!(
+                "Shared with {count} {}",
+                if count == 1 { "person" } else { "people" }
+            )
+        } else {
+            access.to_owned()
+        };
+        let fg = if bot.shared {
+            theme::pr_open_green()
+        } else {
+            theme::text_secondary()
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .flex_shrink_0()
+            .p(px(22.))
+            .child(Avatar::new(
+                self.selected_bot_shape(),
+                self.selected_bot_raw_accent(),
+                44.,
+                AvatarMotion::Static,
+            ))
+            .child(
+                div()
+                    .min_w(px(0.))
+                    .flex_1()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(21.))
+                            .line_height(px(27.))
+                            .child(bot.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .text_size(px(theme::CAPTION))
+                            .line_height(px(19.))
+                            .text_color(fg)
+                            .child(icons::icon(glyph, 14., fg))
+                            .child(access),
+                    ),
+            )
+            .child(modal_close(
+                "bot-dialog-close",
+                cx.listener(|app, _, _, cx| {
+                    app.overlay = Overlay::None;
+                    cx.notify();
+                }),
+            ))
+    }
+
+    fn bot_dialog_footer(&self, bot: &boots_client::Bot, cx: &Context<Self>) -> impl IntoElement {
+        let accent = self.effective_accent();
+        let archive_id = bot.id.clone();
+        let delete_id = bot.id.clone();
+        div()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .gap(px(8.))
+            .border_t_1()
+            .border_color(theme::border_card())
+            .px(px(22.))
+            .py(px(16.))
+            .when(bot.owned, |row| {
+                row.child(compact_button(
+                    "bot-archive",
+                    "Archive bot",
+                    None,
+                    !self.saving_bot && !self.streaming,
+                    cx.listener(move |app, _, window, cx| {
+                        app.confirm_remove_bot(archive_id.clone(), false, window, cx);
+                    }),
+                ))
+                .child(danger_button(
+                    "bot-delete",
+                    "Delete bot",
+                    cx.listener(move |app, _, window, cx| {
+                        app.confirm_remove_bot(delete_id.clone(), true, window, cx);
+                    }),
+                ))
+            })
+            .child(div().flex_1())
+            .child(compact_button(
+                "bot-save",
+                if self.saving_bot { "Saving…" } else { "Save changes" },
+                Some(accent),
+                !self.saving_bot,
+                cx.listener(|app, _, _, cx| app.save_active_bot(cx)),
+            ))
+    }
+
+    fn render_bot_fields(&self, cx: &Context<Self>) -> impl IntoElement {
+        let view = cx.entity();
+        let colors = cx.entity();
         div()
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .child(settings_group_title("Identity & Avatar"))
-            .child(
-                panel()
-                    .p(px(14.))
-                    .gap(px(12.))
-                    .child(line_input::labeled_field("Bot name", name_field))
-                    .child(line_input::labeled_field("Instructions", instr_field))
-                    .child(avatar_picker_panel(
-                        "sb",
-                        true,
-                        shape,
-                        &color_hex,
-                        move |sh: BlobShape, _, cx| {
-                            view_s.update(cx, |this, cx| {
-                                this.set_active_bot_shape(sh, cx);
-                            });
-                        },
-                        move |hex: &'static str, _, cx| {
-                            view_c.update(cx, |this, cx| {
-                                this.set_active_bot_color(hex, cx);
-                            });
-                        },
-                    )),
-            )
-            .child(settings_group_title("Models"))
-            .child(
-                panel()
-                    .p(px(14.))
-                    .gap(px(12.))
-                    .child(line_input::labeled_field("Model", chat_field))
-                    .child(line_input::labeled_field("Helper model", sub_field))
-                    .child(div().flex().justify_end().child(compact_button(
-                        "sb-save-bot",
-                        if saving { "Saving…" } else { "Save" },
-                        Some(accent),
-                        !saving,
-                        cx.listener(|this, _, _, cx| {
-                            this.save_active_bot(cx);
-                        }),
-                    ))),
-            )
-            .child(settings_group_title("Details"))
-            .child(rail_card(vec![
-                rail_kv_row("Model", self.effective_chat_model(), false),
-                rail_kv_row("Helper", self.selected_bot().and_then(|b| b.sub_agent_model.clone()).unwrap_or_else(|| "Global".into()), true),
-                rail_kv_row("Server", self.server_host(), true),
-                rail_kv_row("Chats", self.sessions.len().to_string(), true),
-            ]))
-            .child(settings_group_title("Access"))
-            .child(rail_card(vec![settings_row(
-                "Remove bot",
-                Some("Hide this bot from your sidebar."),
+            .gap(px(14.))
+            .child(line_input::labeled_field(
+                "Bot name",
+                self.edit_name_field.clone(),
+            ))
+            .child(line_input::labeled_field(
+                "Instructions",
+                self.edit_instructions_field.clone(),
+            ))
+            .child(avatar_picker_panel(
+                "bot-settings",
                 false,
-                danger_button(
-                    "sb-archive-bot",
-                    if confirming { "Confirm" } else { "Remove" },
-                    cx.listener(|this, _, _, cx| {
-                        this.archive_active_bot(cx);
-                    }),
-                )
-                .into_any_element(),
-            )]))
-            .into_any_element()
+                self.edit_shape,
+                &self.edit_color_hex,
+                move |shape, _, cx| view.update(cx, |app, cx| app.set_active_bot_shape(shape, cx)),
+                move |hex, _, cx| colors.update(cx, |app, cx| app.set_active_bot_color(hex, cx)),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(line_input::labeled_field(
+                                "Model",
+                                self.edit_chat_model_field.clone(),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(line_input::labeled_field(
+                                "Helper model",
+                                self.edit_sub_model_field.clone(),
+                            )),
+                    ),
+            )
     }
 
     fn render_settings_usage(&self) -> impl IntoElement {
@@ -1403,5 +1566,133 @@ impl BootsApp {
                     .child(self.server_host())
                     .into_any_element(),
             )]))
+    }
+}
+
+impl BootsApp {
+    pub(crate) fn render_bot_removal(
+        &self,
+        request: &crate::app::BotRemoval,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let (title, label, icon, fill, detail) = if request.permanent {
+            (
+                "Delete bot",
+                "Delete permanently",
+                icons::IconName::Trash,
+                rgb(0xc73540).into(),
+                "This permanently deletes the bot and all its chats, routines and bot memories for everyone. This cannot be undone.",
+            )
+        } else {
+            (
+                "Archive bot",
+                "Archive bot",
+                icons::IconName::Archive,
+                theme::accent_surface(self.effective_accent()),
+                "The bot will disappear from everyone’s bot list. Its chats, routines and memories will stay on the server.",
+            )
+        };
+        let hover_fill = if request.permanent {
+            rgb(0xda404a).into()
+        } else {
+            theme::accent_button(self.effective_accent())
+        };
+        let panel = div()
+            .id("bot-removal-panel")
+            .track_focus(&request.focus)
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .w_full()
+            .max_w(px(420.))
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .p(px(24.))
+            .rounded(px(20.))
+            .shadow_lg()
+            .bg(theme::modal_bg())
+            .border_1()
+            .border_color(theme::border_card())
+            .text_color(theme::text_primary())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(icons::icon(
+                        icon,
+                        22.,
+                        if request.permanent {
+                            theme::danger_text()
+                        } else {
+                            fill
+                        },
+                    ))
+                    .text_size(px(19.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .text_size(px(15.))
+                    .line_height(px(21.))
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(request.name.clone()),
+                    )
+                    .child(div().text_color(theme::text_secondary()).child(detail)),
+            )
+            .child(
+                div()
+                    .mt(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(10.))
+                    .child(compact_button(
+                        "cancel-bot-removal",
+                        "Cancel",
+                        None,
+                        true,
+                        cx.listener(|app, _, window, cx| app.dismiss_removal(window, cx)),
+                    ))
+                    .child(
+                        div()
+                            .id("confirm-bot-removal")
+                            .rounded_full()
+                            .px(px(16.))
+                            .py(px(8.))
+                            .bg(fill)
+                            .text_color(theme::user_bubble_text())
+                            .text_size(px(theme::LABEL))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .hover(|style| style.bg(hover_fill))
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                cx.stop_propagation();
+                                app.remove_confirmed_bot(window, cx);
+                            }))
+                            .child(label),
+                    ),
+            );
+        div()
+            .id("bot-removal-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(theme::modal_backdrop())
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(20.))
+            .on_click(cx.listener(|app, _, window, cx| {
+                cx.stop_propagation();
+                app.dismiss_removal(window, cx);
+            }))
+            .child(panel)
     }
 }
