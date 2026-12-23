@@ -1,0 +1,95 @@
+# Nasazení Boots Worker 2
+
+Docker i QEMU/KVM používají stejné JSONL rozhraní a lokální nástroj pro správce. Příkazy níže spouštěj z adresáře `vm-runner/worker` pod vyhrazeným účtem bez práv roota. V Boots otevři **Settings → Account → Sandbox limits → Check hosts**. Panel ukazuje poslední hlášení vzdálených supervisorů a umožňuje spravovat limity na serveru. Instalační kroky zůstávají v konzoli hostitele.
+
+Tento prototyp provádí jednotlivé operace. Přihlášené CLI uvnitř hostovaného systému vyžaduje samostatný [adaptér pro vzdálené úlohy](../../server/runner-protocol.md#starting-a-supervisor). Samotný Worker nesmí dostat token supervisoru. Lokální šablonu limitů nastav stejně přísně nebo přísněji než politiku serveru. Celkovou kvótu pro archivy a exporty musí vynutit hostitel. Bez těchto kontrol vzdálené úlohy nepovoluj.
+
+| Volba serveru | Docker | KVM |
+|---|---|---|
+| Spuštění | worker.py --backend docker | worker.py --backend kvm --policy policy.kvm.json |
+| Izolace | sdílené jádro, samostatný kontejner | QEMU x86_64, samostatné jádro Debianu a read-only ext4 |
+| Výchozí kvóta CPU | 1000 millicores | 1 vCPU, kvóta 100 % |
+| Výchozí paměť | 768 MiB | 1024 MiB pro Linux + 256 MiB pro QEMU |
+| Rozpočet instance | 2 jádra, 1536 MiB, rezerva 512 MiB | 2 jádra, 2560 MiB, rezerva 1024 MiB |
+| Oba režimy | nejvýše 2 aktivní, 32 MiB /work, idle 120 s | stejné |
+
+Výchozí hodnoty jsou návrh konfigurace. Laboratorní měření v README.md platí pouze pro Docker. Na malém serveru začni s max_running=1. Počítej i s pamětí orchestrace a archivů. Doporučujeme jednu instanci řadiče na server. Změny politiky platí po restartu. Během výměny backendu zastav řadič a zazálohuj stav. Pro každý režim použij vlastní adresář stavu. Nikdy neobnovuj data méně důvěryhodné VM v Dockeru.
+
+## 1. Kontrola a příprava správcem
+
+Ze složky workeru spusť následující příkazy pod vyhrazeným účtem.
+
+```sh
+sha256sum -c SOURCES.sha256
+python3 admin.py probe
+python3 admin.py plan docker
+python3 admin.py plan kvm
+```
+
+Probe pouze čte stav. Vrací JSON s architekturou, dostupnou RAM v MiB, Dockerem, ovladačem cgroups, KVM API, verzí QEMU, dostupností systemd uživatele a kontrolou kernelu, initrd a rootfs. První kontrola před sestavením oznámí chybějící soubory VM. Dostupnost souborů ani /dev/kvm sama nezaručuje, že bude start úspěšný.
+
+Pro sestavení potřebuješ Linux, Python 3.11+, curl, Docker Engine 24+ s BuildKit na unix:///var/run/docker.sock a volné místo pro obraz i mezivrstvy. Na VFS mohou mezivrstvy zabrat desítky GB. Pro oba režimy vyžaduj podporu CPU, paměti a PID v cgroups v2. Pro běh KVM navíc potřebuješ x86_64, přístup ke KVM API 12, /usr/bin/qemu-system-x86_64 ve verzi alespoň 7.2 s podporou seccomp a funkční systemd --user s delegovanými řadiči CPU, RAM a PID včetně memory.swap.max. Vnořená virtualizace musí být povolena poskytovatelem hostitele. Pro běh již sestavené VM Docker potřeba není. Na cílový host přenes chráněný adresář vm-assets z důvěryhodného sestavení a nezávisle ověř jeho manifest.
+
+### Co smí provést Boots
+
+- V admin části zobraz výstup probe a plán pouze přihlášenému správci. Z backendu přijmi jen výběr docker či kvm. Operace agenta nepřijímají instalační parametry. Nepropojuj HTTP vstup přímo s shellem, souborovými cestami, Docker socketem ani argumenty správce.
+- Chybějící **systémové balíky** instaluje správce v důvěryhodné konzoli. Plán uvádí pevný seznam pro Debian. Na Debianu 13 ověř podepsané APT zdroje a aktuální metadata pomocí apt-get update. Pro Docker zkontroluj apt-cache policy python3 curl docker.io. Pro KVM navíc zkontroluj apt-cache policy qemu-system-x86 systemd. Po kontrole kandidátních verzí a simulaci apt-get -s install spusť jen schválené balíky ve tvaru balík=verze s apt-get install --no-remove. APT musí ověřit podpisy metadat a hashe balíků, nevypínej ověřování. Pokud verze nestačí, zastav instalaci. Žádný krok skriptu nemění skupiny, repozitáře ani oprávnění. Žádné heslo do Boots.
+- **Sestavení v uživatelském účtu** provede lokální CLI až po výslovném schválení konkrétního plánu administrátorem. Kontrolní součet plánu svazuje volbu backendu, architekturu, digest Debianu a obsah instalačních vstupů. Schválení je lokální potvrzení obsahu, nikoli autentizační token. Samotný soubor SOURCES.sha256 chrání proti změně dat jen při důvěryhodném doručení balíčku. V produkci distribuuj podepsané vydání a důvěryhodný manifest mimo zapisovatelný adresář aplikace.
+- Pro případnou webovou správu ukládej volbu správce odděleně od agentů. Lokální oprávněný pomocník musí zkontrolovat identitu, roli, jednorázové schválení s expirací a hash lokálně přepočteného plánu. Do auditu zapisuj identitu správce, digest, režim a výsledek. Vzdálené schvalování instalací není součástí této verze.
+
+## 2. Schválené sestavení
+
+Vyber jeden z řádků. Nahraď text v uvozovkách hodnotou approval z odpovídajícího zkontrolovaného plánu. Nikdy automaticky nepotvrzuj právě vygenerovanou hodnotu.
+
+```sh
+python3 admin.py apply docker --approve 'schválený SHA-256 pro docker'
+python3 admin.py apply kvm --approve 'schválený SHA-256 pro kvm'
+```
+
+Oba postupy lokálně vytvoří nebo aktualizují tag boots-worker:local. KVM navíc sestaví jádro, initramfs a 1 GiB read-only disk z obrazu guestu. Po kontrole SHA-256, verze jádra a formátu souborového systému vytvoří adresář vm-assets. Existující adresář nepřepíše. Pro aktualizaci použij novou složku vydání. Zkontroluj výstup probe a v adresáři vm-assets spusť sha256sum -c SHA256SUMS. Balíky z podepsaných Debian repozitářů se při sestavení mohou aktualizovat. Sestavení není bitově deterministické. Binární obrazy do repozitáře nepatří.
+
+## 3. Spuštění a validace
+
+Pro Docker použij příkazy z README. Pro KVM platí tento postup.
+
+```sh
+python3 admin.py probe
+python3 test_limits.py
+python3 test_vm.py
+python3 test_cli.py --backend kvm
+python3 test_pair.py --backend kvm --policy policy.kvm.json
+echo '{"id":1,"agent":"check","op":"shell","cmd":"uname -r && id && df -h /work && ls /sys/class/net"}' | python3 worker.py --backend kvm --policy policy.kvm.json --state state-kvm
+echo '{"id":2,"agent":"bench","op":"benchmark"}' | python3 worker.py --backend kvm --policy policy.kvm.json --state state-kvm
+python3 worker.py --backend kvm --policy policy.kvm.json --state state-kvm
+```
+
+Poslední příkaz nech běžet. Pošli po jednom následující požadavky a vždy počkej na odpověď.
+
+```jsonl
+{"id":1,"agent":"check","op":"shell","cmd":"echo restored > note && cat /proc/sys/kernel/random/boot_id"}
+{"id":2,"agent":"check","op":"status"}
+```
+
+Při běhu z druhého terminálu zkontroluj proces QEMU a jeho scope pomocí systemd-cgls --user a systemctl --user status. V odpovídajícím adresáři /sys/fs/cgroup zkontroluj cpu.max (poměr 1), memory.max (1342177280), memory.swap.max (0) a pids.max (128). Po 120 sekundách bez požadavku má proces zmizet. Pošli další dva řádky.
+
+```jsonl
+{"id":3,"agent":"check","op":"status"}
+{"id":4,"agent":"check","op":"shell","cmd":"cat note && cat /proc/sys/kernel/random/boot_id"}
+```
+
+Očekávej running=false, potom text restored a jiné boot ID. Při aktivní úloze není agent vypnut. Při nedostatku prostředků dostaneš capacity, při souběhu pro stejného agenta busy. Před spuštěním QEMU se kontrolují skutečné hodnoty limitů v cgroup dané scope. Nesplnění ukončí start. Přepínač --trusted-lab-no-cgroups je s KVM zakázán. Žádný automatický přechod do Dockeru ani do emulace.
+
+## Jak VM funguje
+
+QEMU má vlastní Linux, read-only disk bez hostitelských sdílených adresářů, žádné síťové rozhraní kromě loopbacku a binární protokol virtio-serial přes roury. Příkazy se spouštějí jako UID 10001 s no_new_privs. CPU v millicores se zaokrouhluje nahoru pro počet vCPU a časovou kvótu vynucuje host. QEMU dostane pouze minimální prostředí, seccomp, vlastní skupinu procesů a signál při zániku rodiče. Kvóta VM zahrnuje rezervu 256 MiB pro proces QEMU. Paměť navíc nezaručuje konkrétní výkon.
+
+Ukládá se stejný omezený TAR jako v Dockeru. Po uložení se při stopu ukončí QEMU signálem TERM a v případě potřeby KILL. Při novém startu se obnoví soubory a spustí čistý OS. Po vypnutí nezůstávají aktivní guest procesy. Profil Chromia je jednorázový. Web zůstává omezen na statický obsah z povolených HTTPS domén. Benchmark měří procesy uvnitř guestu, výsledek nezahrnuje plnou spotřebu hostitelského QEMU. Pro kapacitní plánování sleduj i memory.peak a cpu.stat jeho scope.
+
+## Ověření v původním laboratorním balíčku Worker v2
+
+- Docker prošel znovu přes JSONL v laboratorním režimu, včetně paralelní dvojice, obnovy, idle, HTTPS přenosu a exportu. V běžném režimu byl bez cgroups odmítnut.
+- Pět offline testů ověřilo sestavení argumentů QEMU, kontrolu limitů a poškozených souborů, rámce, odmítnutí bez KVM a simulovaný lifecycle. Nesprávný souhlas s instalací byl odmítnut bez sestavení.
+- Oddělený test QEMU s **čistě softwarovou emulací TCG** použil Linux 6.1.0-59-amd64, 1024 MiB RAM, UID 10001, 32 MiB tmpfs a pouze lo. Prošel přenos přes virtio-serial, shell, vykreslení lokálního HTML, PNG 5349 B a přenos a rozbalení TAR 20480 B. Pro pomalou emulaci byl aktualizovaný skript Chromia dodán přes pracovní prostor. Ve výsledném balíčku je oprava zapracovaná do sestavení. Při testu byl sériový výpis nasměrován do diagnostického souboru. Následně bylo zobecněno vyhledání jediného portu guestu.
+- **Neověřeno** zůstává skutečné KVM, delegované cgroups pod systemd, finální sestavení přes schválený apply, měření KVM, živá integrace s Boots a privilegovaná instalace balíků. Sandbox neměl /dev/kvm ani uživatelský systemd. Žádný systémový balík se na uživatelův server neinstaloval. Prototyp s Chromiem bez vnitřního sandboxu před nasazením pro cizí kód vyžaduje bezpečnostní audit a oddělený účet hypervizoru.
+
+Technické podklady najdeš v dokumentaci [KVM API](https://docs.kernel.org/virt/kvm/api.html), [startu Linuxu přes QEMU](https://www.qemu.org/docs/master/system/linuxboot.html), [parametrů QEMU](https://www.qemu.org/docs/master/system/invocation.html) a [izolace procesu QEMU](https://www.qemu.org/docs/master/system/security.html).

@@ -1,0 +1,16 @@
+FROM boots-worker:local AS guest
+FROM debian:bookworm-slim AS builder
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    e2fsprogs initramfs-tools linux-image-amd64 busybox kmod && \
+    mkdir /assets && k="$(ls /lib/modules | sort -V | tail -1)" && \
+    printf '%s\n' virtio_pci virtio_blk virtio_console ext4 >> /etc/initramfs-tools/modules && \
+    mkinitramfs -o /assets/initrd "$k" && cp "/boot/vmlinuz-$k" /assets/kernel && \
+    printf '%s\n' "$k" > /assets/kernel.version
+COPY --from=guest / /fs/
+COPY --chmod=0555 vm_init.sh /fs/opt/boots-init
+COPY --chmod=0444 vm_guest.py /fs/opt/vm_guest.py
+RUN mkdir -p /fs/dev /fs/proc /fs/sys /fs/work /fs/run /fs/tmp && \
+    mke2fs -t ext4 -F -q -m 0 -d /fs /assets/rootfs.ext4 1024M && \
+    cd /assets && sha256sum kernel initrd rootfs.ext4 kernel.version > SHA256SUMS
+FROM scratch
+COPY --from=builder /assets/ /

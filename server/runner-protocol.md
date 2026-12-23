@@ -52,13 +52,13 @@ Remote CLI work requires a trusted operator adapter at the specified absolute pa
 | run | Full run claim | `{"result":"final answer"}` from the isolated CLI |
 | stop | generation, runtime, workspace and bot_id | `{"stopped":true}` once the generation cannot run again |
 
-The operator adapter must implement guest CLI launch, credential separation, workspace persistence, host quota enforcement and a watchdog. On SIGTERM or lost authorization, stop outstanding work. The Worker v2 package supports individual sandbox operations over JSONL and provides no authenticated guest CLI or provider networking. Its bridge below is a separate transport. Do not pass it as `--backend` or translate a task directly into a shell command. Without an adapter, leave remote CLI claims disabled.
+The operator adapter must implement guest CLI launch, credential separation, workspace persistence, host quota enforcement and a watchdog. On SIGTERM or lost authorization, stop outstanding work. The [Worker v2 package](../vm-runner/worker/README.md) supports individual sandbox operations over JSONL and provides no authenticated guest CLI or provider networking. Its bridge below is a separate transport. Do not pass it as `--backend` or translate a task directly into a shell command. Without an adapter, leave remote CLI claims disabled.
 
 ## Hardware checks and manual setup
 
 Docker is the default. QEMU/KVM requires x86_64 Linux, KVM API 12, QEMU 7.2+ with seccomp, systemd user scopes with delegated cgroups v2 CPU, RAM, swap and PID controls and verified guest assets. Check enforcement again before each launch. Never fall back to emulation, Docker or the host. A local PC is independent of this setting.
 
-1. Under a dedicated non-root account in a trusted Worker v2 directory, check `sha256sum -c SOURCES.sha256` and run `python3 admin.py probe`. Review `python3 admin.py plan docker` or `python3 admin.py plan kvm` and the signed host package candidates per SETUP.md. Builds require Docker Engine 24+ with BuildKit. Already built KVM guests can run without Docker.
+1. Under a dedicated non-root account in a trusted copy of `vm-runner/worker`, check `sha256sum -c SOURCES.sha256` and run `python3 admin.py probe`. Review `python3 admin.py plan docker` or `python3 admin.py plan kvm` and the signed host package candidates per SETUP.md. Builds require Docker Engine 24+ with BuildKit. Already built KVM guests can run without Docker.
 2. Only after explicit manual approval of that plan, run `python3 admin.py apply docker --approve '<approved SHA-256>'` or the corresponding `kvm` command locally. Never pipe the generated approval into apply. Verify the protected vm-assets manifest independently. Probe again. Boots never invokes an installer or asks for host credentials.
 3. For the adapter's probe action use `python3 admin.py probe | python3 -I /path/to/boots/scripts/runner-probe.py`. Check both exit codes. Clear flags for any backend the adapter cannot support. The supervisor posts the flags to `POST /v1/runner/capabilities` every 30 seconds. Reports expire after 60 seconds or a server restart. Missing checks block new claims. Stop commands remain available.
 4. Inspect `GET /v1/settings/runners/setup` with the admin device token. Each host lists missing checks by runtime. The steps map contains display-only instructions. Drain all reserved machines before changing runtime. A switch to `docker` or `kvm` requires recent matching capabilities from every configured remote host. The API returns 409 on conflict. Use separate state directories for the two backends. Never restore guest files across trust boundaries.
@@ -114,7 +114,7 @@ A job has 900 seconds from claim and a renewable 45-second lease. On loss of con
 
 ## Worker v2 JSONL bridge
 
-The optional Rust example keeps one Python supervisor alive and relays JSON Lines for a **trusted** local controller. Run it beside a reviewed copy of the separate worker package on a host with the selected runtime and working cgroups v2. The example uses the normal enforcement mode. No model or chat endpoint opens this privileged pipe.
+The optional Rust example keeps one Python supervisor alive and relays JSON Lines for a **trusted** local controller. Run it beside a reviewed copy of the [worker package](../vm-runner/worker/SETUP.md) on a host with the selected runtime and working cgroups v2. The example uses the normal enforcement mode. No model or chat endpoint opens this privileged pipe.
 
 ```sh
 cargo run --locked -p boots-server --example worker_bridge -- /path/worker.py /path/policy.json /private/state docker

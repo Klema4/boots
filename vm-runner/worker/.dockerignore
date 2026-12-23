@@ -1,0 +1,7 @@
+*
+!guest.py
+!Dockerfile
+!bench.py
+!vm_init.sh
+!vm_guest.py
+!Dockerfile.kvm

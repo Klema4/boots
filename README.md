@@ -12,7 +12,7 @@ You can contact one other private bot you own per turn. Try “Have a three-roun
 
 ## Delegating work to CLI agents
 
-The optional [runner protocol and admin limits](server/runner-protocol.md) let a private chat queue a task for a local computer or a remote sandbox, check its result and request cancellation. This requires a separate runner. The server keeps this tool disabled until configured.
+The optional [runner protocol and admin limits](server/runner-protocol.md) let a private chat queue a task for a local computer or a remote sandbox, check its result and request cancellation. This requires a separate runner. The server keeps this tool disabled until configured. See the [Worker v2 setup guide in Czech](vm-runner/worker/SETUP.md) for Docker and QEMU/KVM prerequisites.
 
 ## Requirements
 

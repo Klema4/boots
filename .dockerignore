@@ -2,3 +2,8 @@ target
 data
 .git
 *.db
+vm-runner/worker
+.env
+**/.env
+secrets.env
+**/secrets.env
