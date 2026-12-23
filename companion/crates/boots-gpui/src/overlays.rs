@@ -575,6 +575,7 @@ impl BootsApp {
             SettingsTab::General => "General",
             SettingsTab::Account => "Account",
             SettingsTab::Models => "Models",
+            SettingsTab::Computers => "Computers",
             SettingsTab::Usage => "Usage",
         };
 
@@ -582,6 +583,7 @@ impl BootsApp {
             SettingsTab::General => self.render_settings_general(accent, cx).into_any_element(),
             SettingsTab::Account => self.render_settings_account(accent, cx).into_any_element(),
             SettingsTab::Models => self.render_settings_models(accent, cx).into_any_element(),
+            SettingsTab::Computers => self.runner_panel(accent, cx).into_any_element(),
             SettingsTab::Usage => self.render_settings_usage().into_any_element(),
         };
 
@@ -676,6 +678,17 @@ impl BootsApp {
                                     cx.notify();
                                 }),
                             ))
+                            .when(self.admin(), |rail| rail.child(settings_nav_item(
+                                "sn-computers",
+                                icons::IconName::Server,
+                                "Computers",
+                                tab == SettingsTab::Computers,
+                                cx.listener(|this, _, _, cx| {
+                                    this.overlay = Overlay::Settings(SettingsTab::Computers);
+                                    this.open_computers(cx);
+                                    cx.notify();
+                                }),
+                            )))
                             .child(settings_nav_item(
                                 "sn-usage",
                                 icons::IconName::ChartBar,
@@ -918,9 +931,6 @@ impl BootsApp {
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .when(self.admin(), |el| el
-                .child(settings_group_title("Sandbox limits"))
-                .child(self.runner_panel(accent,cx)))
             .child(settings_group_title("Profile"))
             .child(
                 panel()

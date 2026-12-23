@@ -44,6 +44,7 @@ use crate::widgets::{
 };
 
 mod computer;
+mod desktop;
 mod exchange;
 mod groups;
 
@@ -174,6 +175,7 @@ pub(crate) enum SettingsTab {
     General,
     Account,
     Models,
+    Computers,
     Usage,
 }
 
@@ -278,6 +280,7 @@ pub struct BootsApp {
     pub(crate) creds: Option<StoredCredentials>,
     pub(crate) prefs: UiPrefs,
     computer: computer::ComputerUi,
+    desktop: Option<desktop::Viewer>,
     pub(crate) runner_ui: crate::runner_ui::RunnerUi,
     pub(crate) provider_settings: crate::providers_ui::ProviderSettings,
     desktop_turn: Option<tokio::task::AbortHandle>,
@@ -451,7 +454,8 @@ impl BootsApp {
             creds,
             prefs,
             computer: Default::default(),
-            runner_ui: Default::default(),
+            desktop: None,
+            runner_ui: crate::runner_ui::RunnerUi::at_launch(paired),
             provider_settings: crate::providers_ui::ProviderSettings::new(cx),
             desktop_turn: None,
             window_size_save: None,
@@ -1342,6 +1346,7 @@ impl BootsApp {
         self.prefs.providers.clear();
         self.provider_settings.picker = Default::default();
         self.prefs.save();
+        self.close_desktop(cx);
         self.creds = None;
         self.routines.reset();
         self.instructions_seq += 1;
@@ -2125,6 +2130,9 @@ impl BootsApp {
             f.set_content(self.prefs.display_name.clone(), cx)
         });
         self.overlay = Overlay::Settings(tab);
+        if tab == SettingsTab::Computers {
+            self.open_computers(cx);
+        }
         if tab == SettingsTab::Models {
             self.refresh_providers(cx);
         }
@@ -2516,6 +2524,7 @@ impl BootsApp {
                                 {
                                     match tool.as_str() {
                                         "manage_routines" => app.refresh_routines(cx),
+                                        "computer" => app.refresh_computer(cx),
                                         "save_memory" if app.overlay == Overlay::Memory => {
                                             app.refresh_memory(cx)
                                         }
@@ -2778,6 +2787,7 @@ impl Render for BootsApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.screen {
             Screen::Pairing => self.render_pairing(window, cx).into_any_element(),
+            Screen::Main if self.desktop.is_some() => self.render_desktop(window, cx).into_any_element(),
             Screen::Main => self.render_main(window, cx).into_any_element(),
         }
     }
@@ -4145,6 +4155,7 @@ pub fn init(cx: &mut App) {
                 cx.observe_window_activation(window, |app, window, cx| {
                     if !window.is_window_active() {
                         app.bot_menu = None;
+                        app.release_desktop();
                     }
                     cx.notify();
                     #[cfg(target_os = "macos")]

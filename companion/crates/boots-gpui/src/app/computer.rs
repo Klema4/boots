@@ -27,12 +27,13 @@ fn can_wake(v: &Computer) -> bool {
     v.configured && v.generation.is_none() && matches!(v.state.as_str(), "sleeping" | "error")
 }
 impl BootsApp {
-    fn private_bot(&self) -> Option<String> {
+    pub(super) fn private_bot(&self) -> Option<String> {
         self.selected_bot()
             .filter(|b| b.owned && !b.shared && !b.is_global)
             .map(|b| b.id.clone())
     }
     pub(crate) fn refresh_computer(&mut self, cx: &mut Context<Self>) {
+        self.detect_lab(cx);
         self.computer_request(ComputerAction::Inspect, cx)
     }
     fn computer_request(&mut self, action: ComputerAction, cx: &mut Context<Self>) {
@@ -130,7 +131,11 @@ impl BootsApp {
         let state = if !allowed {
             "Private bots only"
         } else if let Some(v) = &ui.status {
-            label(&v.state)
+            if !v.configured && v.state == "not_set_up" && self.lab_found() {
+                "VM detected"
+            } else {
+                label(&v.state)
+            }
         } else if ui.error.is_some() {
             "Error"
         } else {
@@ -176,7 +181,22 @@ impl BootsApp {
             } else {
                 "Docker"
             };
-            detail = detail.child(format!("{mode} · Sleeps after {} s", v.idle_seconds));
+            let display = match v.display_mode.as_deref() {
+                Some("headless") => " · Headless",
+                Some("desktop") => " · Desktop",
+                Some("on_demand") => " · On demand",
+                _ => "",
+            };
+            detail = detail.child(format!(
+                "{mode}{display} · Sleeps after {} s",
+                v.idle_seconds
+            ));
+            if v.configured && !v.delegated {
+                detail = detail.child(if v.web { "Public HTTPS" } else { "Offline" });
+                if v.desktop {
+                    detail=detail.child("Your bot can send screenshots to its model and use the mouse and keyboard. Take control to pause bot actions.");
+                }
+            }
             if v.delegated {
                 detail = detail.child("CLI workspace. Cancel active work in chat before stopping.");
             } else if let Some((message, at)) = &v.log {
@@ -187,14 +207,27 @@ impl BootsApp {
             }
             if !v.configured && !v.delegated {
                 if self.admin() {
+                    let local = self.lab_found() && v.runtime == "docker";
+                    if local {
+                        buttons = buttons.child(compact_button(
+                            "computer-lab",
+                            "Connect VM",
+                            Some(accent),
+                            !ui.busy,
+                            cx.listener(|app, _, window, cx| {
+                                app.start_lab(cx);
+                                app.open_settings(SettingsTab::Computers, window, cx);
+                            }),
+                        ));
+                    }
                     buttons = buttons.child(compact_button(
                         "computer-setup",
-                        "Set up",
-                        Some(accent),
+                        if local { "Linux server" } else { "Set up" },
+                        (!local).then_some(accent),
                         !ui.busy,
                         cx.listener(|app, _, window, cx| {
-                            app.open_settings(SettingsTab::Account, window, cx);
-                            app.update_runners(false, cx);
+                            app.open_settings(SettingsTab::Computers, window, cx);
+                            app.select_server(cx);
                         }),
                     ));
                 } else {
@@ -210,6 +243,18 @@ impl BootsApp {
                     cx.listener(|app, _, _, cx| app.computer_request(ComputerAction::Wake, cx)),
                 ));
             }
+            if v.state == "running"
+                && v.desktop
+                && let Some(id) = v.generation.clone()
+            {
+                buttons = buttons.child(compact_button(
+                    "computer-desktop",
+                    "Open desktop",
+                    Some(accent),
+                    true,
+                    cx.listener(move |app, _, window, cx| app.open_desktop(id.clone(), window, cx)),
+                ));
+            }
             if let Some(id) = v.generation.clone().filter(|_| v.can_stop) {
                 buttons = buttons.child(compact_button(
                     "computer-stop",
@@ -221,7 +266,7 @@ impl BootsApp {
                     }),
                 ));
             }
-            if let Some(text) = &v.inventory {
+            if let Some(text) = v.inventory.as_ref().filter(|_| !v.desktop) {
                 detail = detail.child("Workspace at wake · Snapshot only");
                 for line in text.lines().take(10) {
                     detail = detail.child(div().truncate().child(line.to_owned()));

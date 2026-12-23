@@ -18,6 +18,7 @@ pub struct StreamEvent {
     #[serde(rename = "type")]
     pub event_type: String,
     pub text: Option<String>,
+    pub computer_jpeg: Option<String>,
     pub message: Option<String>,
     pub continuation_token: Option<String>,
     pub connector: Option<String>,

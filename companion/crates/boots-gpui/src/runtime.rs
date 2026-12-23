@@ -54,11 +54,21 @@ pub fn reply_events(
             let selection = selection.resolve_default().await;
             let local_images = std::sync::Arc::new(images.clone());
             client
-                .post_desktop_message(&session_id, &continuation, &text, images, move |prompt| {
-                    let selection = selection.clone();
-                    let images = local_images.clone();
-                    async move { selection.generate(prompt, &images).await }
-                })
+                .post_desktop_visual(
+                    &session_id,
+                    &continuation,
+                    &text,
+                    images,
+                    selection.provider != crate::providers::Provider::Antigravity,
+                    move |prompt, screen| {
+                        let selection = selection.clone();
+                        let mut images = local_images.clone();
+                        if let Some(frame) = screen {
+                            std::sync::Arc::make_mut(&mut images).push(frame);
+                        }
+                        async move { selection.generate(prompt, &images).await }
+                    },
+                )
                 .await
         } else {
             client

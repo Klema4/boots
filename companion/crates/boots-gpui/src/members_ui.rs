@@ -83,7 +83,11 @@ impl BootsApp {
                         app.display_name_field
                             .update(cx, |f, cx| f.set_content(me.name.clone(), cx));
                     }
+                    let was_admin = app.admin();
                     app.members = members;
+                    if !was_admin && app.admin() {
+                        app.detect_lab(cx);
+                    }
                 }
             });
         })

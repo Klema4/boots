@@ -187,6 +187,7 @@ pub struct CreateSessionResponse {
 
 #[derive(Debug, Serialize)]
 struct PostMessageBody<'a> {
+    computer_images: bool,
     timezone: Option<String>,
     continuation_token: &'a str,
     message: &'a str,
@@ -673,6 +674,7 @@ impl BootsClient {
             .post(&url)
             .bearer_auth(self.bearer()?)
             .json(&PostMessageBody {
+                computer_images: false,
                 timezone: iana_time_zone::get_timezone().ok(),
                 continuation_token,
                 message,

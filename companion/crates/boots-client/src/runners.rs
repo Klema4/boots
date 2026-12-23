@@ -60,6 +60,23 @@ impl BootsClient {
             .json()
             .await?)
     }
+    pub async fn save_display_mode(&self, mode: &str) -> anyhow::Result<()> {
+        self.patch_computers(&serde_json::json!({"display_mode":mode}))
+            .await
+    }
+
+    pub async fn patch_computers(&self, patch: &Value) -> anyhow::Result<()> {
+        self.http
+            .patch(format!("{}/v1/settings/runners", self.base_url))
+            .bearer_auth(self.bearer()?)
+            .json(patch)
+            .timeout(std::time::Duration::from_secs(8))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+
     pub async fn save_runner_policy(&self, policy: &Value) -> anyhow::Result<()> {
         let reply = self
             .http
@@ -90,6 +107,11 @@ pub struct Install {
     pub phase: String,
     pub hostname: Option<String>,
     pub online: bool,
+    #[serde(default)]
+    pub terminal: bool,
+    #[serde(default)]
+    pub interactive: bool,
+    pub browser_sandbox: Option<bool>,
     pub code: Option<String>,
     pub probe: Value,
     pub plan: Value,
@@ -140,6 +162,11 @@ pub struct Computer {
     pub can_stop: bool,
     #[serde(default)]
     pub delegated: bool,
+    #[serde(default)]
+    pub desktop: bool,
+    #[serde(default)]
+    pub web: bool,
+    pub display_mode: Option<String>,
     pub inventory: Option<String>,
     pub preview: Option<String>,
     pub log: Option<(String, i64)>,
@@ -180,6 +207,36 @@ impl BootsClient {
             429 => {
                 anyhow::bail!("All available capacity is reserved. Retry after a machine stops.")
             }
+            _ => Ok(reply.error_for_status()?.json().await?),
+        }
+    }
+}
+
+pub fn viewer_id() -> String {
+    uuid::Uuid::now_v7().to_string()
+}
+
+impl BootsClient {
+    pub async fn computer_desktop(&self, bot: &str, body: &Value) -> anyhow::Result<Value> {
+        let reply = self
+            .http
+            .post(format!(
+                "{}/v1/bots/{}/computer/desktop",
+                self.base_url,
+                uuid::Uuid::parse_str(bot)?
+            ))
+            .bearer_auth(self.bearer()?)
+            .timeout(std::time::Duration::from_secs(5))
+            .json(body)
+            .send()
+            .await?;
+        match reply.status().as_u16() {
+            403 | 404 | 409 => {
+                anyhow::bail!("Desktop session ended. Check the computer and reopen it.")
+            }
+            503 => anyhow::bail!(
+                "The guest display stopped. Stop and wake this computer to try again."
+            ),
             _ => Ok(reply.error_for_status()?.json().await?),
         }
     }
