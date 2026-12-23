@@ -94,10 +94,27 @@ class Pool:
         self.live, self.busy = {}, set()
         self.label = 'boots.worker=' + hashlib.sha256(str(state.resolve()).encode()).hexdigest()[:20]
         self.capacity = 0
+        self.security = []
+        self.image = None
+        self.browser_sandbox = None
 
     async def setup(self):
         p = self.p
         info = json.loads(await docker('info', '--format', '{{json .}}', cap=M))
+        options = info.get('SecurityOptions') or []
+        # Never replace a site-specific daemon filter with a more permissive one.
+        if 'name=seccomp,profile=builtin' not in options:
+            raise RuntimeError('Boots requires Docker with built-in seccomp')
+        profile = Path(__file__).resolve().with_name('chromium-seccomp.json')
+        self.security = ['--security-opt=seccomp=' + str(profile)]
+        if 'name=apparmor' in options and Path('/etc/apparmor.d/boots-worker-v1').is_file():
+            self.security.append('--security-opt=apparmor=boots-worker-v1')
+        # Pin the same build for the connection check and every subsequent wake.
+        image = await docker('image', 'inspect', '--format',
+                             '{{.Id}} {{index .Config.Labels "boots.desktop"}}', IMAGE)
+        if not re.fullmatch(rb'sha256:[0-9a-f]{64} 9', image.strip()):
+            raise RuntimeError('Rebuild boots-worker:local with sandboxed Chromium')
+        self.image = image.decode().split()[0]
         # Clean up only the namespace held exclusively by this supervisor.
         for cid in (await docker('ps', '-q', '--no-trunc', '--filter', 'label='+self.label)).split():
             await docker('rm', '-f', cid.decode())
@@ -106,6 +123,17 @@ class Pool:
             raise RuntimeError('cgroup v2 with memory, CPU and pids enforcement required')
         self.capacity = max(0, min(p['max_running'], p['budget_milli']//p['cpu_milli'],
             min(p['budget_mib'], info['MemTotal']//M - p['reserve_mib'])//p['ram_mib']))
+
+    async def check_browser(self):
+        # Fresh empty guest. No proxy, viewer, snapshot or model-supplied input.
+        key = 'browser-check-' + uuid.uuid4().hex
+        try:
+            cid = await self.wake(key)
+            output, rc = await self.execute(cid, *GUEST, 'sandbox', cap=256, seconds=16, check=False)
+            self.browser_sandbox = rc == 0 and output.strip() == b'sandboxed'
+        finally:
+            await self.stop(key)
+        return self.browser_sandbox
 
     async def stop(self, agent):
         if agent in self.live:
@@ -144,7 +172,7 @@ class Pool:
         self.live[agent] = (name, time.monotonic())  # reserve before first await
         args = ['run', '-d', '--rm', '--init', '--name', name, '--label', self.label,
                 '--pull=never', '--network=none', '--read-only', '--cap-drop=ALL',
-                '--security-opt=no-new-privileges', '--log-driver=none', '--user=10001:10001',
+                *self.security, '--security-opt=no-new-privileges', '--log-driver=none', '--user=10001:10001',
                 '--ulimit', 'nofile=1024:1024', '--ulimit', 'core=0:0', '--shm-size=64m',
                 '--tmpfs', '/tmp:rw,noexec,nosuid,nodev,size=128m,nr_inodes=4096,mode=1777',
                 '--tmpfs', f"/work:rw,noexec,nosuid,nodev,size={p['work_mib']}m,nr_inodes=1024,uid=10001,gid=10001,mode=700"]
@@ -152,8 +180,8 @@ class Pool:
             args.extend(['-e', key+'=', '-e', key.upper()+'='])
         if not self.lab:
             args.extend(['--cpus', str(p['cpu_milli']/1000), '--memory', f"{p['ram_mib']}m",
-                         '--memory-swap', f"{p['ram_mib']}m", '--pids-limit', '128'])
-        cid = (await docker(*args, IMAGE, seconds=90)).decode().strip()
+                         '--memory-swap', f"{p['ram_mib']}m", '--pids-limit', '256'])
+        cid = (await docker(*args, self.image, seconds=90)).decode().strip()
         self.live[agent] = (cid, time.monotonic())
         if not self.lab:
             await docker('exec', cid, *GUEST, 'limits', str(p['cpu_milli']), str(p['ram_mib']))
@@ -171,7 +199,7 @@ class Pool:
         return (await self.execute(cid, *args, **kw))[0]
 
     async def sizes(self, cid):
-        return dict(image_bytes=int(await docker('image','inspect','--format','{{.Size}}',IMAGE)),
+        return dict(image_bytes=int(await docker('image','inspect','--format','{{.Size}}',self.image)),
                     rw_bytes=int(await docker('inspect','--size','--format','{{.SizeRw}}',cid)))
 
     async def act(self, req):

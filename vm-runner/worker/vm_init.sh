@@ -4,7 +4,8 @@ set -eu
 [ -r /proc/cmdline ] || mount -t proc proc /proc
 [ -d /sys/class ] || mount -t sysfs sysfs /sys
 [ -c /dev/null ] || mount -t devtmpfs devtmpfs /dev
-mkdir -p /dev/shm
+mkdir -p /dev/pts /dev/shm
+mount -t devpts -o mode=0620,ptmxmode=0666 devpts /dev/pts
 mount -t tmpfs -o size=64m,nosuid,nodev,noexec tmpfs /dev/shm
 mount -t tmpfs -o mode=1777,size=128m,nr_inodes=4096,nosuid,nodev,noexec tmpfs /tmp
 size=$(sed -n 's/.*boots_work=\([0-9]*\).*/\1/p' /proc/cmdline)

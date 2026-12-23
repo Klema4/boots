@@ -5,3 +5,8 @@
 !vm_init.sh
 !vm_guest.py
 !Dockerfile.kvm
+!boots.svg
+!InstrumentSans.ttf
+!OFL.txt
+!desktop.py
+!appearance.py

@@ -80,6 +80,8 @@ with tempfile.TemporaryDirectory(dir='.') as tmp:
         assert 'error' in read()
         send('download',name='x',url='https://localhost/')
         assert 'error' in read()
+        assert call('shell', cmd='python3 -I /opt/guest.py sandbox') == dict(exit=0, output='sandboxed\n')
+        print('PASS Chromium namespaces and seccomp-BPF', flush=True)
         page = call('browse',url='https://example.com/',name='page.png')
         assert page['title']=='Example Domain'
         shot = call('export',name='page.png')

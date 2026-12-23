@@ -64,6 +64,8 @@ class Checks(unittest.IsolatedAsyncioTestCase):
             (root/'kernel').write_bytes(b'fixture')
             (root/'initrd').write_bytes(b'fixture')
             (root/'rootfs.ext4').write_bytes(bytes(1080)+b'\x53\xef')
+            for name in admin.DISK_FILES:
+                (root/name).chmod(0o600)
             (root/'SHA256SUMS').write_text(''.join(f'{admin.digest(root/f)}  {f}\n' for f in admin.DISK_FILES))
             self.assertEqual(admin.verify_assets(root),'6.1.0-59-amd64')
             (root/'kernel').write_bytes(b'changed')

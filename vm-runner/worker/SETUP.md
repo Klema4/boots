@@ -1,6 +1,6 @@
 # Nasazení Boots Worker 2
 
-Docker i QEMU/KVM používají stejné JSONL rozhraní a lokální nástroj pro správce. Příkazy níže spouštěj z adresáře `vm-runner/worker` pod vyhrazeným účtem bez práv roota. V Boots otevři **Settings → Account → Sandbox limits → Check hosts**. Panel ukazuje poslední hlášení vzdálených supervisorů a umožňuje spravovat limity na serveru. Vyber **Set up Docker** nebo **Set up QEMU/KVM**. Na vybraném hostiteli spusť z kořene důvěryhodného checkoutu `python3 -I scripts/boots-setup.py`. Ověř HTTPS adresu serveru a vlož jednorázový kód z aplikace do skryté výzvy. Kód platí pět minut. Pomocníka nech spuštěného.
+Docker i QEMU/KVM používají stejné JSONL rozhraní a lokální nástroj pro správce. Příkazy níže spouštěj z adresáře `vm-runner/worker` pod vyhrazeným účtem bez práv roota. V Boots otevři **Settings → Computers → Linux server**. Zvol Docker nebo QEMU/KVM. S ověřeným SSH přístupem můžeš použít **Connect server**. Pro samostatný provoz s HTTPS vyber **Pair manually**. Na vybraném hostiteli spusť z kořene důvěryhodného checkoutu `python3 -I scripts/boots-setup.py`. Ověř HTTPS adresu serveru a vlož jednorázový kód z aplikace do skryté výzvy. Kód platí pět minut. Pomocníka nech spuštěného.
 
 Ověř název hostitele, závislosti, přesný plán přes **Copy full plan** a SHA-256. Chybějící systémové balíky schvaluj v konzoli hostitele. Po opravě zvol **Retry checks**. Před volbou **Approve & build** zastav všechny stroje. Pomocník provede pouze schválené sestavení bez roota, předá fáze práce aplikaci a ověří výsledek. Při ztrátě spojení nejprve ověř stav přímo na hostiteli. Níže je i samostatný ruční postup.
 
@@ -19,11 +19,30 @@ Výchozí hodnoty jsou návrh konfigurace. Laboratorní měření v README.md pl
 
 ## Počítač soukromého bota v aplikaci
 
-Po úspěšné kontrole ulož zvolený režim přes **Save limits** a potvrď **Enable computers**. Tím povolíš vlastníkům soukromých botů na tomto serveru používat spárovaného hostitele. Terminál musí zůstat otevřený. Po restartu serveru nebo ukončení pomocníka opakuj párování pod stejným účtem se stejnou adresou serveru a režimem. Ověřené obrazy se nepřestavují. Před odpojením v aplikaci nejprve zastav běžící počítače.
+Po úspěšné kontrole ulož zvolený režim přes **Save limits** a potvrď **Enable computers**. Tím povolíš vlastníkům soukromých botů na tomto serveru používat spárovaného hostitele. Při ručním párování nech na serveru běžet pomocníka. Při automatickém připojení nech otevřenou aplikaci. Po restartu serveru nebo ukončení pomocníka opakuj párování pod stejným účtem se stejnou adresou serveru a režimem. Ověřené obrazy se nepřestavují. Před odpojením v aplikaci nejprve zastav běžící počítače.
 
-V pravém sloupci otevři **Computer → Bot’s computer**. Pouhé otevření a **Refresh** jen načítají stav. **Wake** požádá o prostředky. Po startu uvidíš údaje systému a výpis pracovního adresáře v okamžiku probuzení. Pokud už existuje běžný soubor `/work/preview.png` do 36 KiB a 1024 × 768, zobrazí se jeho náhled. Jde o uložený soubor, živý přenos plochy není podporovaný. **Stop** ukončí aktuální instanci. Po nastavené době nečinnosti se vypne sama.
+V pravém sloupci otevři **Computer → Bot’s computer**. **Wake** spustí počítač a **Open desktop** otevře živou plochu Xfce. **Take control** zapne myš a klávesnici. **Release control**, Escape nebo přepnutí do jiné aplikace vrátí režim sledování. V jednu chvíli může ovládat plochu jen jedno okno vlastníka. Sledování udržuje počítač vzhůru. Pouhé otevření karty ani **Refresh** dobu běhu neprodlužují. Po zavření plochy se počítač při nečinnosti vypne. **Stop** ho zastaví rovnou.
 
-Služba provádí jen pevnou kontrolu pracovního prostoru. Úložiště je v privátním adresáři `~/.local/state/boots-computer`, odděleném podle serveru a runtime. Uchovej soubor `.identity` pro bezpečné obnovení správy po výpadku. Hostitelská šablona určuje skutečné parametry stroje. Pokud přesahuje limity serveru, start se odmítne. Použij dohled služby a diskovou kvótu na celý adresář stavu. Samostatný vzdálený CLI adaptér má vlastní úložiště a oprávnění. Aktivní úlohu CLI ruš v chatu.
+Rozpracované soubory ulož do `/work`. Okna a dočasný domovský adresář při zastavení zaniknou. Hostitel nepotřebuje monitor ani grafické přihlášení. Přístup k internetu je ve výchozím nastavení vypnutý. Správce ho pro Docker zapne přes **Web access → Public HTTPS**. Oprávnění platí pro Chromium i terminál každého soukromého bota. Nepoužívej osobní účty. Starší verze bez živé plochy zobrazí jen snímek pracovního adresáře. V takovém případě aktualizuj server a aplikaci, připoj aktuálního pomocníka a potvrď sestavení nového obrazu.
+
+Úložiště je v privátním adresáři `~/.local/state/boots-computer`, odděleném podle serveru a runtime. Uchovej soubor `.identity` pro bezpečné obnovení správy po výpadku. Hostitelská šablona určuje skutečné parametry stroje. Pokud přesahuje limity serveru, start se odmítne. Použij dohled služby a diskovou kvótu na celý adresář stavu. Samostatný vzdálený CLI adaptér má vlastní úložiště a oprávnění. Aktivní úlohu CLI ruš v chatu.
+
+## Sandbox Chromia
+
+Nová místní VM `boots-lab` při vytvoření nainstaluje profil AppArmor pro kontejnery Boots. Na linuxovém serveru s Dockerem a AppArmorem, který blokuje uživatelské jmenné prostory, musí profil jednorázově nahrát správce. Totéž platí pro starší místní VM. Ze zkontrolované složky `vm-runner/worker` na cílovém Linuxu s AppArmor 4 spusť jako správce následující příkazy. Nezasahují do výchozího profilu Dockeru.
+
+```sh
+sha256sum -c SOURCES.sha256
+apparmor_parser -Q -T boots-worker-v1
+install -o root -g root -m 0644 boots-worker-v1 /etc/apparmor.d/boots-worker-v1
+apparmor_parser -r -T /etc/apparmor.d/boots-worker-v1
+```
+
+Na hostiteli bez AppArmoru profil neinstaluj. Pro Docker je potřeba vestavěný seccomp, podpora neprivilegovaných uživatelských jmenných prostorů a aktuální obraz. Při přechodu ze starší verze znovu sestav také případné obrazy KVM. Ověření přes **Settings → Computers → Host checks → Chromium sandbox** platí pro Docker. Po připojení ověří pomocník stránku `chrome://sandbox` v dočasném kontejneru bez sítě. Při selhání zůstane veřejný web vypnutý. Zkontroluj výpis jádra pro AppArmor a konfiguraci jmenných prostorů, potom hostitele znovu připoj.
+
+Profil `chromium-seccomp.json` používá výchozí zákaz. Povoluje přesné kombinace příznaků `clone` pro jmenné prostory Chromia, `unshare` jen pro uživatelský prostor a `chroot` uvnitř tohoto prostoru. Pravidla platí pro celý kontejner. Běží pod UID 10001 s prázdnou sadou capabilities a se zapnutým `no-new-privileges`. Profil nepovoluje `mount`, `setns`, `ptrace` ani `process_vm_writev`. Stav Yama v Chromiu se řídí nastavením jádra hostitele. Boots jej nemění.
+
+Profily vycházejí z [Moby seccomp](https://github.com/moby/profiles/blob/8c7b0d245fcc96dcb12ded02e1c2a976933cda90/seccomp/default.json), [Docker 26.1.5](https://github.com/moby/moby/blob/v26.1.5/profiles/seccomp/default.json) a [Moby AppArmor](https://github.com/moby/profiles/blob/8c7b0d245fcc96dcb12ded02e1c2a976933cda90/apparmor/template.go). Copyright The Moby Authors, [Apache License 2.0](LICENSE.moby). Pro Boots jsme zúžili seznam systémových volání a síťových rodin, doplnili podporu sandboxu Chromia a omezili oprávnění AppArmoru.
 
 ## 1. Kontrola a příprava správcem
 
@@ -56,7 +75,7 @@ python3 admin.py apply docker --approve 'schválený SHA-256 pro docker'
 python3 admin.py apply kvm --approve 'schválený SHA-256 pro kvm'
 ```
 
-Oba postupy lokálně vytvoří nebo aktualizují tag boots-worker:local. KVM navíc sestaví jádro, initramfs a 1 GiB read-only disk z obrazu guestu. Po kontrole SHA-256, verze jádra a formátu souborového systému vytvoří adresář vm-assets. Existující adresář nepřepíše. Pro aktualizaci použij novou složku vydání. Zkontroluj výstup probe a v adresáři vm-assets spusť sha256sum -c SHA256SUMS. Balíky z podepsaných Debian repozitářů se při sestavení mohou aktualizovat. Sestavení není bitově deterministické. Binární obrazy do repozitáře nepatří.
+Oba postupy lokálně vytvoří nebo aktualizují tag boots-worker:local. KVM navíc sestaví jádro, initramfs a 2 GiB read-only disk z obrazu guestu. Po kontrole SHA-256, verze jádra a formátu souborového systému vytvoří adresář vm-assets. Existující adresář nepřepíše. Pro aktualizaci použij novou složku vydání. Zkontroluj výstup probe a v adresáři vm-assets spusť sha256sum -c SHA256SUMS. Balíky z podepsaných Debian repozitářů se při sestavení mohou aktualizovat. Sestavení není bitově deterministické. Binární obrazy do repozitáře nepatří.
 
 ## 3. Spuštění a validace
 

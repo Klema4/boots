@@ -10,7 +10,7 @@ COPY --from=guest / /fs/
 COPY --chmod=0555 vm_init.sh /fs/opt/boots-init
 COPY --chmod=0444 vm_guest.py /fs/opt/vm_guest.py
 RUN mkdir -p /fs/dev /fs/proc /fs/sys /fs/work /fs/run /fs/tmp && \
-    mke2fs -t ext4 -F -q -m 0 -d /fs /assets/rootfs.ext4 1024M && \
+    mke2fs -t ext4 -F -q -m 0 -d /fs /assets/rootfs.ext4 2048M && \
     cd /assets && sha256sum kernel initrd rootfs.ext4 kernel.version > SHA256SUMS
 FROM scratch
 COPY --from=builder /assets/ /

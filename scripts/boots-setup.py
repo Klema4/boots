@@ -156,8 +156,13 @@ def main():
     if os.geteuid() == 0 or not sys.platform.startswith("linux") or sys.version_info < (3, 11):
         sys.exit("Use a dedicated non-root Linux account with Python 3.11+.")
     os.umask(0o077)
-    origin = input("Boots HTTPS origin (check the server name first): ").strip()
-    code = getpass.getpass("One-time Boots pairing code: ").strip()
+    if sys.argv[1:] == ["--pair-pipe"] and not sys.stdin.isatty():
+        origin, code = sys.stdin.readline().strip(), sys.stdin.readline().strip()
+        if not origin.startswith("https://"):
+            sys.exit("Use an HTTPS origin.")
+    else:
+        origin = input("Boots HTTPS origin (check the server name first): ").strip()
+        code = getpass.getpass("One-time Boots pairing code: ").strip()
     if not re.fullmatch("[0-9a-f]{48}", code):
         sys.exit("Invalid pairing code.")
     state = Path.home() / ".local/state/boots-computer"
@@ -173,5 +178,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyboardInterrupt, TimeoutError):
+    except KeyboardInterrupt:
+        pass  # The user or the attached host launcher ended this session.
+    except (OSError, ValueError, TimeoutError):
         sys.exit("Setup helper stopped. Check the server and pairing status in Boots.")

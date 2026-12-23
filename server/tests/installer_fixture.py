@@ -5,6 +5,7 @@ import subprocess
 import json
 from pathlib import Path
 import runpy
+import shlex
 import shutil
 import sys
 
@@ -12,7 +13,7 @@ base, folder = sys.argv[1:]
 assert base.startswith("http://127.0.0.1:")
 root = Path(folder)
 src = Path("../vm-runner/worker")
-for name in ("admin.py", "Dockerfile", "guest.py", "bench.py", "vm_guest.py", "vm_init.sh", "Dockerfile.kvm"):
+for name in ("admin.py", "Dockerfile", "guest.py", "bench.py", "desktop.py", "appearance.py", "boots.svg", "InstrumentSans.ttf", "OFL.txt", "vm_guest.py", "vm_init.sh", "Dockerfile.kvm"):
     shutil.copy(src/name, root/name)
 # Preserve the original plan generator. Replace every branch with host effects.
 program = (root/"admin.py").read_text().split("def apply(")[0]
@@ -40,6 +41,7 @@ g["probe"] = fake_probe
 from types import SimpleNamespace
 computer = runpy.run_path("../scripts/boots-computer.py")
 class FakePool:
+    browser_sandbox = False
     p = dict(cpu_milli=1000, ram_mib=768, work_mib=32)
     live = {}
     async def act(self, req):
@@ -47,7 +49,12 @@ class FakePool:
         if req["op"] == "stop":
             self.live.pop(key, None)
             return dict(running=False)
-        assert req["cmd"] == computer["COMMAND"]
+        if req["cmd"] != computer["COMMAND"]:
+            # Do not execute a model command on the test host.
+            assert key in self.live and shlex.split(req["cmd"]) == [
+                "python3", "-I", "-c", computer["TERMINAL"], "python3 -V"]
+            return dict(exit=0, output=json.dumps(dict(
+                exit=0, output=base64.b64encode(b"fixture-interpreter").decode(), truncated=False)))
         self.live[key] = (SimpleNamespace(returncode=None), 0)
         with (root / "wakes").open("a") as f:
             print(key, file=f)

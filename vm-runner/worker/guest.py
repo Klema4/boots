@@ -17,7 +17,7 @@ def limits(milli, memory):
     cpu, period = (root / 'cpu.max').read_text().split()
     if not (0 < int(cpu)*1000 <= int(period)*int(milli)
             and 0 < int((root / 'memory.max').read_text()) <= int(memory) * 1024**2
-            and 0 < int((root / 'pids.max').read_text()) <= 128):
+            and 0 < int((root / 'pids.max').read_text()) <= 256):
         raise ValueError('missing cgroup v2 limits')
 
 
@@ -41,12 +41,29 @@ def export(name):
     sys.stdout.buffer.write(data)
 
 
+def check_chromium():
+    """Probe a fresh, offline browser before enabling the web proxy."""
+    import re
+    with tempfile.TemporaryDirectory() as profile:
+        page = subprocess.check_output([
+            '/usr/bin/chromium', '--headless', '--no-first-run', '--disable-background-networking',
+            '--disable-gpu', '--disable-dev-shm-usage', '--user-data-dir=' + profile,
+            '--lang=en-US', '--allow-chrome-scheme-url', '--dump-dom', 'chrome://sandbox'
+        ], stderr=subprocess.DEVNULL, timeout=12, text=True)
+    rows = dict(re.findall(r'<tr><td[^>]*>([^<]+)</td><td[^>]*>([^<]+)</td></tr>', page))
+    if rows.get('Layer 1 Sandbox') != 'Namespace' or not all(rows.get(k) == 'Yes' for k in (
+            'PID namespaces', 'Network namespaces', 'Seccomp-BPF sandbox',
+            'Seccomp-BPF sandbox supports TSYNC')):
+        raise RuntimeError('Chromium namespace or seccomp sandbox unavailable')
+    return 'sandboxed'
+
+
 def render(html, name):
     """Render a static snapshot. CDP stays inside the offline network namespace."""
     import websocket
     with tempfile.TemporaryDirectory() as profile:
         chrome = subprocess.Popen([
-            '/usr/bin/chromium', '--headless', '--no-sandbox',
+            '/usr/bin/chromium', '--headless',
             '--disable-background-networking', '--disable-gpu', '--disable-dev-shm-usage',
             '--no-first-run', '--disable-extensions', '--remote-debugging-port=0',
             '--user-data-dir=' + profile, 'about:blank'
@@ -102,6 +119,8 @@ if __name__ == '__main__':
     op, *args = sys.argv[1:]
     if op == 'limits':
         limits(*args)
+    elif op == 'sandbox':
+        print(check_chromium())
     elif op == 'export':
         export(*args)
     elif op in ('browse', 'download'):

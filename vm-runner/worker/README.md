@@ -61,7 +61,7 @@ Uprav `policy.json` a restartuj řadič nebo použij `--policy cesta.json`. Jedn
 | reserve_mib | 512 | odečte se od RAM Dockeru a kontroluje se MemAvailable před startem |
 | allowed_hosts | example.com | přesná jména, prázdný seznam zakáže web |
 
-Pevně 128 procesů v běžném režimu, 128 MiB /tmp a 64 MiB /dev/shm. Start má samostatný timeout 90 s, obnova 30 s. Kapacita je minimum počtu slotů a celých přídělů CPU a paměti po rezervě. Například při 768 MiB na sandbox a rozpočtu 1536 MiB se vejdou dva, při rozpočtu 767 MiB žádný. Kontrola rezervy je okamžitý test, nezamyká RAM pro jiné služby. Pro společný rozpočet používej jedinou instanci. Zohledni i paměť řadiče při kopírování archivů, dočasně dvě verze archivu, exporty, cache a metadata Dockeru. Pro mnoho uložených agentů musí správce nastavit samostatnou diskovou kvótu na adresář stavu a retenci.
+Nejvýše 256 procesů a vláken dohromady v běžném režimu Dockeru, 128 MiB /tmp a 64 MiB /dev/shm. Start má samostatný timeout 90 s, obnova 30 s. Kapacita je minimum počtu slotů a celých přídělů CPU a paměti po rezervě. Například při 768 MiB na sandbox a rozpočtu 1536 MiB se vejdou dva, při rozpočtu 767 MiB žádný. Kontrola rezervy je okamžitý test, nezamyká RAM pro jiné služby. Pro společný rozpočet používej jedinou instanci. Zohledni i paměť řadiče při kopírování archivů, dočasně dvě verze archivu, exporty, cache a metadata Dockeru. Pro mnoho uložených agentů musí správce nastavit samostatnou diskovou kvótu na adresář stavu a retenci.
 
 ## Co bylo ověřeno v Dockeru
 
@@ -79,6 +79,6 @@ Sdílený image má 803 181 329 bajtů (766 MiB), zapisovatelná vrstva měla 0 
 
 ## Hranice izolace
 
-Docker sdílí jádro hostitele. Používáme neprivilegované UID, odstraněné capabilities, no-new-privileges, read-only rootfs, žádné bind mounty, síť ani Docker socket v kontejneru. Chromium běží s --no-sandbox uvnitř tohoto offline prostředí. Proto používej jen důvěryhodný obsah. Bezpečnostní souvislosti popisují [Docker Engine](https://docs.docker.com/engine/security/), [rootless cgroups](https://docs.docker.com/engine/security/rootless/tips/), [Playwright](https://playwright.dev/docs/docker) a [OWASP k SSRF](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
+Docker sdílí jádro hostitele. Používáme neprivilegované UID, odstraněné capabilities, no-new-privileges, read-only rootfs, žádné bind mounty, síť ani Docker socket v kontejneru. Chromium spouštíme s vlastním [sandboxem](SETUP.md#sandbox-chromia) v grafickém i bezokenním režimu. Veřejný web je v Boots dostupný jen volitelně přes filtrovanou HTTPS proxy. Bezpečnostní souvislosti popisují [Docker Engine](https://docs.docker.com/engine/security/), [rootless cgroups](https://docs.docker.com/engine/security/rootless/tips/), [Playwright](https://playwright.dev/docs/docker) a [OWASP k SSRF](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
 
 Pro VM používá tato verze QEMU/KVM a virtio-serial. Nasazení pro nedůvěryhodné uživatele vyžaduje samostatný bezpečnostní audit.
