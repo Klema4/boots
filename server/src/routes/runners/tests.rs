@@ -668,6 +668,65 @@ impl Test {
         .await?
     }
 }
+#[tokio::test]
+async fn display_mode_is_admin_only_and_preserves_resource_policy() -> anyhow::Result<()> {
+    let t = Test::start().await?;
+    let other = BootsClient::new(&t.base).with_token(t.other.clone());
+    let mut policy = t.api.runner_policy().await?;
+    assert_eq!(policy["display_mode"], "on_demand");
+    assert_eq!(policy["web"], false);
+    assert!(other.patch_computers(&json!({"web":true})).await.is_err());
+    assert!(
+        t.api
+            .patch_computers(&json!({"web":true,"display_mode":"desktop"}))
+            .await
+            .is_err()
+    );
+    t.api.patch_computers(&json!({"web":true})).await?;
+    policy["web"] = json!(true);
+    assert_eq!(t.api.runner_policy().await?, policy);
+    assert!(other.save_display_mode("desktop").await.is_err());
+    assert!(t.api.save_display_mode("unknown").await.is_err());
+    for name in ["desktop", "headless", "on_demand"] {
+        t.api.save_display_mode(name).await?;
+        policy["display_mode"] = json!(name);
+        assert_eq!(t.api.runner_policy().await?, policy);
+    }
+    policy.as_object_mut().unwrap().remove("display_mode");
+    t.api.save_runner_policy(&policy).await?;
+    assert_eq!(t.api.runner_policy().await?["display_mode"], "on_demand");
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn chat_terminal(t: &Test, sid: Uuid) -> anyhow::Result<()> {
+    let sid = sid.to_string();
+    let token = t.api.list_messages(&sid).await?.continuation_token;
+    let mut first = true;
+    let stream=t.api.post_desktop_message(&sid,&token,"Check Python in your Linux computer",vec![],move|prompt|{
+        let initial=std::mem::take(&mut first);
+        async move {
+            if initial {
+                assert!(prompt.contains("dedicated Linux computer"));
+                let marker=prompt.split_once(r#""boots_call":""#).unwrap().1.split('"').next().unwrap();
+                Ok(json!({"boots_call":marker,"name":terminal::TOOL,"arguments":{"action":"shell","command":"python3 -V"}}).to_string())
+            }else{
+                assert!(prompt.contains("fixture-interpreter"));
+                let defs=prompt.split("Conversation in order").next().unwrap();
+                assert!(!defs.contains("save_memory") && !defs.contains("agent_run"));
+                Ok("Verified".into())
+            }
+        }
+    }).await?;
+    let events: Vec<_> = stream.try_collect().await?;
+    assert!(
+        events.iter().any(
+            |e| matches!(e,StreamItem::ToolCompleted{tool,ok:true,..} if tool==terminal::TOOL)
+        )
+    );
+    Ok(())
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn installer_pairs_blocks_retries_and_consumes_approval_once() -> anyhow::Result<()> {
@@ -749,7 +808,7 @@ async fn installer_pairs_blocks_retries_and_consumes_approval_once() -> anyhow::
     assert_eq!(ready.events, ["validating", "building", "rechecking"]);
     assert_eq!(ready.probe["image"], true);
     assert!(root.join("built").exists());
-    let bot = t.chat("Computer").await?.0;
+    let (bot, sid) = t.chat("Computer").await?;
     let name = bot.to_string();
     use boots_client::runners::ComputerAction::{Inspect, Stop, Wake};
     assert_eq!(t.api.computer(&name, Inspect).await?.state, "not_set_up");
@@ -757,7 +816,50 @@ async fn installer_pairs_blocks_retries_and_consumes_approval_once() -> anyhow::
     let connect = json!({"action":"connect","id":ready.id});
     assert!(other.installer(Some(connect.clone())).await.is_err());
     t.api.installer(Some(connect)).await?;
-    t.wait_phase("connected").await?;
+    assert_eq!(
+        t.wait_phase("connected").await?.browser_sandbox,
+        Some(false)
+    );
+    let mut tools = build_tool_set(&[]);
+    tools.chat = Some(ChatScope {
+        owner: t.owner.as_bytes().to_vec(),
+        bot: bot.as_bytes().to_vec(),
+        private_session: None,
+    });
+    terminal::attach(&t.state, &mut tools, true).await;
+    assert!(tools.computer_host.is_none());
+    tools.chat.as_mut().unwrap().private_session = Some(sid);
+    terminal::attach(&t.state, &mut tools, true).await;
+    assert!(tools.computer_host.is_some());
+    assert!(tools.computer_images);
+    for args in [
+        r#"{"action":"screen"}"#,
+        r#"{"action":"click","x":0,"y":0}"#,
+        r#"{"action":"click","x":0,"y":0,"workspace":"other"}"#,
+    ] {
+        assert!(
+            terminal::invoke(&t.state, &tools, args, &mut None)
+                .await
+                .is_err()
+        );
+    }
+    let status = r#"{"action":"status"}"#;
+    assert_eq!(
+        terminal::invoke(&t.state, &tools, status, &mut None)
+            .await
+            .unwrap()["state"],
+        "sleeping"
+    );
+    assert!(
+        terminal::invoke(
+            &t.state,
+            &tools,
+            r#"{"action":"shell","command":"whoami","workspace":"other"}"#,
+            &mut None
+        )
+        .await
+        .is_err()
+    );
     assert_eq!(t.api.computer(&name, Inspect).await?.state, "sleeping");
     assert!(!root.join("wakes").exists());
     assert!(other.computer(&name, Inspect).await.is_err());
@@ -777,14 +879,51 @@ async fn installer_pairs_blocks_retries_and_consumes_approval_once() -> anyhow::
     assert!(t.api.computer(&second, Inspect).await?.preview.is_none());
     assert!(t.api.computer(&second, Inspect).await?.inventory.is_none());
     let id = active.generation.unwrap();
+    // A legacy helper has no display. Inject only a display registration to
+    // exercise owner, bot, generation, and stop checks against a real session.
+    let watch = json!({"generation":id,"viewer":new_entity_id(),"mode":"watch","after":0});
+    assert!(!running.desktop);
+    assert!(!running.web);
+    assert!(t.api.patch_computers(&json!({"web":true})).await.is_err());
+    assert!(t.api.computer_desktop(&name, &watch).await.is_err());
+    t.state
+        .install
+        .lock()
+        .await
+        .as_mut()
+        .unwrap()
+        .screens
+        .insert(id.parse()?, Default::default());
+    assert!(t.api.computer(&name, Inspect).await?.desktop);
+    assert!(other.computer_desktop(&name, &watch).await.is_err());
+    assert!(t.api.computer_desktop(&second, &watch).await.is_err());
+    assert_eq!(
+        t.api.computer_desktop(&name, &watch).await?["control"],
+        false
+    );
+    let mut close = watch.clone();
+    close["mode"] = json!("close");
+    t.api.computer_desktop(&name, &close).await?;
     assert!(other.computer(&name, Stop(id.clone())).await.is_err());
     assert!(t.api.computer(&second, Stop(id.clone())).await.is_err());
     assert_eq!(
         t.api.computer(&name, Stop(id.clone())).await?.state,
         "stopping"
     );
+    assert!(t.api.computer_desktop(&name, &watch).await.is_err());
     t.wait_computer(&name, "sleeping").await?;
-    t.api.computer(&name, Wake).await?;
+    t.api.save_display_mode("headless").await?;
+    chat_terminal(&t, sid).await?;
+    t.api.save_display_mode("on_demand").await?;
+    assert_eq!(
+        t.api
+            .computer(&name, Inspect)
+            .await?
+            .display_mode
+            .as_deref(),
+        Some("headless")
+    );
+    assert!(t.api.computer_desktop(&name, &watch).await.is_err());
     assert!(t.api.computer(&name, Stop(id)).await.is_err());
     t.wait_computer(&name, "running").await?;
     let keys = std::fs::read_to_string(root.join("wakes"))?;
@@ -803,6 +942,11 @@ async fn installer_pairs_blocks_retries_and_consumes_approval_once() -> anyhow::
         .await?;
     assert!(t.api.computer(&name, Inspect).await.is_err());
     assert!(t.api.computer(&name, Wake).await.is_err());
+    assert!(
+        terminal::invoke(&t.state, &tools, status, &mut None)
+            .await
+            .is_err()
+    );
     helper.kill().await?;
     Ok(())
 }

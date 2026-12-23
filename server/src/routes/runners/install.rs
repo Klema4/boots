@@ -54,6 +54,12 @@ fn valid_plan(runtime: Runtime, plan: &Value) -> bool {
     };
     let kvm = runtime == Runtime::Kvm;
     let mut files = vec!["Dockerfile", "guest.py", "bench.py"];
+    if plan["files"].get("desktop.py").is_some() {
+        if plan["files"].get("appearance.py").is_some() {
+            files.push("appearance.py");
+        }
+        files.extend(["desktop.py", "boots.svg", "InstrumentSans.ttf", "OFL.txt"]);
+    }
     let mut packages = vec!["python3", "curl", "docker.io"];
     if kvm {
         files.extend(["Dockerfile.kvm", "vm_guest.py", "vm_init.sh"]);
@@ -135,6 +141,12 @@ pub(crate) struct Install {
     admin: String,
     pub(super) key: String,
     pub(super) computer: Option<String>,
+    pub(super) modes: std::collections::HashMap<Uuid, policy::DisplayMode>,
+    pub(super) terminal: bool,
+    pub(super) interactive: bool,
+    pub(super) browser_sandbox: Option<bool>,
+    pub(super) jobs: std::collections::HashMap<Uuid, terminal::Job>,
+    pub(super) screens: std::collections::HashMap<Uuid, desktop::Screen>,
     pub(super) id: Uuid,
     pub(super) runtime: Runtime,
     pub(super) phase: &'static str,
@@ -164,6 +176,8 @@ impl Install {
             self.phase
         };
         json!({"id":self.id,"runtime":self.runtime,"phase":phase,"hostname":self.host,"online":self.online(),
+            "interactive":self.interactive, "browser_sandbox":self.browser_sandbox,
+            "terminal":self.terminal && self.online() && phase=="connected",
             "probe":self.probe,"plan":self.plan,"events":self.events,
             "expires":if phase=="review"{self.review_until}else{self.expires}})
     }
@@ -212,6 +226,12 @@ pub(super) async fn control(
             admin: a.principal_id,
             key: sha(&code),
             computer: None,
+            modes: Default::default(),
+            terminal: false,
+            interactive: false,
+            browser_sandbox: None,
+            jobs: Default::default(),
+            screens: Default::default(),
             id: new_entity_id(),
             runtime,
             phase: "pairing",

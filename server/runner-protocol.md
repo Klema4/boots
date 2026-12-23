@@ -56,17 +56,43 @@ The operator adapter must implement guest CLI launch, credential separation, wor
 
 ## In-app setup
 
-An admin opens **Settings → Account → Sandbox limits**, selects the runtime and chooses **Set up Docker** or **Set up QEMU/KVM**. Compare the registered CLI supervisor names with the intended host. From a trusted checkout on that host run `python3 -I scripts/boots-setup.py` as its dedicated unprivileged service account. Verify the HTTPS origin independently before entering the five-minute code at the hidden prompt. Keep the helper running. Pairing authorizes a specific setup session, never an agent job. Each server process has one setup slot, lost on restart.
+An administrator opens **Settings → Computers**. Each Boots server supports one paired Computer host at a time. Stop computers and disconnect the current host before switching. Select **Linux server** for Docker containers or x86_64 QEMU/KVM guests. Host requirements are listed below. No desktop or graphical session is needed on the server.
 
-Boots shows the paired host, checks, build effects and plan SHA-256. Review **Copy full plan** to see each input digest. Drain all machines before **Approve & build**. A new review is required after five minutes or a retry. Only the paired helper can consume the approval, once within 30 seconds. It recalculates the local plan before invoking the fixed worker build. No root shell, package installation, user-supplied command arguments or passwords are supported. System dependencies require separate host approval. The helper publishes only recognized build stages and probes again. Check the local host after any disconnect during a build. Do not assume failure or repeat an uncertain operation. The build can replace the local worker image and create VM assets.
+- **Connect server** uses an established SSH alias or `user@host` with key authentication, a verified host key and a dedicated non-root Linux account with Python 3.11+. Configure any custom port in your SSH config. Boots uses the system SSH client, sends its bundled helper over stdin and checks the Worker manifest. Each bundle is stored under `~/.local/share/boots/workers/<digest>` on the host. A new bundle can require another KVM asset build. Keep Companion running during this session.
+- **Pair manually** works without a desktop connection after setup. From a trusted checkout on Linux run `python3 -I scripts/boots-setup.py` under the service account. Verify the Boots HTTPS origin independently before entering the five-minute code at the hidden prompt. Keep the helper running. This option requires a Boots server reachable via HTTPS.
+- **Local VM** starts or reuses the [Lima environment](../vm-runner/README.md) on supported desktops. It uses Docker inside Linux. **Connect VM** pairs the embedded helper. Keep Companion open.
+
+The automatic paths use the paired server’s HTTPS origin. For development on `http://127.0.0.1:8080`, Companion provides a TLS relay limited to the installer route. The Linux helper pins a fresh certificate. SSH requests a reverse forward on the host's loopback port 18443. This requires SSH remote forwarding with loopback-only binding. Lima uses `host.lima.internal:18443`. No desktop device token goes to the host. Pairing authorizes a setup session only. Restarting Boots Server clears the session.
+
+Boots shows the paired host, checks, build effects and plan SHA-256. Use **Copy full plan** to see each input digest. Drain all machines before **Approve & build** or **Build & enable**. The combined action also authorizes computers for private bot owners once the build succeeds and the server runtime matches. A new review is required after five minutes or a retry. Only the paired helper can consume the approval, once within 30 seconds. It recalculates the local plan before invoking the fixed worker build. No root shell, package installation, user-supplied command arguments or passwords are supported. System dependencies require separate host approval. The helper publishes only recognized build stages and probes again. Check the local host after any disconnect during a build. Do not assume failure or repeat an uncertain operation. The build can replace the local worker image and create VM assets.
 
 ## Computer card
 
-After a successful probe, save the matching runtime and choose **Enable computers** to authorize the paired helper for private bots on this server. Leave the terminal open. This service works independently of the optional remote CLI adapter. It uses the existing Worker pool, its local policy template and a fixed guest inventory operation. The server authorizes each owner's bot, bounds admission and rejects concurrent CLI and Computer reservations for the same bot. A worker template above the admitted CPU, RAM or workspace limit fails closed. Changes to the local template require a helper restart. Use a supervised account with storage quotas and a trusted checkout.
+After a successful probe, save the matching runtime in **Resource limits** if it changed and choose **Enable computers** to authorize the paired helper for private bots on this server. Keep the selected helper running. This service works independently of the optional remote CLI adapter. It uses the existing Worker pool, its local policy template and a guest inventory, terminal and display service. The server authorizes each owner's bot, bounds admission and rejects concurrent CLI and Computer reservations for the same bot. A worker template above the admitted CPU, RAM or workspace limit fails closed. Changes to the local template require a helper restart. Use a supervised account with storage quotas and a trusted checkout.
 
-**Computer → Bot’s computer** opens the selected bot's status. Only **Wake** starts a guest. **Refresh** and authenticated GET requests never extend the idle timer. **Stop** targets the displayed generation. The server releases capacity only after the host confirms shutdown. Guests on a disconnected host stay reserved until that same host reconnects and cleans its namespace. Re-pair after restarting either process. Retain the protected `~/.local/state/boots-computer` directory and enter the same origin. Stop machines before disconnecting or changing runtime.
+**Computer → Bot’s computer** opens the selected bot's status. **Wake** or a chat shell request starts a guest. **Refresh** and authenticated GET requests never extend the idle timer. **Stop** targets the displayed generation. The server releases capacity only after the host confirms shutdown. Guests on a disconnected host stay reserved until that same host reconnects and cleans its namespace. Re-pair after restarting either process. Retain the protected `~/.local/state/boots-computer` directory and enter the same origin. Stop machines before disconnecting or changing runtime.
 
-The detail shows the last lifecycle event, OS and workspace entries at wake, and an optional existing `/work/preview.png` up to 36 KiB and 1024 × 768. Inventory and image are restricted to the owner and discarded on shutdown. No live desktop or control port is exposed. A separate CLI guest can report lifecycle status through the existing runner lease. It does not share the helper's files or credentials.
+Choose **Display mode** in **Settings → Computers**. The server captures the selected mode when it dispatches a wake. Running computers keep their current mode until stopped. **Headless** offers the terminal without a display. **On demand** (default) starts Xfce on the first **Open desktop**. **Desktop** starts Xfce at wake. Both graphical modes stream frames only while watched.
+
+When the paired helper advertises terminal support, the server offers the `computer` function to private chats over OpenRouter and the desktop WebSocket. The `status` action never wakes a guest. The `shell` action runs a command as the unprivileged user in this bot’s Linux guest. Each command starts in `/work`. Boots limits commands to 4,000 bytes, a 12-second timeout and 8 KiB of output. The host snapshots `/work` after each completed shell operation. The selected model receives the exit code and output. Avoid secrets. Commands cannot be combined with connector actions, delegated CLI work or memory operations in the same turn. The server checks session ownership and guest generation before dispatch and on result delivery. A manual controller blocks new commands. An already dispatched command may finish.
+
+Image-capable clients call `screen` before sending input through the same function. Each action returns a fresh screenshot. Use another `screen` after a slow page load. Pointer coordinates are integer pixels from the upper left of the latest 1152 × 720 screenshot in this turn.
+
+| Action | Input |
+| --- | --- |
+| `click` | Left click at `x`, `y` |
+| `type` | 1–256 printable characters in `text`, sent to the focused control |
+| `key` | One character or named `key` such as `enter` or `tab`, with optional booleans `ctrl`, `alt`, `shift` |
+| `scroll` | Wheel at `x`, `y` by 1–12 `steps` down or −1 to −12 up |
+| `drag` | Hold the left button at `x`, `y`, move to `to_x`, `to_y` and release |
+
+All desktop actions are unavailable in Headless and while the owner has control. On demand requires an already opened desktop. Desktop can wake for a screenshot. Taking control invalidates previous observations. Each frame goes only to the next model round. Boots persists a tool summary without screenshot bytes. The selected provider receives the guest pixels, so keep secrets out of the guest.
+
+**Web access** defaults to **Offline**. Stop paired computers before changing it. On Docker, **Public HTTPS** lets all private bots and their applications make outbound requests. The container keeps `--network=none`. A bounded loopback CONNECT proxy talks over the helper’s Docker exec pipes. The host resolves DNS names, rejects non-public or host IPv4 addresses and pins an approved IPv4 address on port 443. IP literals, plaintext HTTP and other ports are unavailable. The proxy checks for a TLS handshake prefix. It does not inspect encrypted traffic or enforce HTTP semantics. Chromium and clients respecting `HTTPS_PROXY` validate certificates themselves. Before enabling the proxy, the paired helper opens `chrome://sandbox` in a fresh offline Docker guest. It checks namespace isolation, PID and network namespaces, Seccomp-BPF and TSYNC. The connection pins that Docker image ID. Missing or failed verification keeps web access off. The owner and bot still share the guest desktop and files, so use test accounts only. See [the Linux sandbox setup](../vm-runner/worker/SETUP.md#sandbox-chromia). QEMU/KVM and the separate Worker operations retain their existing network policies.
+
+**Open desktop** shows the guest display. **Take control** enables keyboard, pointer, drag and scroll input. **Release control**, Escape or leaving the Boots window returns to view-only mode. Closing the viewer resumes the idle countdown. Save work under `/work` before stopping. Guest home, open windows and unsaved changes are temporary. The optional CLI adapter uses a separate guest and credentials.
+
+Companion posts to `/v1/bots/{id}/computer/desktop` with the current generation, a per-window viewer UUID, the last frame sequence and a mode (`watch`, `take`, `control`, `release`, `close`). Only the private owner may view the current running generation. One viewer at a time holds control. Viewing and input leases expire after three seconds without a poll. Each control request carries at most 64 typed events. The helper receives validated input through its authenticated job loop. It sends changed 1152 × 720 JPEG frames of at most 45 KiB to the same installer route. Boots keeps the latest live frame in memory. There is no VNC port or host screen sharing. Older helpers only show the original workspace inventory and optional saved `/work/preview.png`. Rebuild older images and reconnect to enable the desktop.
 
 ## Hardware checks and manual setup
 
@@ -79,11 +105,12 @@ Docker is the default. QEMU/KVM requires x86_64 Linux, KVM API 12, QEMU 7.2+ wit
 
 ## Admin limits
 
-The admin's device JWT authorizes `GET` and `PUT /v1/settings/runners`. PUT replaces the policy. Omitted keys take their defaults. GET returns the effective policy. The defaults below are examples for sizing, not a measurement of available hardware. Set host totals at or below real capacity. Leave room for supervisor and hypervisor overhead in the reserves.
+The admin's device JWT authorizes `GET`, `PUT` and `PATCH /v1/settings/runners`. PATCH accepts only `display_mode` with `headless`, `on_demand` or `desktop`. PUT replaces the policy. Omitted keys take their defaults. GET returns the effective policy. The defaults below are examples for sizing, not a measurement of available hardware. Set host totals at or below real capacity. Leave room for supervisor and hypervisor overhead in the reserves.
 
 ```json
 {
   "runtime": "docker",
+  "display_mode": "on_demand",
   "vm": {"vcpu": 1, "ram_mib": 2048, "disk_mib": 8192},
   "overrides": {},
   "max_vms": 2,
@@ -101,7 +128,7 @@ One SQLite write transaction checks global CPU, RAM and VM count and reserves ca
 
 ### Companion settings
 
-Open **Settings → Account → Sandbox limits → Check hosts** as an admin. Select Docker or QEMU/KVM to view setup requirements and edit the default size, host limits, reserves and idle timeout. **Refresh status** reads the latest reported checks and active, idle, stopping and queued counts. **Save limits** validates the policy on the server. Edit per-bot overrides via the API. The panel preserves loaded overrides when saving. Reopen settings after concurrent policy edits.
+Open **Settings → Computers → Resource limits** as an admin. Select Docker or QEMU/KVM to view setup requirements and edit the default size, host limits, reserves and idle timeout. **Refresh** reads the latest reported checks and active, idle, stopping and queued counts. **Save limits** validates the policy on the server. Edit per-bot overrides via the API. The panel preserves loaded overrides when saving. Reopen settings after concurrent policy edits.
 
 ## Runner protocol
 

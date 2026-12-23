@@ -11,10 +11,21 @@ pub(super) struct Size {
     pub disk_mib: u32,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum DisplayMode {
+    Headless,
+    #[default]
+    OnDemand,
+    Desktop,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Policy {
     pub runtime: runtime::Runtime,
+    pub display_mode: DisplayMode,
+    pub web: bool,
     pub vm: Size,
     pub overrides: BTreeMap<Uuid, Size>,
     pub max_vms: u32,
@@ -29,6 +40,8 @@ impl Default for Policy {
     fn default() -> Self {
         Self {
             runtime: Default::default(),
+            display_mode: Default::default(),
+            web: false,
             vm: Size {
                 vcpu: 1,
                 ram_mib: 2048,
@@ -162,6 +175,45 @@ pub(super) async fn put(
         }
     }
     if !p.fits(&mut tx, None).await? {
+        return Err(Status::CONFLICT);
+    }
+    save(tx, p).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[serde(untagged)]
+pub(super) enum DisplayChange {
+    Display { display_mode: DisplayMode },
+    Web { web: bool },
+}
+
+// A one-click change must not submit edits in the separate resource form.
+pub(super) async fn display(
+    State(s): State<AppState>,
+    a: AuthPrincipal,
+    Json(change): Json<DisplayChange>,
+) -> Result<Status, Status> {
+    super::super::members::admin(&s.pool, &a).await?;
+    let mut tx = s.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+    let mut p = Policy::load(&mut tx).await?;
+    match change {
+        DisplayChange::Display { display_mode } => p.display_mode = display_mode,
+        DisplayChange::Web { web } => p.web = web,
+    }
+    save(tx, p).await
+}
+
+async fn save(mut tx: sqlx::Transaction<'_, sqlx::Sqlite>, p: Policy) -> Result<Status, Status> {
+    // A changed network policy must never misrepresent an already running guest.
+    if p.web != Policy::load(&mut tx).await?.web
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM runner_vms WHERE computer IS NOT NULL)",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?
+    {
         return Err(Status::CONFLICT);
     }
     sqlx::query("INSERT INTO server_settings(key,value_json,updated_at) VALUES('runners',?,?)

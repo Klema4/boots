@@ -10,6 +10,10 @@ In a private chat, try “Ask Petra to review this title” and include the titl
 
 You can contact one other private bot you own per turn. Try “Have a three-round debate with Petra about the title.” A simple question defaults to one pair of messages. Discussions can run for up to 12 pairs (24 messages), with a separate model call for each reply. The recipient uses its own instructions without chat history, memory or tools. OpenRouter uses the recipient’s chat model. Desktop uses the current provider and supports text-only turns for this feature.
 
+## Bot computers
+
+In **Settings → Computers**, admins can connect a **Linux server** over SSH or pair an independent Linux helper using HTTPS. Docker runs containers on Linux. For virtual machines with a separate kernel, use QEMU/KVM on an x86_64 Linux host. The optional local Lima VM runs Docker. Private bots can run short terminal commands and Python scripts in their own guest. Choose **Headless**, **On demand** (default) or **Desktop** for the next wake. In either graphical mode, use **Wake → Open desktop** for a live Xfce session. On request, vision-capable bots can inspect their desktop, click, type, use shortcuts, scroll and drag. **Take control** pauses new bot actions. For Docker, admins can enable **Web access → Public HTTPS** for all private bots while their computers are stopped. See [host setup and limits](server/runner-protocol.md#in-app-setup).
+
 ## Delegating work to CLI agents
 
 The optional [runner protocol and admin limits](server/runner-protocol.md) let a private chat queue a task for a local computer or a remote sandbox, check its result and request cancellation. This requires a separate runner. The server keeps this tool disabled until configured. See the [Worker v2 setup guide in Czech](vm-runner/worker/SETUP.md) for Docker and QEMU/KVM prerequisites.

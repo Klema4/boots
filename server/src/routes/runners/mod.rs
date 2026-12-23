@@ -1,11 +1,13 @@
 //! Private chat jobs. The model requests work but never supplies credentials,
-//! resource limits, a process command, or a destination URL.
+//! host commands, resource limits or a destination URL.
 mod computer;
+mod desktop;
 mod install;
 pub(crate) use install::Install;
 mod policy;
 mod queue;
 mod runtime;
+pub(crate) mod terminal;
 
 use crate::{
     connectors::tools::{ActiveToolSet, fn_def},
@@ -35,8 +37,12 @@ pub fn routes() -> Router<AppState> {
             "/v1/settings/runners/install",
             get(install::read).post(install::control),
         )
+        .route("/v1/bots/{id}/computer/desktop", post(desktop::view))
         .route("/v1/runner/installer", post(install::host))
-        .route("/v1/settings/runners", get(policy::get).put(policy::put))
+        .route(
+            "/v1/settings/runners",
+            get(policy::get).put(policy::put).patch(policy::display),
+        )
         .route("/v1/settings/runners/setup", get(runtime::setup))
         .route("/v1/runner/capabilities", post(runtime::probe))
         .route("/v1/runner/claim", post(queue::claim))

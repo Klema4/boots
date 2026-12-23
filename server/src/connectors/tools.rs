@@ -46,6 +46,8 @@ pub struct ChatScope {
 }
 
 pub struct ActiveToolSet {
+    pub computer_images: bool,
+    pub computer_host: Option<uuid::Uuid>,
     pub chat: Option<ChatScope>,
     pub definitions: Vec<ToolDefinition>,
     pub bindings: HashMap<String, BoundTool>,
@@ -188,6 +190,8 @@ Never invent external data or claim an action succeeded without confirmation. Co
     };
 
     ActiveToolSet {
+        computer_host:None,
+        computer_images:false,
         chat: None,
         definitions,
         bindings,

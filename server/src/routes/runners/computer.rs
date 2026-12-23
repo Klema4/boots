@@ -1,4 +1,4 @@
-//! A paired Computer can run only the worker's fixed inventory/preview operation.
+//! A paired Computer provides a workspace snapshot and an optional isolated desktop.
 //! GET never wakes, prolongs a lease or exposes another owner's workspace.
 use super::*;
 use crate::auth::AuthPrincipal;
@@ -40,6 +40,40 @@ async fn log(conn: &mut SqliteConnection, bot: Uuid, event: &str) -> Result<(), 
     .map_err(db)?;
     Ok(())
 }
+pub(super) async fn reserve(
+    conn: &mut SqliteConnection,
+    policy: &policy::Policy,
+    owner: Uuid,
+    bot: Uuid,
+    key: &str,
+) -> Result<Uuid, Status> {
+    let generation = new_entity_id();
+    let size = policy.size(bot);
+    if !policy.fits(conn, Some(size)).await? {
+        return Err(Status::TOO_MANY_REQUESTS);
+    }
+    let added = sqlx::query(
+        "INSERT INTO runner_vms(generation,owner,bot_id,vcpu,ram_mib,disk_mib,computer,started_at)
+                VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(bot_id) DO NOTHING",
+    )
+    .bind(generation)
+    .bind(owner)
+    .bind(bot)
+    .bind(size.vcpu)
+    .bind(size.ram_mib)
+    .bind(size.disk_mib)
+    .bind(key)
+    .bind(now_unix())
+    .execute(&mut *conn)
+    .await
+    .map_err(db)?;
+    if added.rows_affected() != 1 {
+        return Err(Status::CONFLICT);
+    }
+    log(conn, bot, "Wake requested").await?;
+    Ok(generation)
+}
+
 async fn computer(
     s: AppState,
     a: AuthPrincipal,
@@ -61,28 +95,20 @@ async fn computer(
         .map_err(db)?
         .ok_or(Status::NOT_FOUND)?;
     let policy = policy::Policy::load(&mut tx).await?;
-    let host = {
+    let (host, web) = {
         let lock = s.install.lock().await;
-        lock.as_ref()
-            .filter(|x| x.phase == "connected" && x.runtime == policy.runtime && x.online())
-            .and_then(|x| x.computer.clone())
+        let current = lock
+            .as_ref()
+            .filter(|x| x.phase == "connected" && x.runtime == policy.runtime && x.online());
+        (
+            current.and_then(|x| x.computer.clone()),
+            current.is_some_and(|x| x.web(&policy)),
+        )
     };
-    let now = now_unix();
     match action {
         Some(Action::Wake {}) => {
             let key = host.as_ref().ok_or(Status::CONFLICT)?;
-            let size = policy.size(bot);
-            if !policy.fits(&mut tx, Some(size)).await? {
-                return Err(Status::TOO_MANY_REQUESTS);
-            }
-            let added=sqlx::query("INSERT INTO runner_vms(generation,owner,bot_id,vcpu,ram_mib,disk_mib,computer,started_at)
-                VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(bot_id) DO NOTHING")
-                .bind(new_entity_id()).bind(owner).bind(bot).bind(size.vcpu).bind(size.ram_mib).bind(size.disk_mib)
-                .bind(key).bind(now).execute(&mut *tx).await.map_err(db)?;
-            if added.rows_affected() != 1 {
-                return Err(Status::CONFLICT);
-            }
-            log(&mut tx, bot, "Wake requested").await?;
+            reserve(&mut tx, &policy, owner, bot, key).await?;
         }
         Some(Action::Stop { generation }) => {
             let found=sqlx::query("UPDATE runner_vms SET stopping=1 WHERE generation=? AND owner=? AND bot_id=? AND (computer IS NOT NULL OR idle_since IS NOT NULL)")
@@ -101,7 +127,7 @@ async fn computer(
             .await
             .map_err(db)?;
     let failed = last.as_ref().is_some_and(|x| x.0 == "Start failed");
-    let mut view = json!({"runtime":policy.runtime,"configured":host.is_some(),"log":last,"idle_seconds":policy.idle_seconds,
+    let mut view = json!({"web":web,"runtime":policy.runtime,"display_mode":policy.display_mode,"configured":host.is_some(),"log":last,"idle_seconds":policy.idle_seconds,
         "state":if host.is_none(){"not_set_up"}else if failed{"error"}else{"sleeping"}});
     #[derive(sqlx::FromRow)]
     struct Machine {
@@ -121,10 +147,15 @@ async fn computer(
         view["state"]=json!(if !connected{"error"}else if vm.stopping{"stopping"}else if starting{"starting"}else{"running"});
         view["generation"]=json!(vm.generation);
         view["delegated"]=json!(delegated);
+        view["web"]=json!(web && !delegated);
         view["can_stop"]=json!(!vm.stopping && (!delegated || vm.idle_since.is_some()));
         if !delegated&&connected&&!vm.stopping {
             view["inventory"]=json!(vm.inventory);
             view["preview"]=json!(vm.preview);
+            if let Some(host)=s.install.lock().await.as_ref() {
+                view["desktop"]=json!(host.screens.contains_key(&vm.generation));
+                view["display_mode"]=json!(host.modes.get(&vm.generation).unwrap_or(&policy.display_mode));
+            }
         }
     }
     tx.commit().await.map_err(db)?;
@@ -136,6 +167,11 @@ async fn computer(
 pub(super) enum Update {
     Connected {
         identity: String,
+        #[serde(default)]
+        terminal: bool,
+        #[serde(default)]
+        interactive: bool,
+        browser_sandbox: Option<bool>,
     },
     Next {},
     Heartbeat {
@@ -145,6 +181,20 @@ pub(super) enum Update {
         generation: Uuid,
         inventory: String,
         preview: Option<String>,
+        #[serde(default)]
+        desktop: bool,
+    },
+    Output {
+        generation: Uuid,
+        job: Uuid,
+        exit: Option<i32>,
+        output: String,
+        truncated: bool,
+    },
+    Frame {
+        generation: Uuid,
+        jpeg: Option<String>,
+        job: Option<Uuid>,
     },
     Failed {
         generation: Uuid,
@@ -152,6 +202,14 @@ pub(super) enum Update {
     Stopped {
         generation: Uuid,
     },
+}
+impl Install {
+    pub(super) fn web(&self, policy: &policy::Policy) -> bool {
+        policy.web
+            && self.interactive
+            && self.browser_sandbox == Some(true)
+            && self.runtime == runtime::Runtime::Docker
+    }
 }
 fn preview_ok(data: &str) -> bool {
     if data.len() > 49152 {
@@ -178,7 +236,13 @@ pub(super) async fn exchange(
         .filter(|x| x.key == key && x.alive() && x.runtime == policy.runtime)
         .ok_or(Status::FORBIDDEN)?;
     let now = now_unix();
-    if let Update::Connected { identity } = update {
+    if let Update::Connected {
+        identity,
+        terminal,
+        interactive,
+        browser_sandbox,
+    } = update
+    {
         if x.phase != "connecting"
             || identity.len() != 64
             || !identity.bytes().all(|b| b.is_ascii_hexdigit())
@@ -204,13 +268,16 @@ pub(super) async fn exchange(
         tx.commit().await.map_err(db)?;
         x.phase = "connected";
         x.computer = Some(identity);
+        x.terminal = terminal;
+        x.interactive = interactive;
+        x.browser_sandbox = browser_sandbox;
         x.last = now;
         x.expires = now + 60;
         return Ok(Json(Value::Null));
     }
     let identity = x
         .computer
-        .as_ref()
+        .clone()
         .filter(|_| x.phase == "connected")
         .ok_or(Status::FORBIDDEN)?;
     let mut result = Value::Null;
@@ -219,43 +286,141 @@ pub(super) async fn exchange(
             let stopping=sqlx::query_scalar::<_,bool>("SELECT stopping OR NOT EXISTS
                 (SELECT 1 FROM bot_scope b WHERE b.bot=runner_vms.bot_id AND b.owner=runner_vms.owner AND NOT b.shared)
                 FROM runner_vms WHERE generation=? AND computer=?")
-                .bind(generation).bind(identity).fetch_optional(&mut *tx).await.map_err(db)?.ok_or(Status::CONFLICT)?;
+                .bind(generation).bind(&identity).fetch_optional(&mut *tx).await.map_err(db)?.ok_or(Status::CONFLICT)?;
             result = json!({"stopping":stopping});
         }
         Update::Next {} => {
+            terminal::keep_active(x, &mut tx, now).await?;
             sqlx::query("UPDATE runner_vms SET stopping=1 WHERE computer=? AND
                 (idle_since<=? OR (idle_since IS NULL AND started_at<=?) OR NOT EXISTS
                 (SELECT 1 FROM bot_scope b WHERE b.bot=runner_vms.bot_id AND b.owner=runner_vms.owner AND NOT b.shared))")
-                .bind(identity).bind(now-policy.idle_seconds as i64).bind(now-180).execute(&mut *tx).await.map_err(db)?;
+                .bind(&identity).bind(now-policy.idle_seconds as i64).bind(now-180).execute(&mut *tx).await.map_err(db)?;
             if let Some((generation,owner,bot,stopping,cpu,ram,disk))=sqlx::query_as::<_,(Uuid,Uuid,Uuid,bool,u32,u32,u32)>(
                 "SELECT generation,owner,bot_id,stopping,vcpu,ram_mib,disk_mib FROM runner_vms
                 WHERE computer=? AND (stopping OR dispatched=0) ORDER BY stopping DESC,rowid LIMIT 1")
-                .bind(identity).fetch_optional(&mut *tx).await.map_err(db)?{
+                .bind(&identity).fetch_optional(&mut *tx).await.map_err(db)?{
                 sqlx::query("UPDATE runner_vms SET dispatched=1 WHERE generation=?").bind(generation).execute(&mut *tx).await.map_err(db)?;
-                result=json!({"action":if stopping{"stop"}else{"wake"},"workspace":queue::workspace(owner,bot),"generation":generation,
+                if stopping {
+                    x.jobs.remove(&generation);
+                } else {
+                    x.modes.insert(generation,policy.display_mode);
+                }
+                result=json!({"web": x.web(&policy),"display_mode":policy.display_mode,"action":if stopping{"stop"}else{"wake"},"workspace":queue::workspace(owner,bot),"generation":generation,
                     "limits":{"vcpu":cpu,"ram_mib":ram,"disk_mib":disk}});
+            } else {
+                result=terminal::next(x,&mut tx).await?;
+                if result.is_null() {
+                    result=desktop::next(&mut x.screens,&mut tx,&identity).await?;
+                }
+            }
+        }
+        Update::Output {
+            generation,
+            job,
+            exit,
+            output,
+            truncated,
+        } => {
+            if output.len() > 16384 {
+                return Err(Status::BAD_REQUEST);
+            }
+            if let Some(waiter) = x
+                .jobs
+                .get(&generation)
+                .filter(|j| j.id == job && j.sent() && !j.visual)
+            {
+                let allowed = terminal::current(&mut tx, waiter, generation, &identity).await?;
+                if allowed {
+                    sqlx::query("UPDATE runner_vms SET idle_since=? WHERE generation=?")
+                        .bind(now)
+                        .bind(generation)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(db)?;
+                }
+                tx.commit().await.map_err(db)?;
+                if let Some(waiter) = x.jobs.remove(&generation)
+                    && allowed
+                {
+                    let _ = waiter
+                        .reply
+                        .send(json!({"exit":exit,"output":output,"truncated":truncated}));
+                }
+            }
+            x.last = now;
+            x.expires = now + 60;
+            return Ok(Json(Value::Null));
+        }
+        Update::Frame {
+            generation,
+            jpeg,
+            job: Some(id),
+        } => {
+            if let Some(waiter) = x
+                .jobs
+                .get(&generation)
+                .filter(|j| j.id == id && j.sent() && j.visual)
+            {
+                let allowed = terminal::current(&mut tx, waiter, generation, &identity).await?;
+                let screen = x.screens.get_mut(&generation).filter(|_| allowed);
+                let jpeg = jpeg.filter(|j| desktop::valid_frame(j));
+                if let Some(screen) = screen
+                    && !screen.controlled()
+                    && let Some(data) = jpeg
+                {
+                    screen.receive(Some(data.clone()));
+                    let result =
+                        json!({"jpeg":data,"width":1152,"height":720,"observation":screen.token()});
+                    tx.commit().await.map_err(db)?;
+                    if let Some(waiter) = x.jobs.remove(&generation) {
+                        let _ = waiter.reply.send(result);
+                    }
+                    x.last = now;
+                    x.expires = now + 60;
+                    return Ok(Json(Value::Null));
+                }
+                x.jobs.remove(&generation);
+            }
+        }
+        Update::Frame {
+            generation,
+            jpeg,
+            job: None,
+        } => {
+            if let Some(screen) = x.screens.get_mut(&generation) {
+                screen.receive(jpeg)
             }
         }
         Update::Running {
             generation,
             inventory,
             preview,
+            desktop,
         } => {
             if inventory.len() > 4096 || preview.as_deref().is_some_and(|p| !preview_ok(p)) {
                 return Err(Status::BAD_REQUEST);
             }
             let bot=sqlx::query_scalar::<_,Uuid>("UPDATE runner_vms SET idle_since=?,inventory=?,preview=? WHERE generation=? AND computer=? AND dispatched=1 AND idle_since IS NULL RETURNING bot_id")
-                .bind(now).bind(inventory).bind(preview).bind(generation).bind(identity).fetch_optional(&mut *tx).await.map_err(db)?.ok_or(Status::CONFLICT)?;
+                .bind(now).bind(inventory).bind(preview).bind(generation).bind(&identity).fetch_optional(&mut *tx).await.map_err(db)?.ok_or(Status::CONFLICT)?;
             log(&mut tx, bot, "Workspace inspected").await?;
+            if desktop && x.modes.get(&generation) != Some(&policy::DisplayMode::Headless) {
+                x.screens.insert(generation, Default::default());
+            }
         }
         Update::Failed { generation } => {
+            x.screens.remove(&generation);
+            x.modes.remove(&generation);
+            x.jobs.remove(&generation);
             let bot=sqlx::query_scalar::<_,Uuid>("UPDATE runner_vms SET stopping=1 WHERE generation=? AND computer=? RETURNING bot_id")
-                .bind(generation).bind(identity).fetch_optional(&mut *tx).await.map_err(db)?.ok_or(Status::CONFLICT)?;
+                .bind(generation).bind(&identity).fetch_optional(&mut *tx).await.map_err(db)?.ok_or(Status::CONFLICT)?;
             log(&mut tx, bot, "Start failed").await?;
         }
         Update::Stopped { generation } => {
+            x.screens.remove(&generation);
+            x.modes.remove(&generation);
+            x.jobs.remove(&generation);
             let bot=sqlx::query_scalar::<_,Uuid>("DELETE FROM runner_vms WHERE generation=? AND computer=? AND stopping=1 RETURNING bot_id")
-                .bind(generation).bind(identity).fetch_optional(&mut *tx).await.map_err(db)?.ok_or(Status::CONFLICT)?;
+                .bind(generation).bind(&identity).fetch_optional(&mut *tx).await.map_err(db)?.ok_or(Status::CONFLICT)?;
             sqlx::query("UPDATE computer_events SET event='Stopped',at=? WHERE bot_id=? AND event<>'Start failed'")
                 .bind(now).bind(bot).execute(&mut *tx).await.map_err(db)?;
         }

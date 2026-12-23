@@ -12,6 +12,7 @@ pub struct Desktop(mpsc::Sender<Generation>);
 
 pub struct Generation {
     pub prompt: String,
+    pub screen: Option<String>,
     pub answer: oneshot::Sender<String>,
 }
 
@@ -30,13 +31,14 @@ impl Desktop {
         &self,
         messages: &[ChatMessage],
         tools: Option<&[ToolDefinition]>,
+        screen: Option<String>,
     ) -> anyhow::Result<Reply> {
         // A per-round marker distinguishes calls from ordinary JSON examples.
         let marker = format!("{:016x}", rand::random::<u64>());
         let prompt = prompt(messages, tools, &marker)?;
         let (answer, rx) = oneshot::channel();
         self.0
-            .send(Generation { prompt, answer })
+            .send(Generation { prompt, screen, answer })
             .await
             .map_err(|_| anyhow::anyhow!("Desktop left the chat"))?;
         parse_reply(rx.await?, tools, &marker)

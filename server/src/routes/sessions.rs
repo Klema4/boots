@@ -124,6 +124,8 @@ struct CreateSessionResponse {
 
 #[derive(Deserialize)]
 pub(super) struct PostMessageBody {
+    #[serde(default)]
+    computer_images: bool,
     timezone: Option<String>,
     continuation_token: String,
     #[serde(default)]
@@ -579,6 +581,9 @@ pub(super) async fn run_turn(
                 tracing::warn!(%error, "could not list private bots");
             }
             crate::routes::runners::attach(&state, &mut tools, stored_message);
+            if !stored_message.starts_with("/run local ") {
+                crate::routes::runners::terminal::attach(&state, &mut tools, !local || body.computer_images).await;
+            }
             crate::routines::attach(&mut tools, body.timezone.as_deref());
         }
         Some(tools)

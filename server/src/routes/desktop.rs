@@ -67,7 +67,7 @@ async fn serve(
             },
             Some(request) = requests.recv() => {
                 ensure_private(&pool, session, owner).await?;
-                let data = json!({"type":"provider.generate","text":request.prompt});
+                let data = json!({"type":"provider.generate","text":request.prompt,"computer_jpeg":request.screen});
                 timeout(Duration::from_secs(15), ws.send(Message::Text(data.to_string().into()))).await??;
                 let reply = timeout(Duration::from_secs(200), read(ws)).await??;
                 anyhow::ensure!(reply.len() <= 1024 * 1024, "Reply too large");
