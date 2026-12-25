@@ -6,9 +6,10 @@ pub fn new_entity_id() -> Uuid {
     Uuid::now_v7()
 }
 
-/// Opaque session continuation tokens (random v7).
+/// Unguessable tokens (OAuth state, JWT ids, continuation tokens). Unlike version 7, these
+/// do not contain the creation time.
 pub fn new_opaque_token() -> Uuid {
-    Uuid::now_v7()
+    Uuid::new_v4()
 }
 
 pub fn now_unix() -> i64 {

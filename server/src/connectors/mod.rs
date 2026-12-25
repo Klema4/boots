@@ -4,6 +4,7 @@ pub mod http;
 pub mod mcp;
 pub mod oauth;
 pub mod providers;
+pub mod rest;
 pub mod tools;
 
 use serde::{Deserialize, Serialize};
@@ -107,6 +108,9 @@ pub struct ConnectorSecrets {
     pub bearer_token: Option<String>,
     #[serde(default)]
     pub secondary_secret: Option<String>,
+    /// Present when a remote MCP server was connected by signing in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_oauth: Option<mcp::oauth::McpOAuth>,
 }
 
 /// Cached discovered MCP tool definition stored inside `config_json`.
@@ -304,7 +308,7 @@ mod tests {
         let cat = provider_catalog();
         assert!(cat.len() >= 80, "expected large native catalog, got {}", cat.len());
         let mut seen = HashSet::new();
-        for entry in &cat {
+        for entry in cat {
             assert!(seen.insert(entry.id.clone()), "duplicate provider id: {}", entry.id);
             if entry.id != "mcp" {
                 let tools = providers::tools_for_provider(&entry.id);
@@ -314,7 +318,7 @@ mod tests {
         assert!(seen.contains("mcp"));
 
         let mut tool_names = HashSet::new();
-        for entry in &cat {
+        for entry in cat {
             for t in providers::tools_for_provider(&entry.id) {
                 assert!(
                     tool_names.insert(t.def.function.name.clone()),
@@ -327,7 +331,7 @@ mod tests {
         let presets = mcp_presets();
         assert!(presets.len() >= 40, "expected large MCP directory, got {}", presets.len());
         let mut preset_ids = HashSet::new();
-        for preset in &presets {
+        for preset in presets {
             assert!(preset_ids.insert(preset.id.clone()), "duplicate preset id: {}", preset.id);
             if !preset.url_template {
                 assert!(

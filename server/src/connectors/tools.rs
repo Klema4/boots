@@ -3,11 +3,12 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::config::Config;
 use crate::connectors::http::truncate_chars;
-use crate::connectors::mcp::mcp_call_tool_with_header;
+use crate::connectors::mcp::McpServer;
 use crate::connectors::oauth::resolve_fresh_secrets;
 use crate::connectors::providers::{
     count_tools_for_provider, execute_provider_tool, tools_for_provider,
@@ -16,6 +17,8 @@ use crate::connectors::{ConnectorConfig, ConnectorDbRow};
 use crate::ids::entity_id_to_string;
 
 const MAX_TOOL_OUTPUT_CHARS: usize = 10_000;
+/// Model providers reject requests with more than 128 tools. This leaves room for built-in ones.
+const MAX_CONNECTOR_TOOLS: usize = 100;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolDefinition {
@@ -33,7 +36,7 @@ pub struct ToolFunctionDef {
 
 #[derive(Clone)]
 pub struct BoundTool {
-    pub connector: ConnectorDbRow,
+    pub connector: Arc<ConnectorDbRow>,
     pub connector_name: String,
     pub remote_name: String,
     pub is_write: bool,
@@ -113,7 +116,11 @@ fn build_filtered_tools(connectors: &[ConnectorDbRow], writes: Option<&[String]>
     let mut bindings = HashMap::new();
     let mut summary_lines = Vec::new();
 
+    let mut ranks: Vec<(usize, String)> = Vec::new();
+
     for conn in connectors {
+        let shared = Arc::new(conn.clone());
+        let mut rank = 0;
         let allow_write = conn.allow_write != 0;
         let config = conn.parsed_config();
         let mut has_writes = false;
@@ -130,10 +137,14 @@ fn build_filtered_tools(connectors: &[ConnectorDbRow], writes: Option<&[String]>
             }
             has_writes |= is_write;
             let key = def.function.name.clone();
+            // Writes a routine depends on are never dropped by the limit below.
+            let needed = is_write && writes.is_some();
+            ranks.push((if needed { 0 } else { rank }, key.clone()));
+            rank += 1;
             bindings.insert(
                 key,
                 BoundTool {
-                    connector: conn.clone(),
+                    connector: shared.clone(),
                     connector_name: conn.label.clone(),
                     remote_name: remote.to_string(),
                     is_write,
@@ -167,12 +178,27 @@ fn build_filtered_tools(connectors: &[ConnectorDbRow], writes: Option<&[String]>
         } else {
             for spec in tools_for_provider(&conn.provider) {
                 let remote = spec.def.function.name.clone();
-                register(spec.def, &remote, spec.is_write);
+                register(spec.def.clone(), &remote, spec.is_write);
             }
         }
 
         let mode = if has_writes { "read+write" } else { "read-only" };
         summary_lines.push(format!("- {}{acct} [{}]: {}", conn.label, conn.provider, mode));
+    }
+
+    if definitions.len() > MAX_CONNECTOR_TOOLS {
+        // Every connector keeps its first tools instead of the last connectors losing all of them.
+        ranks.sort_by_key(|(rank, _)| *rank);
+        let kept: HashSet<_> = ranks
+            .drain(..)
+            .take(MAX_CONNECTOR_TOOLS)
+            .map(|(_, name)| name)
+            .collect();
+        definitions.retain(|d: &ToolDefinition| kept.contains(&d.function.name));
+        bindings.retain(|name, _| kept.contains(name));
+        summary_lines.push(
+            "Some less common actions are unavailable because many apps are connected. If one is missing, suggest assigning fewer apps to this bot.".into(),
+        );
     }
 
     let system_note = if summary_lines.is_empty() {
@@ -284,15 +310,13 @@ async fn run_tool_inner(
             .as_deref()
             .or(secrets.access_token.as_deref())
             .filter(|s| !s.trim().is_empty());
-        return mcp_call_tool_with_header(
+        let server = McpServer {
             client,
             url,
             token,
-            conn_cfg.mcp_auth_header.as_deref(),
-            &bound.remote_name,
-            args.clone(),
-        )
-        .await;
+            auth_header: conn_cfg.mcp_auth_header.as_deref(),
+        };
+        return server.call_tool(&bound.remote_name, args.clone()).await;
     }
 
     execute_provider_tool(

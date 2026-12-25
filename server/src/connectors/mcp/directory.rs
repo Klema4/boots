@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 /// - `"none"`            — Public remote server; connects with zero API key.
 /// - `"optional_bearer"` — Works anonymously with rate limits; optional API key raises limits / unlocks tools.
 /// - `"bearer"`          — Requires a personal access token or API key header.
+/// - `"oauth"`           — Boots registers itself and the user signs in; a pasted token also works.
 /// - `"bearer_or_oauth"` — Vendor-hosted remote MCP (uses OAuth 2.1 in some clients; paste a Bearer token if issued).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpPresetEntry {
@@ -64,7 +65,192 @@ fn build(p: PresetDef) -> McpPresetEntry {
     }
 }
 
-pub fn mcp_presets() -> Vec<McpPresetEntry> {
+/// id, name, category, description, accent, MCP URL, docs URL, tags
+type Remote = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+);
+
+/// Public servers that need no account.
+#[rustfmt::skip]
+const PUBLIC: &[Remote] = &[
+    ("coingecko", "CoinGecko", "Finance & Data", "Crypto prices, markets and on-chain data.", "#8dc63f", "https://mcp.api.coingecko.com/mcp", "https://docs.coingecko.com/", &["crypto", "prices"]),
+    ("kiwi", "Kiwi.com", "Travel", "Search flights with real prices and booking links.", "#00a991", "https://mcp.kiwi.com", "https://www.kiwi.com/", &["flights", "travel"]),
+    ("trivago", "trivago", "Travel", "Search hotels and compare prices.", "#e32851", "https://mcp.trivago.com/mcp", "https://www.trivago.com/", &["hotels", "travel"]),
+    ("grep_app", "Grep by Vercel", "Developer Tools", "Search code across a million public GitHub repositories.", "#111111", "https://mcp.grep.app", "https://grep.app/", &["code", "search"]),
+    ("open_targets", "Open Targets", "Knowledge", "Drug targets, diseases and genetic evidence.", "#3489ca", "https://mcp.platform.opentargets.org/mcp", "https://platform-docs.opentargets.org/", &["biology", "medicine"]),
+    ("excalidraw", "Excalidraw", "Design", "Draw and share hand-drawn style diagrams.", "#6965db", "https://mcp.excalidraw.com/mcp", "https://docs.excalidraw.com/", &["diagrams", "drawing"]),
+    ("find_a_domain", "Find a Domain", "Developer Tools", "Check domain names and find free ones.", "#0ea5e9", "https://api.findadomain.dev/mcp", "https://findadomain.dev/", &["domains"]),
+    ("mcp_docs", "Model Context Protocol Docs", "Developer Tools", "The official MCP specification and guides.", "#71717a", "https://modelcontextprotocol.io/mcp", "https://modelcontextprotocol.io/", &["docs", "mcp"]),
+    ("claude_docs", "Claude Platform Docs", "Developer Tools", "Search the Claude API documentation.", "#d97757", "https://platform.claude.com/docs/mcp", "https://platform.claude.com/docs", &["docs", "ai"]),
+    ("claude_code_docs", "Claude Code Docs", "Developer Tools", "Search the Claude Code documentation.", "#d97757", "https://code.claude.com/docs/mcp", "https://code.claude.com/docs", &["docs", "ai"]),
+    ("openai_docs", "OpenAI Docs", "Developer Tools", "Search the OpenAI developer documentation.", "#10a37f", "https://developers.openai.com/mcp", "https://developers.openai.com/", &["docs", "ai"]),
+    ("langchain_docs", "LangChain Docs", "Developer Tools", "Search LangChain, LangGraph and LangSmith docs.", "#1c3c3c", "https://docs.langchain.com/mcp", "https://docs.langchain.com/", &["docs", "ai"]),
+    ("svelte_docs", "Svelte", "Developer Tools", "Svelte and SvelteKit docs with code checks.", "#ff3e00", "https://mcp.svelte.dev/mcp", "https://svelte.dev/docs/mcp", &["docs", "frontend"]),
+    ("nuxt_docs", "Nuxt", "Developer Tools", "Nuxt docs, modules and deployment guides.", "#00dc82", "https://nuxt.com/mcp", "https://nuxt.com/docs", &["docs", "frontend"]),
+    ("nuxt_ui_docs", "Nuxt UI", "Developer Tools", "Nuxt UI components, props and examples.", "#00dc82", "https://ui.nuxt.com/mcp", "https://ui.nuxt.com/", &["docs", "frontend"]),
+    ("astro_docs", "Astro Docs", "Developer Tools", "Search the Astro documentation.", "#bc52ee", "https://mcp.docs.astro.build/mcp", "https://docs.astro.build/", &["docs", "frontend"]),
+    ("bun_docs", "Bun Docs", "Developer Tools", "Search the Bun documentation.", "#f472b6", "https://bun.com/docs/mcp", "https://bun.com/docs", &["docs", "javascript"]),
+    ("neon_docs", "Neon Docs", "Developer Tools", "Search the Neon Postgres documentation.", "#00e599", "https://neon.com/docs/mcp", "https://neon.com/docs", &["docs", "postgres"]),
+    ("livekit_docs", "LiveKit Docs", "Developer Tools", "Search LiveKit docs and code examples.", "#1fd5f9", "https://docs.livekit.io/mcp/", "https://docs.livekit.io/", &["docs", "realtime"]),
+    ("pinecone_docs", "Pinecone Docs", "Developer Tools", "Search the Pinecone documentation.", "#1c17ff", "https://docs.pinecone.io/mcp", "https://docs.pinecone.io/", &["docs", "vectors"]),
+];
+
+/// Servers where Boots registers itself and the user only signs in (see `mcp::oauth`).
+#[rustfmt::skip]
+const SIGN_IN: &[Remote] = &[
+    ("todoist", "Todoist", "Productivity", "Find, add, reschedule and complete tasks and projects.", "#e44332", "https://ai.todoist.net/mcp", "https://developer.todoist.com/", &["tasks", "todo"]),
+    ("ticktick", "TickTick", "Productivity", "Tasks, lists, habits and calendars.", "#4772fa", "https://mcp.ticktick.com", "https://ticktick.com/", &["tasks", "habits"]),
+    ("cal_com", "Cal.com", "Productivity", "Check availability and manage bookings.", "#292929", "https://mcp.cal.com/mcp", "https://cal.com/docs", &["scheduling", "calendar"]),
+    ("calendly", "Calendly", "Productivity", "Event types, availability and booked meetings.", "#006bff", "https://mcp.calendly.com", "https://developer.calendly.com/", &["scheduling", "meetings"]),
+    ("dropbox", "Dropbox", "Productivity", "Search, read and organize files.", "#0061ff", "https://mcp.dropbox.com/mcp", "https://www.dropbox.com/developers", &["files", "storage"]),
+    ("evernote", "Evernote", "Knowledge", "Search and create notes.", "#00a82d", "https://mcp.evernote.com/mcp", "https://evernote.com/", &["notes"]),
+    ("granola", "Granola", "Productivity", "Meeting notes and transcripts.", "#7a8b3c", "https://mcp.granola.ai/mcp", "https://www.granola.ai/", &["meetings", "notes"]),
+    ("fireflies", "Fireflies", "Productivity", "Search meeting transcripts and summaries.", "#6e33ff", "https://api.fireflies.ai/mcp", "https://docs.fireflies.ai/", &["meetings", "transcripts"]),
+    ("coda", "Coda", "Knowledge", "Read and edit docs, tables and rows.", "#f46a54", "https://coda.io/apis/mcp", "https://coda.io/developers/apis/v1", &["docs", "tables"]),
+    ("lucid", "Lucid", "Design", "Search and create Lucidchart and Lucidspark documents.", "#282c33", "https://mcp.lucid.app/mcp", "https://developer.lucid.co/", &["diagrams"]),
+    ("gamma", "Gamma", "Design", "Generate presentations, documents and sites.", "#8b5cf6", "https://mcp.gamma.app/mcp", "https://developers.gamma.app/", &["slides", "presentations"]),
+    ("typeform", "Typeform", "Productivity", "Forms and their responses.", "#262627", "https://api.typeform.com/mcp", "https://www.typeform.com/developers/", &["forms", "surveys"]),
+    ("readwise", "Readwise", "Knowledge", "Highlights and saved articles from Readwise and Reader.", "#ffb000", "https://mcp2.readwise.io/mcp", "https://readwise.io/api_deets", &["highlights", "reading"]),
+    ("raindrop", "Raindrop.io", "Knowledge", "Search and save bookmarks.", "#0b7ed0", "https://api.raindrop.io/rest/v2/ai/mcp", "https://developer.raindrop.io/", &["bookmarks"]),
+    ("wix", "Wix", "Design", "Manage Wix sites and search the developer docs.", "#116dff", "https://mcp.wix.com/mcp", "https://dev.wix.com/", &["website", "cms"]),
+    ("contentful", "Contentful", "Knowledge", "Content models, entries and assets.", "#2478cc", "https://mcp.contentful.com/mcp", "https://www.contentful.com/developers/docs/", &["cms", "content"]),
+    ("cloudinary", "Cloudinary", "Design", "Search, upload and transform images and videos.", "#3448c5", "https://mcp.cloudinary.com/mcp", "https://cloudinary.com/documentation", &["images", "media"]),
+    ("attio", "Attio", "Business & CRM", "People, companies, deals and notes.", "#1d1d1f", "https://mcp.attio.com/mcp", "https://docs.attio.com/", &["crm", "sales"]),
+    ("close", "Close", "Business & CRM", "Leads, opportunities and activities.", "#4364ee", "https://mcp.close.com/mcp", "https://developer.close.com/", &["crm", "sales"]),
+    ("apollo", "Apollo.io", "Business & CRM", "Find people and companies and manage sequences.", "#5a5a5a", "https://mcp.apollo.io/mcp", "https://docs.apollo.io/", &["sales", "leads"]),
+    ("zoominfo", "ZoomInfo", "Business & CRM", "Company and contact research.", "#ea1b15", "https://mcp.zoominfo.com/mcp", "https://docs.zoominfo.com/", &["sales", "leads"]),
+    ("customer_io", "Customer.io", "Business & CRM", "Campaigns, segments and customers.", "#0b353b", "https://mcp.customer.io/mcp", "https://docs.customer.io/", &["marketing", "email"]),
+    ("klaviyo", "Klaviyo", "Business & CRM", "Campaigns, flows, profiles and reports.", "#232426", "https://mcp.klaviyo.com/mcp", "https://developers.klaviyo.com/", &["marketing", "email"]),
+    ("brevo", "Brevo", "Business & CRM", "Email campaigns, contacts and deals.", "#0b996e", "https://mcp.brevo.com/v1/brevo/mcp", "https://developers.brevo.com/", &["marketing", "email"]),
+    ("mailerlite", "MailerLite", "Business & CRM", "Subscribers, campaigns and automations.", "#09c269", "https://mcp.mailerlite.com/mcp", "https://developers.mailerlite.com/", &["marketing", "email"]),
+    ("buffer", "Buffer", "Business & CRM", "Plan and publish social media posts.", "#2c4bff", "https://mcp.buffer.com/mcp", "https://developers.buffer.com/", &["social", "marketing"]),
+    ("typefully", "Typefully", "Business & CRM", "Draft and schedule posts for X, LinkedIn and more.", "#1d9bf0", "https://mcp.typefully.com/mcp", "https://typefully.com/", &["social", "writing"]),
+    ("sprout_social", "Sprout Social", "Business & CRM", "Social media reports and publishing.", "#59cb59", "https://mcp.sproutsocial.com/mcp", "https://api.sproutsocial.com/docs/", &["social", "marketing"]),
+    ("bitly", "Bitly", "Business & CRM", "Short links, QR codes and click statistics.", "#ee6123", "https://api-ssl.bitly.com/v4/mcp", "https://dev.bitly.com/", &["links", "marketing"]),
+    ("supermetrics", "Supermetrics", "Business & CRM", "Marketing data from ads and analytics platforms.", "#1b3c59", "https://mcp.supermetrics.com/mcp", "https://supermetrics.com/docs/", &["marketing", "reports"]),
+    ("mercury", "Mercury", "Finance & Data", "Bank accounts, balances and transactions.", "#5266eb", "https://mcp.mercury.com/mcp", "https://docs.mercury.com/", &["bank", "finance"]),
+    ("ramp", "Ramp", "Finance & Data", "Company cards, expenses and bills.", "#e4f222", "https://mcp.ramp.com/mcp", "https://docs.ramp.com/", &["expenses", "finance"]),
+    ("square", "Square", "Finance & Data", "Payments, orders, customers and catalog.", "#3e4348", "https://mcp.squareup.com/mcp", "https://developer.squareup.com/", &["payments", "pos"]),
+    ("paddle", "Paddle", "Finance & Data", "Subscriptions, transactions and customers.", "#fddd35", "https://mcp.paddle.com/mcp", "https://developer.paddle.com/", &["payments", "billing"]),
+    ("polar", "Polar", "Finance & Data", "Products, orders and subscriptions.", "#0062ff", "https://mcp.polar.sh/mcp/polar-mcp", "https://docs.polar.sh/", &["payments", "billing"]),
+    ("revenuecat", "RevenueCat", "Finance & Data", "In-app subscriptions, products and offerings.", "#f2545b", "https://mcp.revenuecat.ai/mcp", "https://www.revenuecat.com/docs", &["subscriptions", "mobile"]),
+    ("plaid", "Plaid", "Finance & Data", "Diagnose Plaid integrations and items.", "#111111", "https://mcp.plaid.com/mcp", "https://plaid.com/docs/", &["bank", "api"]),
+    ("alpha_vantage", "Alpha Vantage", "Finance & Data", "Stocks, forex, crypto and economic indicators.", "#1f7a4d", "https://mcp.alphavantage.co/mcp", "https://www.alphavantage.co/documentation/", &["stocks", "markets"]),
+    ("supabase", "Supabase", "Cloud & Data", "Projects, tables, SQL, logs and edge functions.", "#3ecf8e", "https://mcp.supabase.com/mcp", "https://supabase.com/docs/guides/getting-started/mcp", &["postgres", "database"]),
+    ("motherduck", "MotherDuck", "Cloud & Data", "Query data with DuckDB SQL.", "#ffc700", "https://api.motherduck.com/mcp", "https://motherduck.com/docs/", &["sql", "analytics"]),
+    ("clickhouse", "ClickHouse Cloud", "Cloud & Data", "Explore services and run SQL queries.", "#faff69", "https://mcp.clickhouse.cloud/mcp", "https://clickhouse.com/docs", &["sql", "analytics"]),
+    ("heroku", "Heroku", "Cloud & Data", "Apps, dynos, add-ons and logs.", "#430098", "https://mcp.heroku.com/mcp", "https://devcenter.heroku.com/", &["hosting", "deploy"]),
+    ("expo", "Expo", "Developer Tools", "Expo docs, EAS builds and workflows.", "#000020", "https://mcp.expo.dev/mcp", "https://docs.expo.dev/", &["mobile", "react-native"]),
+    ("buildkite", "Buildkite", "Developer Tools", "Pipelines, builds, jobs and logs.", "#14cc80", "https://mcp.buildkite.com/mcp", "https://buildkite.com/docs", &["ci", "builds"]),
+    ("postman", "Postman", "Developer Tools", "Collections, APIs, environments and mocks.", "#ff6c37", "https://mcp.postman.com/mcp", "https://learning.postman.com/", &["api", "testing"]),
+    ("jam", "Jam", "Developer Tools", "Bug reports with console logs and network requests.", "#7a5cff", "https://mcp.jam.dev/mcp", "https://jam.dev/docs", &["bugs", "debugging"]),
+    ("semgrep", "Semgrep", "Developer Tools", "Scan code and review security findings.", "#1b2f3d", "https://mcp.semgrep.ai/mcp", "https://semgrep.dev/docs/", &["security", "sast"]),
+    ("socket", "Socket", "Developer Tools", "Check dependencies for supply chain risks.", "#8b5cf6", "https://mcp.socket.dev/", "https://docs.socket.dev/", &["security", "packages"]),
+    ("workos", "WorkOS", "Developer Tools", "Organizations, users and SSO connections.", "#6363f1", "https://mcp.workos.com/mcp", "https://workos.com/docs", &["auth", "sso"]),
+    ("stytch", "Stytch", "Developer Tools", "Manage Stytch projects and settings.", "#19303d", "https://mcp.stytch.dev/mcp", "https://stytch.com/docs", &["auth"]),
+    ("statsig", "Statsig", "Developer Tools", "Feature gates, experiments and metrics.", "#194b7d", "https://api.statsig.com/v1/mcp", "https://docs.statsig.com/", &["flags", "experiments"]),
+    ("mixpanel", "Mixpanel", "Developer Tools", "Product analytics reports, funnels and events.", "#7856ff", "https://mcp.mixpanel.com/mcp", "https://docs.mixpanel.com/", &["analytics"]),
+    ("axiom", "Axiom", "Cloud & Data", "Query logs and traces.", "#f25533", "https://mcp.axiom.co/mcp", "https://axiom.co/docs", &["logs", "observability"]),
+    ("honeycomb", "Honeycomb", "Cloud & Data", "Traces, queries, boards and SLOs.", "#f5a623", "https://mcp.honeycomb.io/mcp", "https://docs.honeycomb.io/", &["observability", "tracing"]),
+    ("logfire", "Pydantic Logfire", "Cloud & Data", "Query traces and logs from your apps.", "#e520e9", "https://logfire-us.pydantic.dev/mcp", "https://logfire.pydantic.dev/docs/", &["observability", "python"]),
+    ("incident_io", "incident.io", "Developer Tools", "Incidents, alerts and on-call schedules.", "#f25533", "https://mcp.incident.io/mcp", "https://docs.incident.io/", &["incidents", "on-call"]),
+    ("rootly", "Rootly", "Developer Tools", "Incidents, alerts and on-call schedules.", "#7748f6", "https://mcp.rootly.com/mcp", "https://docs.rootly.com/", &["incidents", "on-call"]),
+    ("globalping", "Globalping", "Developer Tools", "Ping, traceroute and DNS tests from around the world.", "#17d4a7", "https://mcp.globalping.dev/mcp", "https://globalping.io/", &["network", "monitoring"]),
+    ("mapbox", "Mapbox", "Knowledge", "Geocoding, directions, places and maps.", "#4264fb", "https://mcp.mapbox.com/mcp", "https://docs.mapbox.com/", &["maps", "travel"]),
+    ("apify", "Apify", "AI & Search", "Run thousands of ready-made web scrapers.", "#97d700", "https://mcp.apify.com", "https://docs.apify.com/", &["scraping", "automation"]),
+    ("bright_data", "Bright Data", "AI & Search", "Web search and scraping that gets past blocks.", "#3d7ffc", "https://mcp.brightdata.com/mcp", "https://docs.brightdata.com/", &["scraping", "search"]),
+    ("simplescraper", "Simplescraper", "AI & Search", "Extract structured data from websites.", "#ff5a5f", "https://mcp.simplescraper.io/mcp", "https://simplescraper.io/docs", &["scraping"]),
+    ("fal", "fal", "AI & Search", "Generate images, video and audio with hosted models.", "#ec0648", "https://mcp.fal.ai/mcp", "https://docs.fal.ai/", &["images", "video"]),
+    ("replicate", "Replicate", "AI & Search", "Run and explore hosted AI models.", "#ea2805", "https://mcp.replicate.com/mcp", "https://replicate.com/docs", &["models", "images"]),
+    ("vapi", "Vapi", "Communication", "Voice assistants, phone numbers and calls.", "#5dfeca", "https://mcp.vapi.ai/mcp", "https://docs.vapi.ai/", &["voice", "phone"]),
+    ("carbon_voice", "Carbon Voice", "Communication", "Voice messages, conversations and summaries.", "#3b82f6", "https://mcp.carbonvoice.app", "https://www.getcarbon.app/", &["voice", "messages"]),
+    ("zapier", "Zapier", "Automation", "Actions in thousands of apps you choose in Zapier.", "#ff4f00", "https://mcp.zapier.com/api/v1/connect", "https://docs.zapier.com/mcp", &["automation", "integrations"]),
+];
+
+/// Presets from the list below that also support the automatic sign-in.
+const SIGN_IN_UPGRADES: &[&str] = &[
+    "mcp_gitlab",
+    "mcp_sentry",
+    "mcp_vercel",
+    "mcp_cloudflare",
+    "mcp_netlify",
+    "mcp_railway",
+    "mcp_prisma",
+    "mcp_planetscale",
+    "mcp_datadog",
+    "mcp_grafana",
+    "mcp_launchdarkly",
+    "mcp_amplitude",
+    "mcp_notion",
+    "mcp_linear",
+    "mcp_atlassian",
+    "mcp_clickup",
+    "mcp_monday",
+    "mcp_airtable",
+    "mcp_figma",
+    "mcp_canva",
+    "mcp_miro",
+    "mcp_webflow",
+    "mcp_sanity",
+    "mcp_paypal",
+    "mcp_intercom",
+    "mcp_clerk",
+    "mcp_algolia",
+];
+
+fn remote(row: &Remote, sign_in: bool) -> McpPresetEntry {
+    let (id, name, category, description, accent_hex, url, docs_url, tags) = *row;
+    build(PresetDef {
+        id,
+        name,
+        category,
+        description,
+        accent_hex,
+        url,
+        url_template: false,
+        auth_mode: if sign_in { "oauth" } else { "none" },
+        auth_header: None,
+        token_label: if sign_in { "Access token (optional)" } else { "Not required" },
+        token_placeholder: if sign_in { "Leave empty to sign in" } else { "No API key needed" },
+        setup_hint: if sign_in {
+            "Click Sign in and approve access in the browser. No API key is needed."
+        } else {
+            "Public server. No API key is needed."
+        },
+        docs_url,
+        tags,
+    })
+}
+
+pub fn load_presets() -> Vec<McpPresetEntry> {
+    let mut presets = detailed_presets();
+    for preset in &mut presets {
+        if SIGN_IN_UPGRADES.contains(&preset.id.as_str()) {
+            preset.auth_mode = "oauth".into();
+            preset.setup_hint = format!(
+                "Click Sign in and approve access in the browser, or paste a token. {}",
+                preset.setup_hint
+            );
+        }
+    }
+    let public = PUBLIC.iter().map(|row| remote(row, false));
+    let sign_in = SIGN_IN.iter().map(|row| remote(row, true));
+    presets.extend(public.chain(sign_in).map(|mut preset| {
+        preset.id.insert_str(0, "mcp_");
+        preset.name.push_str(" MCP");
+        preset
+    }));
+    presets
+}
+
+fn detailed_presets() -> Vec<McpPresetEntry> {
     vec![
         // -------------------------------------------------------------------
         // Public / No-Auth Remote MCP Servers (Instant One-Click!)
@@ -970,5 +1156,5 @@ pub fn mcp_presets() -> Vec<McpPresetEntry> {
 
 #[cfg(test)]
 pub fn find_mcp_preset(id: &str) -> Option<McpPresetEntry> {
-    mcp_presets().into_iter().find(|p| p.id == id)
+    load_presets().into_iter().find(|p| p.id == id)
 }

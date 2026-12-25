@@ -1,3 +1,4 @@
+use anyhow::Context;
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -13,12 +14,14 @@ use crate::auth::AuthPrincipal;
 use crate::connectors::{
     ConnectorCatalogEntry, ConnectorConfig, ConnectorDbRow, ConnectorSecrets, ConnectorView,
     McpPresetEntry, catalog_entry, decrypt_json, encrypt_json, is_valid_provider,
-    load_bot_overrides, mcp_presets,
+    load_bot_overrides,
+    mcp::oauth::{self as mcp_oauth, PendingSignIn},
+    mcp_presets,
     oauth::is_google_provider,
     provider_catalog,
     providers::{
-        build_oauth_authorize_url, exchange_oauth_code, http_client, sanitize_tenant_id,
-        verify_connector,
+        build_oauth_authorize_url, exchange_oauth_code, http_client, resolve_fresh_secrets,
+        sanitize_tenant_id, verify_connector,
     },
     validate_http_url,
 };
@@ -145,6 +148,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/connectors/{connector_id}/test", post(test_connector))
         .route("/v1/connectors/{provider}/oauth/start", post(start_oauth))
         .route("/v1/connectors/oauth/callback", get(oauth_callback))
+        .route("/v1/connectors/oauth/complete", post(complete_oauth))
         .route(
             "/v1/bots/{bot_id}/connectors/{connector_id}",
             put(set_bot_connector),
@@ -153,6 +157,10 @@ pub fn routes() -> Router<AppState> {
 
 fn api_err(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({ "error": msg.into() }))).into_response()
+}
+
+fn db_err(error: sqlx::Error) -> Response {
+    api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {error}"))
 }
 
 fn resolve_base_url(state: &AppState, headers: &HeaderMap) -> String {
@@ -179,8 +187,8 @@ fn resolve_base_url(state: &AppState, headers: &HeaderMap) -> String {
 
 #[derive(Serialize)]
 struct CatalogResponse {
-    providers: Vec<ConnectorCatalogEntry>,
-    mcp_presets: Vec<McpPresetEntry>,
+    providers: &'static [ConnectorCatalogEntry],
+    mcp_presets: &'static [McpPresetEntry],
     oauth_redirect_uri: String,
     google_oauth: GoogleOAuthStatus,
 }
@@ -495,130 +503,89 @@ async fn create_connector(
     };
     conn_cfg = outcome.config;
 
-    let credentials_enc = match encrypt_json(&state.config, &secrets) {
-        Ok(e) => e,
-        Err(e) => return api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("encrypt error: {e}")),
+    let owner = entity_id_bytes(&principal);
+    let connection = Connection {
+        owner: &owner,
+        provider: &provider,
+        label: &label,
+        account_label: &outcome.account_label,
+        auth_kind: &auth_kind,
+        secrets: &secrets,
+        config: &conn_cfg,
+        allow_write,
     };
-    let config_json = serde_json::to_string(&conn_cfg).unwrap_or_else(|_| "{}".into());
-    let now = now_unix();
-
-    let saved_id = if provider != "mcp" {
-        let existing_id: Option<Vec<u8>> = sqlx::query_scalar(
-            "SELECT id FROM connectors WHERE owner_principal_id = ? AND provider = ?",
-        )
-        .bind(entity_id_bytes(&principal).as_slice())
-        .bind(&provider)
-        .fetch_optional(&state.pool)
-        .await
-        .unwrap_or(None);
-
-        if let Some(eid) = existing_id {
-            if let Err(e) = sqlx::query(
-                r#"
-                UPDATE connectors
-                SET label = ?, status = 'connected', account_label = ?, auth_kind = ?,
-                    credentials_enc = ?, config_json = ?, enabled = 1, allow_write = ?,
-                    last_error = NULL, last_checked_at = ?, updated_at = ?
-                WHERE id = ? AND owner_principal_id = ?
-                "#,
-            )
-            .bind(&label)
-            .bind(&outcome.account_label)
-            .bind(&auth_kind)
-            .bind(&credentials_enc)
-            .bind(&config_json)
-            .bind(i64::from(allow_write))
-            .bind(now)
-            .bind(now)
-            .bind(eid.as_slice())
-            .bind(entity_id_bytes(&principal).as_slice())
-            .execute(&state.pool)
-            .await
-            {
-                return api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}"));
-            }
-            Ok(eid)
-        } else {
-            insert_connector_row(
-                &state,
-                &principal,
-                &provider,
-                &label,
-                &outcome.account_label,
-                &auth_kind,
-                &credentials_enc,
-                &config_json,
-                allow_write,
-                now,
-            )
-            .await
-            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}")))
-        }
-    } else {
-        insert_connector_row(
-            &state,
-            &principal,
-            &provider,
-            &label,
-            &outcome.account_label,
-            &auth_kind,
-            &credentials_enc,
-            &config_json,
-            allow_write,
-            now,
-        )
-        .await
-        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}")))
-    };
-
-    let saved_id = match saved_id {
-        Ok(id) => id,
-        Err(resp) => return resp,
-    };
-
-    fetch_connector_view(&state, &principal, &saved_id).await
+    // Each app is connected once, but any number of MCP servers can be added.
+    match connection.save(&state, provider != "mcp").await {
+        Ok(id) => fetch_connector_view(&state, &principal, &id).await,
+        Err(e) => api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("save error: {e:#}")),
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn insert_connector_row(
-    state: &AppState,
-    principal: &uuid::Uuid,
-    provider: &str,
-    label: &str,
-    account_label: &str,
-    auth_kind: &str,
-    credentials_enc: &str,
-    config_json: &str,
+/// A verified connection, ready to be stored.
+struct Connection<'a> {
+    owner: &'a [u8],
+    provider: &'a str,
+    label: &'a str,
+    account_label: &'a str,
+    auth_kind: &'a str,
+    secrets: &'a ConnectorSecrets,
+    config: &'a ConnectorConfig,
     allow_write: bool,
-    now: i64,
-) -> Result<Vec<u8>, sqlx::Error> {
-    let id = new_entity_id();
-    let id_bytes = entity_id_bytes(&id).to_vec();
-    sqlx::query(
-        r#"
-        INSERT INTO connectors (
-            id, owner_principal_id, provider, label, status, account_label,
-            auth_kind, credentials_enc, config_json, enabled, allow_write,
-            last_error, last_checked_at, created_at, updated_at
+}
+
+impl Connection<'_> {
+    /// Connecting again keeps the id, and with it the settings of each bot. MCP servers are
+    /// matched by their URL.
+    async fn save(&self, state: &AppState, replace: bool) -> anyhow::Result<Vec<u8>> {
+        let credentials = encrypt_json(&state.config, self.secrets)?;
+        let config = serde_json::to_string(self.config)?;
+        let now = now_unix();
+        let mut tx = state.pool.begin().await?;
+        let existing: Option<Vec<u8>> = if replace {
+            sqlx::query_scalar(
+                "SELECT id FROM connectors WHERE owner_principal_id = ? AND provider = ? \
+                 AND (provider <> 'mcp' OR json_extract(config_json, '$.mcp_url') = ?)",
+            )
+            .bind(self.owner)
+            .bind(self.provider)
+            .bind(self.config.mcp_url.as_deref())
+            .fetch_optional(&mut *tx)
+            .await?
+        } else {
+            None
+        };
+        let id = existing.unwrap_or_else(|| entity_id_bytes(&new_entity_id()).to_vec());
+        sqlx::query(
+            r#"
+            INSERT INTO connectors (
+                id, owner_principal_id, provider, label, status, account_label,
+                auth_kind, credentials_enc, config_json, enabled, allow_write,
+                last_error, last_checked_at, created_at, updated_at
+            )
+            VALUES (?1, ?2, ?3, ?4, 'connected', ?5, ?6, ?7, ?8, 1, ?9, NULL, ?10, ?10, ?10)
+            ON CONFLICT(id) DO UPDATE SET
+                label = excluded.label, status = excluded.status,
+                account_label = excluded.account_label, auth_kind = excluded.auth_kind,
+                credentials_enc = excluded.credentials_enc, config_json = excluded.config_json,
+                enabled = 1, allow_write = excluded.allow_write, last_error = NULL,
+                last_checked_at = excluded.last_checked_at, updated_at = excluded.updated_at
+            "#,
         )
-        VALUES (?, ?, ?, ?, 'connected', ?, ?, ?, ?, 1, ?, NULL, ?, ?, ?)
-        "#,
-    )
-    .bind(id_bytes.as_slice())
-    .bind(entity_id_bytes(principal).as_slice())
-    .bind(provider)
-    .bind(label)
-    .bind(account_label)
-    .bind(auth_kind)
-    .bind(credentials_enc)
-    .bind(config_json)
-    .bind(i64::from(allow_write))
-    .bind(now)
-    .bind(now)
-    .bind(now)
-    .execute(&state.pool)
-    .await?;
-    Ok(id_bytes)
+        .bind(&id)
+        .bind(self.owner)
+        .bind(self.provider)
+        .bind(self.label)
+        .bind(self.account_label)
+        .bind(self.auth_kind)
+        .bind(credentials)
+        .bind(config)
+        .bind(self.allow_write)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
 }
 
 #[derive(Deserialize)]
@@ -659,26 +626,9 @@ async fn update_connector(
     };
     let conn_bytes = entity_id_bytes(&conn_uuid);
 
-    let row: Option<ConnectorDbRow> = match sqlx::query_as(
-        r#"
-        SELECT id, provider, label, status, account_label,
-               auth_kind, credentials_enc, config_json, enabled, allow_write,
-               last_error, last_checked_at, created_at, updated_at
-        FROM connectors
-        WHERE id = ? AND owner_principal_id = ?
-        "#,
-    )
-    .bind(conn_bytes.as_slice())
-    .bind(entity_id_bytes(&principal).as_slice())
-    .fetch_optional(&state.pool)
-    .await
-    {
-        Ok(r) => r,
-        Err(e) => return api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}")),
-    };
-
-    let Some(row) = row else {
-        return api_err(StatusCode::NOT_FOUND, "connector not found");
+    let row = match load_connector(&state, &principal, &conn_bytes).await {
+        Ok(row) => row,
+        Err(response) => return response,
     };
 
     let now = now_unix();
@@ -835,84 +785,41 @@ async fn test_connector(
     };
     let conn_bytes = entity_id_bytes(&conn_uuid);
 
-    let row: Option<ConnectorDbRow> = match sqlx::query_as(
-        r#"
-        SELECT id, provider, label, status, account_label,
-               auth_kind, credentials_enc, config_json, enabled, allow_write,
-               last_error, last_checked_at, created_at, updated_at
-        FROM connectors
-        WHERE id = ? AND owner_principal_id = ?
-        "#,
-    )
-    .bind(conn_bytes.as_slice())
-    .bind(entity_id_bytes(&principal).as_slice())
-    .fetch_optional(&state.pool)
-    .await
-    {
-        Ok(r) => r,
-        Err(e) => return api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}")),
-    };
-
-    let Some(row) = row else {
-        return api_err(StatusCode::NOT_FOUND, "connector not found");
+    let row = match load_connector(&state, &principal, &conn_bytes).await {
+        Ok(row) => row,
+        Err(response) => return response,
     };
 
     let client = http_client();
-    let secrets = match crate::connectors::providers::resolve_fresh_secrets(
-        &state.pool,
-        &state.config,
-        &client,
-        &row,
-    )
-    .await
-    {
-        Ok(s) => s,
-        Err(e) => {
-            let now = now_unix();
-            let err_str = format!("{e:#}");
-            let _ = sqlx::query(
-                "UPDATE connectors SET status = 'error', last_error = ?, last_checked_at = ?, updated_at = ? WHERE id = ?",
-            )
-            .bind(&err_str)
-            .bind(now)
-            .bind(now)
-            .bind(conn_bytes.as_slice())
-            .execute(&state.pool)
-            .await;
-            return fetch_connector_view(&state, &principal, &conn_bytes).await;
-        }
-    };
-
-    let cfg = row.parsed_config();
-    let now = now_unix();
-    match verify_connector(&client, &row.provider, &secrets, &cfg).await {
-        Ok(outcome) => {
-            let cfg_json = serde_json::to_string(&outcome.config).unwrap_or_else(|_| "{}".into());
-            let _ = sqlx::query(
-                "UPDATE connectors SET status = 'connected', account_label = ?, config_json = ?, last_error = NULL, last_checked_at = ?, updated_at = ? WHERE id = ?",
-            )
-            .bind(&outcome.account_label)
-            .bind(&cfg_json)
-            .bind(now)
-            .bind(now)
-            .bind(conn_bytes.as_slice())
-            .execute(&state.pool)
-            .await;
-        }
-        Err(e) => {
-            let err_str = format!("{e:#}");
-            let _ = sqlx::query(
-                "UPDATE connectors SET status = 'error', last_error = ?, last_checked_at = ?, updated_at = ? WHERE id = ?",
-            )
-            .bind(&err_str)
-            .bind(now)
-            .bind(now)
-            .bind(conn_bytes.as_slice())
-            .execute(&state.pool)
-            .await;
-        }
+    let config = row.parsed_config();
+    let checked = async {
+        let secrets = resolve_fresh_secrets(&state.pool, &state.config, &client, &row).await?;
+        verify_connector(&client, &row.provider, &secrets, &config).await
     }
-
+    .await;
+    let now = now_unix();
+    let update = match checked {
+        Ok(outcome) => sqlx::query(
+            "UPDATE connectors SET status = 'connected', account_label = ?, config_json = ?, \
+             last_error = NULL, last_checked_at = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(outcome.account_label)
+        .bind(serde_json::to_string(&outcome.config).unwrap_or(row.config_json)),
+        Err(e) => sqlx::query(
+            "UPDATE connectors SET status = 'error', last_error = ?, last_checked_at = ?, \
+             updated_at = ? WHERE id = ?",
+        )
+        .bind(format!("{e:#}")),
+    };
+    let saved = update
+        .bind(now)
+        .bind(now)
+        .bind(conn_bytes.as_slice())
+        .execute(&state.pool)
+        .await;
+    if let Err(e) = saved {
+        return db_err(e);
+    }
     fetch_connector_view(&state, &principal, &conn_bytes).await
 }
 
@@ -999,6 +906,13 @@ struct StartOAuthBody {
     allow_write: bool,
     #[serde(default = "default_true")]
     save_shared: bool,
+    // Only for remote MCP servers:
+    #[serde(default)]
+    mcp_url: Option<String>,
+    #[serde(default)]
+    mcp_preset_id: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -1010,6 +924,9 @@ struct StartOAuthResponse {
     authorization_url: String,
     state: String,
     redirect_uri: String,
+    /// The browser will end on an address that does not open. The app must ask for that
+    /// address and send it to `/v1/connectors/oauth/complete`.
+    manual_callback: bool,
 }
 
 async fn start_oauth(
@@ -1023,7 +940,10 @@ async fn start_oauth(
         return api_err(StatusCode::BAD_REQUEST, "invalid principal id");
     };
     let provider = provider.trim().to_ascii_lowercase();
-    if provider == "mcp" || !is_valid_provider(&provider) {
+    if provider == "mcp" {
+        return start_mcp_oauth(&state, &principal, &headers, body).await;
+    }
+    if !is_valid_provider(&provider) {
         return api_err(StatusCode::BAD_REQUEST, "OAuth is not supported for this provider");
     }
 
@@ -1106,54 +1026,131 @@ async fn start_oauth(
         Err(e) => return api_err(StatusCode::BAD_REQUEST, format!("{e:#}")),
     };
 
-    let secret_enc = match encrypt_json(&state.config, &client_secret) {
-        Ok(s) => s,
-        Err(e) => return api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("encrypt error: {e}")),
+    let pending = OAuthState {
+        token: &oauth_state,
+        owner: &principal,
+        provider: &provider,
+        client_id,
+        redirect_uri: &redirect_uri,
+        config: ConnectorConfig {
+            tenant_id: tenant,
+            client_id: Some(client_id.to_string()),
+            ..Default::default()
+        },
+        allow_write,
     };
-    let cfg_json = serde_json::to_string(&ConnectorConfig {
-        tenant_id: tenant,
-        client_id: Some(client_id.to_string()),
-        ..Default::default()
-    })
-    .unwrap_or_else(|_| "{}".into());
-    let now = now_unix();
-
-    let _ = sqlx::query("DELETE FROM oauth_states WHERE expires_at < ?")
-        .bind(now)
-        .execute(&state.pool)
-        .await;
-
-    if let Err(e) = sqlx::query(
-        r#"
-        INSERT INTO oauth_states (
-            state, owner_principal_id, provider, client_id, client_secret_enc,
-            redirect_uri, config_json, allow_write, expires_at, created_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        "#,
-    )
-    .bind(&oauth_state)
-    .bind(entity_id_bytes(&principal).as_slice())
-    .bind(&provider)
-    .bind(client_id)
-    .bind(&secret_enc)
-    .bind(&redirect_uri)
-    .bind(&cfg_json)
-    .bind(i64::from(allow_write))
-    .bind(now + OAUTH_STATE_TTL_SECS)
-    .bind(now)
-    .execute(&state.pool)
-    .await
-    {
-        return api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}"));
+    if let Err(e) = pending.save(&state, &client_secret).await {
+        return api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("save error: {e:#}"));
     }
 
     Json(StartOAuthResponse {
         authorization_url: auth_url,
         state: oauth_state,
         redirect_uri,
+        manual_callback: false,
     })
     .into_response()
+}
+
+async fn start_mcp_oauth(
+    state: &AppState,
+    principal: &uuid::Uuid,
+    headers: &HeaderMap,
+    body: StartOAuthBody,
+) -> Response {
+    let url = body.mcp_url.as_deref().unwrap_or_default();
+    let mcp_url = match validate_http_url(url) {
+        Ok(url) => url,
+        Err(e) => return api_err(StatusCode::BAD_REQUEST, format!("invalid MCP URL: {e:#}")),
+    };
+    let base = resolve_base_url(state, headers);
+    let (redirect_uri, manual_callback) = mcp_redirect_uri(&base, &state.config.listen);
+    let token = new_opaque_token().to_string();
+    let started = mcp_oauth::start(&http_client(), &mcp_url, &redirect_uri, &token).await;
+    let (authorization_url, sign_in) = match started {
+        Ok(started) => started,
+        Err(e) => return api_err(StatusCode::BAD_GATEWAY, format!("Sign-in failed: {e:#}")),
+    };
+    let pending = OAuthState {
+        token: &token,
+        owner: principal,
+        provider: "mcp",
+        client_id: &sign_in.client_id,
+        redirect_uri: &redirect_uri,
+        config: ConnectorConfig {
+            mcp_url: Some(mcp_url),
+            mcp_preset_id: opt_trimmed(body.mcp_preset_id),
+            // Holds the chosen name until the connection is saved.
+            username: opt_trimmed(body.label),
+            ..Default::default()
+        },
+        allow_write: true,
+    };
+    if let Err(e) = pending.save(state, &sign_in).await {
+        return api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("save error: {e:#}"));
+    }
+    Json(StartOAuthResponse {
+        authorization_url,
+        state: token,
+        redirect_uri,
+        manual_callback,
+    })
+    .into_response()
+}
+
+/// Sign-in servers only return to HTTPS or to the computer with the browser. For a server on
+/// a home network, the browser is sent to a loopback address and the user copies it back.
+fn mcp_redirect_uri(base: &str, listen: &str) -> (String, bool) {
+    let path = "v1/connectors/oauth/callback";
+    let usable = url::Url::parse(base)
+        .is_ok_and(|url| url.scheme() == "https" || mcp_oauth::is_loopback(&url));
+    if usable {
+        return (format!("{base}/{path}"), false);
+    }
+    let port = listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(8080u16);
+    (format!("http://localhost:{port}/{path}"), true)
+}
+
+struct OAuthState<'a> {
+    token: &'a str,
+    owner: &'a uuid::Uuid,
+    provider: &'a str,
+    client_id: &'a str,
+    redirect_uri: &'a str,
+    config: ConnectorConfig,
+    allow_write: bool,
+}
+
+impl OAuthState<'_> {
+    async fn save(&self, state: &AppState, secret: &impl Serialize) -> anyhow::Result<()> {
+        let now = now_unix();
+        sqlx::query("DELETE FROM oauth_states WHERE expires_at < ?")
+            .bind(now)
+            .execute(&state.pool)
+            .await?;
+        sqlx::query(
+            r#"
+            INSERT INTO oauth_states (
+                state, owner_principal_id, provider, client_id, client_secret_enc,
+                redirect_uri, config_json, allow_write, expires_at, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(self.token)
+        .bind(entity_id_bytes(self.owner).as_slice())
+        .bind(self.provider)
+        .bind(self.client_id)
+        .bind(encrypt_json(&state.config, secret)?)
+        .bind(self.redirect_uri)
+        .bind(serde_json::to_string(&self.config)?)
+        .bind(self.allow_write)
+        .bind(now + OAUTH_STATE_TTL_SECS)
+        .bind(now)
+        .execute(&state.pool)
+        .await?;
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -1172,14 +1169,57 @@ async fn oauth_callback(
     State(state): State<AppState>,
     Query(query): Query<OAuthCallbackQuery>,
 ) -> Html<String> {
-    if let Some(err) = query.error {
-        let desc = query.error_description.unwrap_or(err);
-        return html_page("Connection cancelled", &desc, false);
+    match finish_oauth(&state, query, None).await {
+        Ok(done) => html_page(
+            &format!("{} connected", done.name),
+            &format!(
+                "Signed in as {}. You can close this browser tab and return to Boots.",
+                done.account_label
+            ),
+            true,
+        ),
+        Err(e) => html_page("Connection failed", &format!("{e:#}"), false),
     }
-    let (Some(state_token), Some(code)) = (query.state.as_deref(), query.code.as_deref()) else {
-        return html_page("Invalid callback", "Missing OAuth code or state parameter.", false);
-    };
+}
 
+#[derive(Deserialize)]
+struct CompleteOAuthBody {
+    /// The full address the browser ended on.
+    url: String,
+}
+
+async fn complete_oauth(
+    State(state): State<AppState>,
+    auth: AuthPrincipal,
+    Json(body): Json<CompleteOAuthBody>,
+) -> Response {
+    let Ok(principal) = parse_entity_id(&auth.principal_id) else {
+        return api_err(StatusCode::BAD_REQUEST, "invalid principal id");
+    };
+    let query = url::Url::parse(body.url.trim())
+        .ok()
+        .and_then(|url| Query::try_from_uri(&url.as_str().parse().ok()?).ok());
+    let Some(Query(query)) = query else {
+        return api_err(StatusCode::BAD_REQUEST, "paste the full address from the browser");
+    };
+    match finish_oauth(&state, query, Some(&principal)).await {
+        Ok(done) => fetch_connector_view(&state, &principal, &done.id).await,
+        Err(e) => api_err(StatusCode::BAD_REQUEST, format!("{e:#}")),
+    }
+}
+
+struct Connected {
+    id: Vec<u8>,
+    name: String,
+    account_label: String,
+}
+
+/// Exchanges the code from a sign-in, checks the account and stores the connection.
+async fn finish_oauth(
+    state: &AppState,
+    query: OAuthCallbackQuery,
+    owner: Option<&uuid::Uuid>,
+) -> anyhow::Result<Connected> {
     #[derive(sqlx::FromRow)]
     struct StateRow {
         owner_principal_id: Vec<u8>,
@@ -1188,191 +1228,111 @@ async fn oauth_callback(
         client_secret_enc: String,
         redirect_uri: String,
         config_json: String,
-        allow_write: i64,
+        allow_write: bool,
         expires_at: i64,
     }
 
+    if let Some(error) = query.error {
+        anyhow::bail!("{}", query.error_description.unwrap_or(error));
+    }
+    let (Some(token), Some(code)) = (query.state.as_deref(), query.code.as_deref()) else {
+        anyhow::bail!("The address is missing the sign-in code.");
+    };
+    // Deleting and reading in one step means a code can only be used once.
     let row: Option<StateRow> = sqlx::query_as(
-        r#"
-        SELECT owner_principal_id, provider, client_id, client_secret_enc,
-               redirect_uri, config_json, allow_write, expires_at
-        FROM oauth_states
-        WHERE state = ?
-        "#,
+        "DELETE FROM oauth_states WHERE state = ? AND (?2 IS NULL OR owner_principal_id = ?2) \
+         RETURNING owner_principal_id, provider, client_id, client_secret_enc, redirect_uri, \
+                   config_json, allow_write, expires_at",
     )
-    .bind(state_token)
+    .bind(token)
+    .bind(owner.map(|id| entity_id_bytes(id).to_vec()))
     .fetch_optional(&state.pool)
-    .await
-    .unwrap_or(None);
+    .await?;
+    let row = row
+        .filter(|row| row.expires_at >= now_unix())
+        .context("This sign-in expired or was already used. Start again from Boots.")?;
 
-    let Some(srow) = row else {
-        return html_page("Link expired", "This authorization request was already used or not found.", false);
-    };
-
-    let consumed = sqlx::query("DELETE FROM oauth_states WHERE state = ?")
-        .bind(state_token)
-        .execute(&state.pool)
-        .await;
-    match consumed {
-        Ok(res) if res.rows_affected() == 1 => {}
-        _ => {
-            return html_page(
-                "Link expired",
-                "This authorization request was already used or not found.",
-                false,
-            );
-        }
-    }
-
-    let now = now_unix();
-    if srow.expires_at < now {
-        return html_page("Link expired", "This authorization request expired. Start again from Boots Settings.", false);
-    }
-
-    let client_secret: String = match decrypt_json(&state.config, &srow.client_secret_enc) {
-        Ok(s) => s,
-        Err(e) => return html_page("Decryption failed", &format!("{e:#}"), false),
-    };
-    let conn_cfg: ConnectorConfig = serde_json::from_str(&srow.config_json).unwrap_or_default();
     let client = http_client();
-
-    let token_res = match exchange_oauth_code(
-        &client,
-        &srow.provider,
-        &srow.client_id,
-        &client_secret,
-        &srow.redirect_uri,
-        code,
-        conn_cfg.tenant_id.as_deref(),
-    )
-    .await
-    {
-        Ok(t) => t,
-        Err(e) => return html_page("OAuth exchange failed", &format!("{e:#}"), false),
+    let mut config: ConnectorConfig = serde_json::from_str(&row.config_json)?;
+    let mut name = catalog_entry(&row.provider)
+        .map_or_else(|| row.provider.clone(), |entry| entry.name.clone());
+    let mut secrets = ConnectorSecrets {
+        client_id: Some(row.client_id.clone()),
+        tenant_id: config.tenant_id.clone(),
+        ..Default::default()
     };
-
-    let secrets = ConnectorSecrets {
-        access_token: Some(token_res.access_token),
-        refresh_token: token_res.refresh_token,
-        token_expires_at: token_res.expires_in.map(|secs| now + secs),
-        client_id: Some(srow.client_id),
-        client_secret: Some(client_secret),
-        tenant_id: conn_cfg.tenant_id.clone(),
-        bearer_token: None,
-        secondary_secret: None,
-    };
-
-    let outcome = match verify_connector(&client, &srow.provider, &secrets, &conn_cfg).await {
-        Ok(o) => o,
-        Err(e) => return html_page("Account verification failed", &format!("{e:#}"), false),
-    };
-
-    let enc = match encrypt_json(&state.config, &secrets) {
-        Ok(e) => e,
-        Err(e) => return html_page("Save failed", &format!("{e:#}"), false),
-    };
-    let cfg_json = serde_json::to_string(&outcome.config).unwrap_or_else(|_| "{}".into());
-    let entry_name = catalog_entry(&srow.provider)
-        .map(|e| e.name)
-        .unwrap_or_else(|| srow.provider.clone());
-
-    let existing_id: Option<Vec<u8>> = sqlx::query_scalar(
-        "SELECT id FROM connectors WHERE owner_principal_id = ? AND provider = ?",
-    )
-    .bind(srow.owner_principal_id.as_slice())
-    .bind(&srow.provider)
-    .fetch_optional(&state.pool)
-    .await
-    .unwrap_or(None);
-
-    let db_res = if let Some(eid) = existing_id {
-        sqlx::query(
-            r#"
-            UPDATE connectors
-            SET label = ?, status = 'connected', account_label = ?, auth_kind = 'oauth',
-                credentials_enc = ?, config_json = ?, enabled = 1, allow_write = ?,
-                last_error = NULL, last_checked_at = ?, updated_at = ?
-            WHERE id = ?
-            "#,
-        )
-        .bind(&entry_name)
-        .bind(&outcome.account_label)
-        .bind(&enc)
-        .bind(&cfg_json)
-        .bind(srow.allow_write)
-        .bind(now)
-        .bind(now)
-        .bind(eid.as_slice())
-        .execute(&state.pool)
-        .await
+    let received = if row.provider == "mcp" {
+        let pending: PendingSignIn = decrypt_json(&state.config, &row.client_secret_enc)?;
+        if let Some(label) = config.username.take() {
+            name = label;
+        }
+        let url = config.mcp_url.as_deref().unwrap_or_default();
+        let received = pending
+            .oauth
+            .exchange(&client, url, &pending, &row.redirect_uri, code)
+            .await?;
+        secrets.client_secret = pending.client_secret;
+        secrets.mcp_oauth = Some(pending.oauth);
+        received
     } else {
-        let id = new_entity_id();
-        sqlx::query(
-            r#"
-            INSERT INTO connectors (
-                id, owner_principal_id, provider, label, status, account_label,
-                auth_kind, credentials_enc, config_json, enabled, allow_write,
-                last_error, last_checked_at, created_at, updated_at
-            )
-            VALUES (?, ?, ?, ?, 'connected', ?, 'oauth', ?, ?, 1, ?, NULL, ?, ?, ?)
-            "#,
+        let secret: String = decrypt_json(&state.config, &row.client_secret_enc)?;
+        let received = exchange_oauth_code(
+            &client,
+            &row.provider,
+            &row.client_id,
+            &secret,
+            &row.redirect_uri,
+            code,
+            config.tenant_id.as_deref(),
         )
-        .bind(entity_id_bytes(&id).as_slice())
-        .bind(srow.owner_principal_id.as_slice())
-        .bind(&srow.provider)
-        .bind(&entry_name)
-        .bind(&outcome.account_label)
-        .bind(&enc)
-        .bind(&cfg_json)
-        .bind(srow.allow_write)
-        .bind(now)
-        .bind(now)
-        .bind(now)
-        .execute(&state.pool)
-        .await
+        .await?;
+        secrets.client_secret = Some(secret);
+        received
     };
+    secrets.apply(received);
 
-    if let Err(e) = db_res {
-        return html_page("Save failed", &format!("{e}"), false);
-    }
-
-    html_page(
-        &format!("{entry_name} connected"),
-        &format!(
-            "Signed in as {}. You can close this browser tab and return to Boots Companion.",
-            outcome.account_label
-        ),
-        true,
-    )
+    let outcome = verify_connector(&client, &row.provider, &secrets, &config)
+        .await
+        .context("Signed in, but the account could not be checked")?;
+    let connection = Connection {
+        owner: &row.owner_principal_id,
+        provider: &row.provider,
+        label: &name,
+        account_label: &outcome.account_label,
+        auth_kind: "oauth",
+        secrets: &secrets,
+        config: &outcome.config,
+        allow_write: row.allow_write,
+    };
+    let id = connection.save(state, true).await?;
+    Ok(Connected {
+        id,
+        name,
+        account_label: outcome.account_label,
+    })
 }
 
-async fn fetch_connector_view(
+async fn load_connector(
     state: &AppState,
     principal: &uuid::Uuid,
-    conn_bytes: &[u8],
-) -> Response {
-    let row: Option<ConnectorDbRow> = match sqlx::query_as(
-        r#"
-        SELECT id, provider, label, status, account_label,
-               auth_kind, credentials_enc, config_json, enabled, allow_write,
-               last_error, last_checked_at, created_at, updated_at
-        FROM connectors
-        WHERE id = ? AND owner_principal_id = ?
-        "#,
-    )
-    .bind(conn_bytes)
-    .bind(entity_id_bytes(principal).as_slice())
-    .fetch_optional(&state.pool)
-    .await
-    {
-        Ok(r) => r,
-        Err(e) => return api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}")),
-    };
-    let Some(row) = row else {
-        return api_err(StatusCode::NOT_FOUND, "connector not found");
+    id: &[u8],
+) -> Result<ConnectorDbRow, Response> {
+    sqlx::query_as("SELECT * FROM connectors WHERE id = ? AND owner_principal_id = ?")
+        .bind(id)
+        .bind(entity_id_bytes(principal).as_slice())
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(db_err)?
+        .ok_or_else(|| api_err(StatusCode::NOT_FOUND, "connector not found"))
+}
+
+async fn fetch_connector_view(state: &AppState, principal: &uuid::Uuid, id: &[u8]) -> Response {
+    let row = match load_connector(state, principal, id).await {
+        Ok(row) => row,
+        Err(response) => return response,
     };
     match row.into_view(&HashMap::new()) {
-        Ok(v) => Json(v).into_response(),
+        Ok(view) => Json(view).into_response(),
         Err(e) => api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
     }
 }
@@ -1395,6 +1355,7 @@ fn html_page(title: &str, message: &str, ok: bool) -> Html<String> {
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta name="viewport" content="width=device-width" />
 <title>{t} — Boots</title>
 <style>
   body {{ background: #121212; color: #f5f5f5; font-family: -apple-system, BlinkMacSystemFont, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }}
@@ -1480,5 +1441,86 @@ mod tests {
             (cid2.as_str(), sec2.as_str(), src2),
             ("env-client-id", "env-secret", "env")
         );
+    }
+
+    #[test]
+    fn mcp_sign_in_returns_to_an_address_the_service_accepts() {
+        let path = "v1/connectors/oauth/callback";
+        for base in ["https://boots.example", "http://127.0.0.1:8080", "http://localhost:3000"] {
+            let expected = (format!("{base}/{path}"), false);
+            assert_eq!(mcp_redirect_uri(base, "0.0.0.0:8080"), expected);
+        }
+        assert_eq!(
+            mcp_redirect_uri("http://192.168.1.20:9000", "0.0.0.0:9000"),
+            (format!("http://localhost:9000/{path}"), true)
+        );
+    }
+
+    #[tokio::test]
+    async fn mcp_sign_in_connects_reconnects_and_refreshes_once() {
+        use std::sync::atomic::Ordering::SeqCst;
+
+        let state = test_state(None, None).await;
+        let owner = new_entity_id();
+        let other = new_entity_id();
+        for id in [&owner, &other] {
+            sqlx::query("INSERT INTO principals (id, created_at) VALUES (?, 1)")
+                .bind(entity_id_bytes(id).as_slice())
+                .execute(&state.pool)
+                .await
+                .unwrap();
+        }
+        let (base, fake) = crate::connectors::mcp::tests::fake_server().await;
+        let sign_in = async || {
+            let body: StartOAuthBody = serde_json::from_value(json!({
+                "mcp_url": format!("{base}/mcp"), "label": "My server"
+            }))
+            .unwrap();
+            let response = start_mcp_oauth(&state, &owner, &HeaderMap::new(), body).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 10_000).await.unwrap();
+            let started: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let url = url::Url::parse(started["authorization_url"].as_str().unwrap()).unwrap();
+            let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
+            // The query the server put into its own URL has to survive.
+            assert_eq!(query["tenant"], "1");
+            assert_eq!(query["code_challenge_method"], "S256");
+            assert_eq!(query["scope"], "read write");
+            query["state"].clone()
+        };
+        let answer = |token: &str| OAuthCallbackQuery {
+            state: Some(token.into()),
+            code: Some("code-1".into()),
+            error: None,
+            error_description: None,
+        };
+
+        let token = sign_in().await;
+        // Nobody else can finish the sign-in, and it works only once.
+        assert!(finish_oauth(&state, answer(&token), Some(&other)).await.is_err());
+        let first = finish_oauth(&state, answer(&token), Some(&owner)).await.unwrap();
+        assert_eq!((first.name.as_str(), first.account_label.as_str()), ("My server", "Fake (1 tools)"));
+        assert!(finish_oauth(&state, answer(&token), None).await.is_err());
+
+        let again = finish_oauth(&state, answer(&sign_in().await), None).await.unwrap();
+        assert_eq!(first.id, again.id);
+
+        // Two bots use an expired token at the same time. Only one refresh may happen.
+        let row = load_connector(&state, &owner, &first.id).await.unwrap();
+        let mut secrets: ConnectorSecrets =
+            decrypt_json(&state.config, &row.credentials_enc).unwrap();
+        secrets.token_expires_at = Some(1);
+        sqlx::query("UPDATE connectors SET credentials_enc = ?")
+            .bind(encrypt_json(&state.config, &secrets).unwrap())
+            .execute(&state.pool)
+            .await
+            .unwrap();
+        let row = load_connector(&state, &owner, &first.id).await.unwrap();
+        let client = http_client();
+        let refresh = || resolve_fresh_secrets(&state.pool, &state.config, &client, &row);
+        let (a, b) = tokio::join!(refresh(), refresh());
+        assert_eq!(a.unwrap().refresh_token.as_deref(), Some("refresh-1"));
+        assert_eq!(b.unwrap().refresh_token.as_deref(), Some("refresh-1"));
+        assert_eq!(fake.refreshed.load(SeqCst), 1);
     }
 }

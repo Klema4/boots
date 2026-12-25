@@ -413,6 +413,12 @@ pub struct StartOAuthRequest {
     pub redirect_uri: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tenant_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_preset_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub allow_write: bool,
 }
 
@@ -427,6 +433,9 @@ pub struct StartOAuthResponse {
     pub authorization_url: String,
     pub state: String,
     pub redirect_uri: String,
+    /// The user has to copy the final browser address back into the app.
+    #[serde(default)]
+    pub manual_callback: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -884,6 +893,19 @@ impl BootsClient {
             .await?;
         let resp = ensure_ok(resp).await?;
         resp.json().await.context("decode oauth start response")
+    }
+
+    /// Finishes a sign-in with the address the browser ended on.
+    pub async fn complete_connector_oauth(&self, url: &str) -> anyhow::Result<ConnectorView> {
+        let resp = self
+            .http
+            .post(format!("{}/v1/connectors/oauth/complete", self.base_url))
+            .bearer_auth(self.bearer()?)
+            .json(&serde_json::json!({ "url": url }))
+            .send()
+            .await?;
+        let resp = ensure_ok(resp).await?;
+        resp.json().await.context("decode connector")
     }
 
     pub async fn save_google_oauth(

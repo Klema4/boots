@@ -1,19 +1,22 @@
-use crate::connectors::ConnectorCatalogEntry;
-use crate::connectors::mcp::directory::{McpPresetEntry, mcp_presets as load_mcp_presets};
-use crate::connectors::providers::all_provider_catalog_entries;
+use std::sync::LazyLock;
 
-pub fn provider_catalog() -> Vec<ConnectorCatalogEntry> {
+use crate::connectors::ConnectorCatalogEntry;
+use crate::connectors::mcp::directory::{McpPresetEntry, load_presets};
+use crate::connectors::providers::{all_provider_catalog_entries, provider_entry};
+
+pub fn provider_catalog() -> &'static [ConnectorCatalogEntry] {
     all_provider_catalog_entries()
 }
 
-pub fn mcp_presets() -> Vec<McpPresetEntry> {
-    load_mcp_presets()
+pub fn mcp_presets() -> &'static [McpPresetEntry] {
+    static PRESETS: LazyLock<Vec<McpPresetEntry>> = LazyLock::new(load_presets);
+    &PRESETS
 }
 
-pub fn catalog_entry(provider: &str) -> Option<ConnectorCatalogEntry> {
-    provider_catalog().into_iter().find(|e| e.id == provider)
+pub fn catalog_entry(provider: &str) -> Option<&'static ConnectorCatalogEntry> {
+    provider_entry(provider)
 }
 
 pub fn is_valid_provider(provider: &str) -> bool {
-    provider_catalog().iter().any(|e| e.id == provider)
+    provider_entry(provider).is_some()
 }

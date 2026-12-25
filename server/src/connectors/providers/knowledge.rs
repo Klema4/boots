@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use url::Url;
 
 use crate::connectors::http::{
-    encode_path_segment, extract_xml_attr, extract_xml_tag, int_arg, send_json, send_text,
+    encode_path_segment, extract_xml_attr, extract_xml_tag, int_arg, public_client, send_json, send_text,
     split_xml_blocks, str_arg, str_arg_opt, strip_html_tags, truncate_chars,
     validate_public_fetch_url,
 };
@@ -387,7 +387,7 @@ pub async fn execute(
         "rss_fetch_feed" => async {
             let url = validate_public_fetch_url(str_arg(args, "url")?)?;
             let limit = int_arg(args, "limit", 15, 1, 30) as usize;
-            let xml = send_text(client.get(url), "RSS feed").await?;
+            let xml = send_text(public_client().get(url), "RSS feed").await?;
             let mut items = Vec::new();
             let rss_items = split_xml_blocks(&xml, "item");
             if !rss_items.is_empty() {
@@ -415,7 +415,7 @@ pub async fn execute(
         }.await,
         "web_fetch_text" => async {
             let url = validate_public_fetch_url(str_arg(args, "url")?)?;
-            let body = send_text(client.get(url.clone()), "Web Fetch").await?;
+            let body = send_text(public_client().get(url.clone()), "Web Fetch").await?;
             let title = extract_xml_tag(&body, "title");
             let text = truncate_chars(&strip_html_tags(&body), 8000);
             Ok(json!({ "url": url.to_string(), "title": title, "text": text }))

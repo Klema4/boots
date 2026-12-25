@@ -1,0 +1,472 @@
+# Package registries, documentation, security feeds and developer platforms.
+
+[[connector]]
+id = "homebrew"
+name = "Homebrew"
+category = "Developer"
+description = "Look up Homebrew formulae and casks: versions, dependencies and install counts."
+accent = "#fbb040"
+base = "https://formulae.brew.sh/api"
+docs = "https://formulae.brew.sh/docs/api/"
+tags = ["macos", "packages", "cli"]
+[[connector.tool]]
+name = "homebrew_formula"
+description = "Get a Homebrew formula by its exact name."
+get = "/formula/{name}.json"
+params = ["name! path : Formula name, e.g. ripgrep"]
+fields = ["name", "desc", "homepage", "license", "versions", "dependencies", "deprecated", "disabled"]
+[[connector.tool]]
+name = "homebrew_cask"
+description = "Get a Homebrew cask (a macOS app) by its exact token."
+get = "/cask/{token}.json"
+params = ["token! path : Cask token, e.g. firefox"]
+fields = ["token", "name", "desc", "homepage", "version", "url", "deprecated", "disabled"]
+
+[[connector]]
+id = "go_modules"
+name = "Go Modules"
+category = "Developer"
+description = "Check the latest version and version list of any public Go module."
+accent = "#00add8"
+base = "https://proxy.golang.org"
+docs = "https://proxy.golang.org/"
+tags = ["go", "golang", "packages"]
+[[connector.tool]]
+name = "go_module_latest"
+description = "Get the latest version of a Go module."
+get = "/{module}/@latest"
+params = ["module! goproxy : Module path, e.g. github.com/gin-gonic/gin"]
+[[connector.tool]]
+name = "go_module_versions"
+description = "List known tagged versions of a Go module."
+get = "/{module}/@v/list"
+params = ["module! goproxy : Module path, e.g. github.com/gin-gonic/gin"]
+
+[[connector]]
+id = "pub_dev"
+name = "pub.dev (Dart & Flutter)"
+category = "Developer"
+description = "Search Dart and Flutter packages and inspect their latest versions."
+accent = "#0175c2"
+base = "https://pub.dev/api"
+docs = "https://pub.dev/help/api"
+tags = ["dart", "flutter", "packages"]
+[[connector.tool]]
+name = "pubdev_search"
+description = "Search Dart and Flutter package names."
+get = "/search"
+params = ["query! string =q : Search text"]
+pick = "/packages"
+[[connector.tool]]
+name = "pubdev_package"
+description = "Get the latest version and dependencies of a Dart package."
+get = "/packages/{package}"
+params = ["package! path : Package name"]
+pick = "/latest"
+fields = ["version", "published", "pubspec.description", "pubspec.homepage", "pubspec.repository", "pubspec.environment", "pubspec.dependencies"]
+
+[[connector]]
+id = "hex_pm"
+name = "Hex.pm (Elixir & Erlang)"
+category = "Developer"
+description = "Search Elixir and Erlang packages on Hex."
+accent = "#6e4a7e"
+base = "https://hex.pm/api"
+docs = "https://github.com/hexpm/specifications"
+tags = ["elixir", "erlang", "packages"]
+[[connector.tool]]
+name = "hex_search"
+description = "Search Hex packages."
+get = "/packages"
+params = ["query! string =search : Search text"]
+fixed = { sort = "recent_downloads" }
+fields = ["name", "latest_stable_version", "meta.description", "meta.licenses", "downloads", "html_url"]
+max = 10
+
+[[connector]]
+id = "cdnjs"
+name = "cdnjs"
+category = "Developer"
+description = "Find front-end libraries hosted on cdnjs with ready-to-use URLs."
+accent = "#d9643a"
+base = "https://api.cdnjs.com"
+docs = "https://cdnjs.com/api"
+tags = ["javascript", "css", "cdn"]
+[[connector.tool]]
+name = "cdnjs_search"
+description = "Search front-end libraries on cdnjs."
+get = "/libraries"
+params = ["query! string =search : Library name", "limit int(8,1,25) : Max results"]
+fixed = { fields = "description,version,homepage" }
+pick = "/results"
+
+[[connector]]
+id = "endoflife"
+name = "endoflife.date"
+category = "Developer"
+description = "Check support and end-of-life dates of languages, operating systems and frameworks."
+accent = "#0ea5e9"
+base = "https://endoflife.date/api"
+docs = "https://endoflife.date/docs/api/v1/"
+tags = ["versions", "support", "lts", "security"]
+[[connector.tool]]
+name = "endoflife_product"
+description = "List release cycles of a product with support and end-of-life dates."
+get = "/{product}.json"
+params = ["product! path : Product slug, e.g. python, nodejs, ubuntu, postgresql"]
+max = 15
+
+[[connector]]
+id = "mdn"
+name = "MDN Web Docs"
+category = "Developer"
+description = "Search the reference documentation for HTML, CSS, JavaScript and Web APIs."
+accent = "#1870f0"
+base = "https://developer.mozilla.org/api/v1"
+docs = "https://developer.mozilla.org/"
+tags = ["docs", "javascript", "css", "html"]
+[[connector.tool]]
+name = "mdn_search"
+description = "Search MDN Web Docs. Page URLs are relative to https://developer.mozilla.org."
+get = "/search"
+params = ["query! string =q : Search text", "limit int(8,1,20) =size : Max results"]
+fixed = { locale = "en-US" }
+pick = "/documents"
+fields = ["title", "summary", "mdn_url"]
+
+[[connector]]
+id = "nvd"
+name = "NVD Vulnerabilities"
+category = "Developer"
+description = "Search the US National Vulnerability Database for CVEs and severity scores."
+accent = "#b91c1c"
+base = "https://services.nvd.nist.gov/rest/json"
+auth = "optional_header:apiKey"
+token_label = "NVD API key (optional)"
+hint = "No key required. A free key from nvd.nist.gov raises the rate limit."
+docs = "https://nvd.nist.gov/developers/vulnerabilities"
+tags = ["security", "cve", "vulnerabilities"]
+[[connector.tool]]
+name = "nvd_search_cves"
+description = "Search CVEs by keyword."
+get = "/cves/2.0"
+params = ["query! string =keywordSearch : Product or keyword", "limit int(5,1,20) =resultsPerPage : Max results"]
+pick = "/vulnerabilities"
+fields = ["cve.id", "cve.published", "cve.vulnStatus", "cve.descriptions.0.value", "cve.metrics"]
+[[connector.tool]]
+name = "nvd_get_cve"
+description = "Get one CVE by ID."
+get = "/cves/2.0"
+params = ["cve_id! string =cveId : e.g. CVE-2021-44228"]
+pick = "/vulnerabilities/0/cve"
+fields = ["id", "published", "vulnStatus", "descriptions", "metrics", "references"]
+
+[[connector]]
+id = "dev_to"
+name = "DEV Community"
+category = "Developer"
+description = "Browse popular programming articles on dev.to."
+accent = "#3b49df"
+base = "https://dev.to/api"
+docs = "https://developers.forem.com/api"
+tags = ["articles", "programming", "blog"]
+[[connector.tool]]
+name = "devto_articles"
+description = "List popular DEV articles, optionally by tag."
+get = "/articles"
+params = ["tag string : Tag, e.g. rust", "days int(7,1,365) =top : Most popular within this many days", "limit int(10,1,30) =per_page : Max results"]
+fields = ["id", "title", "description", "url", "user.name", "published_at", "positive_reactions_count", "tag_list"]
+[[connector.tool]]
+name = "devto_read_article"
+description = "Read one DEV article as Markdown."
+get = "/articles/{id}"
+params = ["id! path : Article ID"]
+fields = ["title", "url", "user.name", "published_at", "body_markdown"]
+
+[[connector]]
+id = "circleci"
+name = "CircleCI"
+category = "Developer"
+description = "Inspect pipelines, workflows and jobs, and trigger new builds."
+accent = "#343434"
+base = "https://circleci.com/api/v2"
+auth = "header:Circle-Token"
+token_label = "Personal API token"
+hint = "Create a token in CircleCI → User Settings → Personal API Tokens."
+docs = "https://circleci.com/docs/api/v2/"
+tags = ["ci", "builds", "devops"]
+verify = "/me"
+account = "/name"
+[[connector.tool]]
+name = "circleci_pipelines"
+description = "List recent pipelines of a project."
+get = "/project/{project}/pipeline"
+params = ["project! pathlist : Project slug, e.g. gh/owner/repo", "branch string : Branch filter"]
+pick = "/items"
+fields = ["id", "number", "state", "created_at", "vcs.branch", "vcs.commit.subject", "trigger.actor.login"]
+max = 15
+[[connector.tool]]
+name = "circleci_workflows"
+description = "List workflows and their status for a pipeline."
+get = "/pipeline/{pipeline_id}/workflow"
+params = ["pipeline_id! path : Pipeline ID"]
+pick = "/items"
+fields = ["id", "name", "status", "created_at", "stopped_at"]
+[[connector.tool]]
+name = "circleci_trigger_pipeline"
+description = "Trigger a new pipeline on a branch."
+post = "/project/{project}/pipeline"
+params = ["project! pathlist : Project slug, e.g. gh/owner/repo", "branch! string : Branch to build"]
+
+[[connector]]
+id = "buildkite"
+name = "Buildkite"
+category = "Developer"
+description = "Check pipelines and recent builds in your Buildkite organization."
+accent = "#14cc80"
+base = "https://api.buildkite.com/v2"
+auth = "bearer"
+token_label = "API access token"
+hint = "Create a token with read_builds, read_pipelines and read_user scopes in Buildkite → Personal Settings."
+docs = "https://buildkite.com/docs/apis/rest-api"
+tags = ["ci", "builds", "devops"]
+verify = "/user"
+account = "/name"
+[[connector.tool]]
+name = "buildkite_list_builds"
+description = "List recent builds across all accessible organizations."
+get = "/builds"
+params = ["state enum(running,scheduled,passed,failed,blocked,canceled) : State filter", "branch string : Branch filter", "limit int(10,1,30) =per_page : Max results"]
+fields = ["number", "state", "branch", "message", "web_url", "created_at", "finished_at", "pipeline.name"]
+
+[[connector]]
+id = "snyk"
+name = "Snyk"
+category = "Developer"
+description = "Review the organizations, projects and security issues Snyk is watching."
+accent = "#4c4a73"
+base = "https://api.snyk.io/rest"
+auth = "prefix:token"
+token_label = "Snyk API token"
+hint = "Copy your token from Snyk → Account settings → API Token."
+docs = "https://docs.snyk.io/snyk-api"
+tags = ["security", "vulnerabilities", "dependencies"]
+verify = "/self?version=2024-10-15"
+account = "/data/attributes/name"
+[[connector.tool]]
+name = "snyk_list_orgs"
+description = "List Snyk organizations and their IDs."
+get = "/orgs"
+fixed = { version = "2024-10-15", limit = "50" }
+pick = "/data"
+fields = ["id", "attributes.name", "attributes.slug"]
+[[connector.tool]]
+name = "snyk_list_issues"
+description = "List security issues in a Snyk organization."
+get = "/orgs/{org_id}/issues"
+params = ["org_id! path : Organization ID", "severity enum(low,medium,high,critical) =effective_severity_level : Severity filter", "limit int(20,10,100) : Max results"]
+fixed = { version = "2024-10-15" }
+pick = "/data"
+fields = ["id", "attributes.title", "attributes.effective_severity_level", "attributes.status", "attributes.created_at"]
+
+[[connector]]
+id = "sonarqube"
+name = "SonarQube Cloud"
+category = "Developer"
+description = "See code quality measures, issues and quality gates of your projects."
+accent = "#126ed3"
+base = "https://sonarcloud.io/api"
+base_url = "optional"
+base_label = "SonarQube URL (optional)"
+base_example = "https://sonar.example.com/api"
+auth = "bearer"
+token_label = "User token"
+hint = "Create a token in SonarQube Cloud → My Account → Security. For your own server, enter its URL ending in /api."
+docs = "https://docs.sonarsource.com/sonarqube-cloud/"
+tags = ["quality", "static-analysis", "coverage"]
+verify = "/users/current"
+account = "/name"
+[[connector.tool]]
+name = "sonar_quality_gate"
+description = "Get the quality gate status of a project."
+get = "/qualitygates/project_status"
+params = ["project! string =projectKey : Project key", "branch string : Branch"]
+pick = "/projectStatus"
+[[connector.tool]]
+name = "sonar_search_issues"
+description = "Search open code issues in a project."
+get = "/issues/search"
+params = ["project! string =componentKeys : Project key", "severities string : Comma-separated, e.g. BLOCKER,CRITICAL", "limit int(20,1,50) =ps : Max results"]
+fixed = { resolved = "false" }
+pick = "/issues"
+fields = ["key", "rule", "severity", "component", "line", "message", "type", "creationDate"]
+
+[[connector]]
+id = "replicate"
+name = "Replicate"
+category = "AI & Search"
+description = "Find AI models and review your recent Replicate predictions."
+accent = "#ea2804"
+base = "https://api.replicate.com/v1"
+auth = "bearer"
+token_label = "API token"
+token_placeholder = "r8_…"
+hint = "Create a token at replicate.com/account/api-tokens."
+docs = "https://replicate.com/docs/reference/http"
+tags = ["ai", "models", "images"]
+verify = "/account"
+account = "/username"
+[[connector.tool]]
+name = "replicate_list_predictions"
+description = "List your recent predictions with status."
+get = "/predictions"
+pick = "/results"
+fields = ["id", "model", "status", "created_at", "completed_at", "error", "urls.web"]
+max = 20
+[[connector.tool]]
+name = "replicate_get_prediction"
+description = "Get one prediction with its output."
+get = "/predictions/{id}"
+params = ["id! path : Prediction ID"]
+fields = ["id", "model", "status", "input", "output", "error", "metrics"]
+[[connector.tool]]
+name = "replicate_run_model"
+description = "Start an official Replicate model. This is billed to the connected account."
+post = "/models/{model}/predictions"
+params = ["model! pathlist : owner/name of an official model", "input! object : Model input as an object"]
+fields = ["id", "status", "urls.web", "urls.get"]
+
+[[connector]]
+id = "elevenlabs"
+name = "ElevenLabs"
+category = "AI & Search"
+description = "Browse your voices and models and check the remaining character quota."
+accent = "#18181b"
+base = "https://api.elevenlabs.io"
+auth = "header:xi-api-key"
+token_label = "API key"
+hint = "Create a key in ElevenLabs → Developers → API keys with Voices and User read access."
+docs = "https://elevenlabs.io/docs/api-reference"
+tags = ["voice", "speech", "audio"]
+verify = "/v1/user"
+account = "/first_name"
+[[connector.tool]]
+name = "elevenlabs_list_voices"
+description = "List available voices."
+get = "/v1/voices"
+pick = "/voices"
+fields = ["voice_id", "name", "category", "labels", "description", "preview_url"]
+max = 40
+[[connector.tool]]
+name = "elevenlabs_usage"
+description = "Get the plan, used characters and quota reset time."
+get = "/v1/user/subscription"
+fields = ["tier", "character_count", "character_limit", "next_character_count_reset_unix", "status"]
+
+[[connector]]
+id = "deepl"
+name = "DeepL"
+category = "AI & Search"
+description = "Translate text in high quality, with formality control."
+accent = "#0f2b46"
+base = "https://api-free.deepl.com/v2"
+base_url = "optional"
+base_label = "API URL (optional)"
+base_example = "https://api.deepl.com/v2"
+auth = "prefix:DeepL-Auth-Key"
+token_label = "Authentication key"
+hint = "Copy the key from your DeepL API account. Keys without the ':fx' suffix are Pro keys and need https://api.deepl.com/v2 as the URL."
+docs = "https://developers.deepl.com/docs"
+tags = ["translation", "languages", "writing"]
+verify = "/usage"
+[[connector.tool]]
+name = "deepl_translate"
+description = "Translate text with DeepL."
+post = "/translate"
+read_only = true
+params = ["text! list : Texts to translate", "target_lang! string : Target language code, e.g. CS, EN-GB, DE", "source_lang string : Source language, detected when omitted", "formality enum(default,prefer_more,prefer_less) : Tone, where supported"]
+pick = "/translations"
+[[connector.tool]]
+name = "deepl_usage"
+description = "Get used and remaining translation characters."
+get = "/usage"
+
+[[connector]]
+id = "openrouter"
+name = "OpenRouter"
+category = "AI & Search"
+description = "Compare AI model prices and context sizes, and check your credits."
+accent = "#6467f2"
+base = "https://openrouter.ai/api/v1"
+auth = "bearer"
+token_label = "API key"
+token_placeholder = "sk-or-…"
+hint = "Create a key at openrouter.ai/keys. It can differ from the key Boots uses for chat."
+docs = "https://openrouter.ai/docs/api-reference/overview"
+tags = ["ai", "models", "pricing"]
+verify = "/key"
+account = "/data/label"
+[[connector.tool]]
+name = "openrouter_key_usage"
+description = "Get usage and limits of the connected API key."
+get = "/key"
+pick = "/data"
+[[connector.tool]]
+name = "openrouter_model_endpoints"
+description = "List providers, prices and context length for one model."
+get = "/models/{model}/endpoints"
+params = ["model! pathlist : author/slug of the model"]
+pick = "/data"
+
+[[connector]]
+id = "assemblyai"
+name = "AssemblyAI"
+category = "AI & Search"
+description = "Transcribe recordings from a public URL and read finished transcripts."
+accent = "#2545d3"
+base = "https://api.assemblyai.com/v2"
+auth = "header:Authorization"
+token_label = "API key"
+hint = "Copy your key from the AssemblyAI dashboard."
+docs = "https://www.assemblyai.com/docs"
+tags = ["transcription", "speech", "audio"]
+verify = "/transcript?limit=1"
+[[connector.tool]]
+name = "assemblyai_list_transcripts"
+description = "List recent transcripts."
+get = "/transcript"
+params = ["limit int(10,1,50) : Max results"]
+pick = "/transcripts"
+[[connector.tool]]
+name = "assemblyai_get_transcript"
+description = "Read one transcript."
+get = "/transcript/{id}"
+params = ["id! path : Transcript ID"]
+fields = ["id", "status", "text", "language_code", "audio_duration", "error"]
+[[connector.tool]]
+name = "assemblyai_transcribe"
+description = "Transcribe an audio or video file from a public URL. This is billed to the connected account."
+post = "/transcript"
+params = ["audio_url! string : Public media URL", "speaker_labels bool : Separate speakers", "language_code string : e.g. cs, or omit with language_detection", "language_detection bool : Detect the language"]
+fields = ["id", "status"]
+
+[[connector]]
+id = "serpapi"
+name = "SerpApi"
+category = "AI & Search"
+description = "Structured Google results, including news, shopping, flights and maps."
+accent = "#3b7ded"
+base = "https://serpapi.com"
+auth = "query:api_key"
+token_label = "Private API key"
+hint = "Copy your key from serpapi.com/manage-api-key."
+docs = "https://serpapi.com/search-api"
+tags = ["search", "google", "news", "shopping"]
+verify = "/account.json"
+account = "/account_email"
+[[connector.tool]]
+name = "serpapi_search"
+description = "Search with a Google engine and return structured results."
+get = "/search.json"
+params = ["query! string =q : Search query", "engine enum(google,google_news,google_shopping,google_scholar,google_maps) : Defaults to google", "country string =gl : Country code, e.g. cz", "language string =hl : Language code, e.g. cs"]
+fields = ["answer_box", "knowledge_graph.title", "knowledge_graph.description", "organic_results", "news_results", "shopping_results", "local_results"]

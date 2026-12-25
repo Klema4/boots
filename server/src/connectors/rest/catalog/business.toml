@@ -1,0 +1,636 @@
+# CRM, support, marketing, commerce and websites.
+
+[[connector]]
+id = "pipedrive"
+name = "Pipedrive"
+category = "Business & CRM"
+description = "Search deals, people and organizations, and keep your pipeline up to date."
+accent = "#017737"
+base = "https://api.pipedrive.com/v1"
+auth = "header:x-api-token"
+token_label = "API token"
+hint = "Copy your token from Pipedrive → Personal preferences → API."
+docs = "https://developers.pipedrive.com/docs/api/v1"
+tags = ["crm", "sales", "deals"]
+verify = "/users/me"
+account = "/data/name"
+[[connector.tool]]
+name = "pipedrive_search"
+description = "Search deals, people, organizations and leads."
+get = "/itemSearch"
+params = ["query! string =term : At least 2 characters", "types string =item_types : Comma-separated: deal,person,organization,lead", "limit int(15,1,50) : Max results"]
+pick = "/data/items"
+[[connector.tool]]
+name = "pipedrive_deals"
+description = "List deals."
+get = "/deals"
+params = ["status enum(open,won,lost,all_not_deleted) : Status", "limit int(25,1,100) : Max results"]
+fixed = { sort = "update_time DESC" }
+pick = "/data"
+fields = ["id", "title", "value", "currency", "status", "stage_id", "person_name", "org_name", "expected_close_date", "update_time"]
+[[connector.tool]]
+name = "pipedrive_create_deal"
+description = "Create a deal."
+post = "/deals"
+params = ["title! string : Title", "value number : Value", "currency string : e.g. CZK", "person_id int : Person ID", "org_id int : Organization ID"]
+pick = "/data"
+fields = ["id", "title", "value", "currency", "status"]
+[[connector.tool]]
+name = "pipedrive_add_note"
+description = "Add a note to a deal."
+post = "/notes"
+params = ["deal_id! int : Deal ID", "content! string : Note"]
+pick = "/data"
+fields = ["id", "content", "add_time"]
+
+[[connector]]
+id = "attio"
+name = "Attio"
+category = "Business & CRM"
+description = "Query people, companies and deals, and add notes in Attio."
+accent = "#266df0"
+base = "https://api.attio.com/v2"
+auth = "bearer"
+token_label = "API key"
+hint = "Create a key in Attio → Workspace settings → Developers with record and note access."
+docs = "https://docs.attio.com/rest-api/overview"
+tags = ["crm", "sales", "contacts"]
+verify = "/self"
+account = "/workspace_name"
+[[connector.tool]]
+name = "attio_query_records"
+description = "List records of an object."
+post = "/objects/{object}/records/query"
+read_only = true
+params = ["object! path : Object slug: people, companies or deals", "limit int(15,1,50) : Max results", "offset int(0,0,10000) : Offset", "filter object : Attio filter, e.g. {\"name\": \"Acme\"}"]
+pick = "/data"
+fields = ["id.record_id", "values", "web_url"]
+[[connector.tool]]
+name = "attio_create_note"
+description = "Add a note to a record."
+post = "/notes"
+params = ["object! string =data.parent_object : Object slug, e.g. companies", "record_id! string =data.parent_record_id : Record ID", "title! string =data.title : Title", "content! string =data.content : Note text"]
+fixed = { "data.format" = "plaintext" }
+
+[[connector]]
+id = "close_crm"
+name = "Close"
+category = "Business & CRM"
+description = "Search leads and opportunities and create follow-up tasks in Close."
+accent = "#4364e4"
+base = "https://api.close.com/api/v1"
+auth = "basic_token:"
+token_label = "API key"
+token_placeholder = "api_…"
+hint = "Create a key in Close → Settings → Developer → API Keys."
+docs = "https://developer.close.com/"
+tags = ["crm", "sales", "leads"]
+verify = "/me/"
+account = "/email"
+[[connector.tool]]
+name = "close_search_leads"
+description = "Search leads."
+get = "/lead/"
+params = ["query string : Close search query", "limit int(15,1,50) =_limit : Max results"]
+pick = "/data"
+fields = ["id", "display_name", "status_label", "description", "contacts", "html_url", "date_updated"]
+[[connector.tool]]
+name = "close_opportunities"
+description = "List opportunities."
+get = "/opportunity/"
+params = ["status enum(active,won,lost) =status_type : Status", "limit int(20,1,50) =_limit : Max results"]
+pick = "/data"
+fields = ["id", "lead_name", "status_label", "value_formatted", "confidence", "expected_date", "note"]
+[[connector.tool]]
+name = "close_create_task"
+description = "Create a follow-up task on a lead."
+post = "/task/"
+params = ["lead_id! string : Lead ID", "text! string : Task", "date string : YYYY-MM-DD"]
+fixed = { _type = "lead" }
+
+[[connector]]
+id = "intercom"
+name = "Intercom"
+category = "Business & CRM"
+description = "Read customer conversations and find contacts."
+accent = "#1f8ded"
+base = "https://api.intercom.io"
+base_url = "optional"
+base_label = "API URL (optional)"
+base_example = "https://api.eu.intercom.io"
+auth = "bearer"
+token_label = "Access token"
+hint = "Create an app in the Intercom Developer Hub and copy its access token. EU workspaces use https://api.eu.intercom.io."
+docs = "https://developers.intercom.com/"
+tags = ["support", "chat", "customers"]
+headers = { "Intercom-Version" = "2.11" }
+verify = "/me"
+account = "/name"
+[[connector.tool]]
+name = "intercom_conversations"
+description = "List recent conversations."
+get = "/conversations"
+params = ["limit int(15,1,50) =per_page : Max results"]
+pick = "/conversations"
+fields = ["id", "title", "state", "open", "created_at", "updated_at", "source.subject", "source.body", "source.author"]
+[[connector.tool]]
+name = "intercom_get_conversation"
+description = "Read one conversation."
+get = "/conversations/{id}"
+params = ["id! path : Conversation ID"]
+fixed = { display_as = "plaintext" }
+fields = ["id", "title", "state", "source", "conversation_parts"]
+[[connector.tool]]
+name = "intercom_find_contact"
+description = "Find contacts by email address."
+post = "/contacts/search"
+read_only = true
+params = ["email! string =query.value : Email address"]
+fixed = { "query.field" = "email", "query.operator" = "=" }
+pick = "/data"
+fields = ["id", "name", "email", "role", "last_seen_at", "location"]
+
+[[connector]]
+id = "freshdesk"
+name = "Freshdesk"
+category = "Business & CRM"
+description = "Read support tickets, reply to customers and update ticket status."
+accent = "#25c16f"
+base_url = "required"
+base_label = "Freshdesk URL"
+base_example = "https://company.freshdesk.com"
+auth = "basic_token:X"
+token_label = "API key"
+hint = "Copy the key from Freshdesk → Profile settings."
+docs = "https://developers.freshdesk.com/api/"
+tags = ["support", "tickets", "helpdesk"]
+verify = "/api/v2/agents/me"
+account = "/contact/name"
+[[connector.tool]]
+name = "freshdesk_tickets"
+description = "List recently updated tickets. Status: 2 open, 3 pending, 4 resolved, 5 closed."
+get = "/api/v2/tickets"
+params = ["limit int(20,1,50) =per_page : Max results"]
+fixed = { order_by = "updated_at" }
+fields = ["id", "subject", "status", "priority", "requester_id", "due_by", "updated_at"]
+[[connector.tool]]
+name = "freshdesk_get_ticket"
+description = "Read a ticket with its conversation."
+get = "/api/v2/tickets/{id}"
+params = ["id! path : Ticket ID"]
+fixed = { include = "conversations,requester" }
+fields = ["id", "subject", "status", "priority", "description_text", "requester", "conversations", "tags"]
+[[connector.tool]]
+name = "freshdesk_reply"
+description = "Send a reply to the customer."
+post = "/api/v2/tickets/{id}/reply"
+params = ["id! path : Ticket ID", "body! string : Reply, HTML allowed"]
+
+[[connector]]
+id = "front_app"
+name = "Front"
+category = "Business & CRM"
+description = "Search shared inbox conversations and leave internal comments."
+accent = "#a857f1"
+base = "https://api2.frontapp.com"
+auth = "bearer"
+token_label = "API token"
+hint = "Create a token in Front → Settings → Developers → API tokens."
+docs = "https://dev.frontapp.com/reference/introduction"
+tags = ["inbox", "support", "email"]
+verify = "/me"
+account = "/name"
+[[connector.tool]]
+name = "front_search"
+description = "Search conversations. Supports filters such as is:open and from:jane@example.com."
+get = "/conversations/search/{query}"
+params = ["query! path : Search query", "limit int(15,1,50) : Max results"]
+pick = "/_results"
+fields = ["id", "subject", "status", "assignee.email", "recipient.handle", "created_at", "tags"]
+[[connector.tool]]
+name = "front_messages"
+description = "Read messages in a conversation."
+get = "/conversations/{id}/messages"
+params = ["id! path : Conversation ID"]
+pick = "/_results"
+fields = ["id", "is_inbound", "created_at", "author.email", "text"]
+max = 25
+[[connector.tool]]
+name = "front_comment"
+description = "Add an internal comment that customers cannot see."
+post = "/conversations/{id}/comments"
+params = ["id! path : Conversation ID", "body! string : Comment"]
+
+[[connector]]
+id = "brevo"
+name = "Brevo"
+category = "Business & CRM"
+description = "Review contacts and email campaigns in Brevo."
+accent = "#0b996e"
+base = "https://api.brevo.com/v3"
+auth = "header:api-key"
+token_label = "API key"
+token_placeholder = "xkeysib-…"
+hint = "Create a key in Brevo → Settings → SMTP & API."
+docs = "https://developers.brevo.com/"
+tags = ["email", "marketing", "newsletter"]
+verify = "/account"
+account = "/email"
+[[connector.tool]]
+name = "brevo_campaigns"
+description = "List email campaigns with statistics."
+get = "/emailCampaigns"
+params = ["status enum(draft,sent,queued,suspended,archive) : Status", "limit int(10,1,50) : Max results"]
+fixed = { statistics = "globalStats", excludeHtmlContent = "true" }
+pick = "/campaigns"
+fields = ["id", "name", "subject", "status", "sentDate", "statistics"]
+[[connector.tool]]
+name = "brevo_get_contact"
+description = "Get a contact by email address."
+get = "/contacts/{email}"
+params = ["email! path : Email address"]
+
+[[connector]]
+id = "mailerlite"
+name = "MailerLite"
+category = "Business & CRM"
+description = "Review subscribers and campaigns, and add subscribers."
+accent = "#09c269"
+base = "https://connect.mailerlite.com/api"
+auth = "bearer"
+token_label = "API token"
+hint = "Create a token in MailerLite → Integrations → API."
+docs = "https://developers.mailerlite.com/"
+tags = ["email", "marketing", "newsletter"]
+verify = "/subscribers?limit=1"
+[[connector.tool]]
+name = "mailerlite_campaigns"
+description = "List campaigns with open and click statistics."
+get = "/campaigns"
+params = ["status enum(sent,draft,ready) =filter[status] : Status", "limit enum(10,25,50,100) : Page size"]
+pick = "/data"
+fields = ["id", "name", "status", "finished_at", "stats"]
+[[connector.tool]]
+name = "mailerlite_find_subscriber"
+description = "Get a subscriber by email address or ID."
+get = "/subscribers/{email}"
+params = ["email! path : Email address or ID"]
+pick = "/data"
+[[connector.tool]]
+name = "mailerlite_add_subscriber"
+description = "Add or update a subscriber. Only add people who gave consent."
+post = "/subscribers"
+params = ["email! string : Email address", "name string =fields.name : First name"]
+pick = "/data"
+fields = ["id", "email", "status"]
+
+[[connector]]
+id = "kit"
+name = "Kit (ConvertKit)"
+category = "Business & CRM"
+description = "Check subscribers and newsletter broadcasts in Kit."
+accent = "#fb6970"
+base = "https://api.kit.com/v4"
+auth = "header:X-Kit-Api-Key"
+token_label = "V4 API key"
+hint = "Create a V4 key in Kit → Settings → Developer."
+docs = "https://developers.kit.com/"
+tags = ["email", "newsletter", "creators"]
+verify = "/account"
+account = "/account/name"
+[[connector.tool]]
+name = "kit_broadcasts"
+description = "List broadcasts."
+get = "/broadcasts"
+params = ["limit int(10,1,50) =per_page : Max results"]
+pick = "/broadcasts"
+fields = ["id", "subject", "preview_text", "send_at", "public", "created_at"]
+[[connector.tool]]
+name = "kit_growth"
+description = "Get new, cancelled and net subscriber counts."
+get = "/account/growth_stats"
+params = ["starting string : YYYY-MM-DD", "ending string : YYYY-MM-DD"]
+pick = "/stats"
+
+[[connector]]
+id = "buttondown"
+name = "Buttondown"
+category = "Business & CRM"
+description = "Review newsletter emails and subscribers, and prepare drafts."
+accent = "#0069ff"
+base = "https://api.buttondown.com/v1"
+auth = "prefix:Token"
+token_label = "API key"
+hint = "Copy the key from buttondown.com/settings/programming."
+docs = "https://docs.buttondown.com/api-introduction"
+tags = ["newsletter", "email", "writing"]
+verify = "/newsletters"
+account = "/results/0/name"
+[[connector.tool]]
+name = "buttondown_emails"
+description = "List newsletter emails."
+get = "/emails"
+pick = "/results"
+fields = ["id", "subject", "status", "publish_date", "absolute_url", "analytics"]
+max = 15
+[[connector.tool]]
+name = "buttondown_create_draft"
+description = "Create a draft. It is not sent."
+post = "/emails"
+params = ["subject! string : Subject", "body! string : Markdown body"]
+fixed = { status = "draft" }
+fields = ["id", "subject", "status"]
+
+[[connector]]
+id = "postmark"
+name = "Postmark"
+category = "Email"
+description = "Check delivery and bounces, and send transactional email."
+accent = "#ffde00"
+base = "https://api.postmarkapp.com"
+auth = "header:X-Postmark-Server-Token"
+token_label = "Server API token"
+hint = "Copy the token from Postmark → your server → API Tokens."
+docs = "https://postmarkapp.com/developer"
+tags = ["email", "transactional", "delivery"]
+verify = "/server"
+account = "/Name"
+[[connector.tool]]
+name = "postmark_outbound_stats"
+description = "Get sent, bounced and opened totals."
+get = "/stats/outbound"
+params = ["from string =fromdate : YYYY-MM-DD", "to string =todate : YYYY-MM-DD"]
+[[connector.tool]]
+name = "postmark_messages"
+description = "Search sent messages."
+get = "/messages/outbound"
+params = ["recipient string : Recipient address", "subject string : Subject", "limit int(20,1,50) =count : Max results"]
+fixed = { offset = "0" }
+pick = "/Messages"
+fields = ["MessageID", "Subject", "To", "From", "Status", "ReceivedAt"]
+[[connector.tool]]
+name = "postmark_send"
+description = "Send an email from a verified sender."
+post = "/email"
+params = ["from! string =From : Verified sender", "to! string =To : Recipient", "subject! string =Subject : Subject", "text! string =TextBody : Plain-text body"]
+
+[[connector]]
+id = "shopify_admin"
+name = "Shopify Admin"
+category = "Business & CRM"
+description = "Review orders, products and customers of your Shopify store."
+accent = "#95bf47"
+base_url = "required"
+base_label = "Store URL"
+base_example = "https://my-store.myshopify.com"
+auth = "header:X-Shopify-Access-Token"
+token_label = "Admin API access token"
+token_placeholder = "shpat_…"
+hint = "Create a custom app in Shopify admin → Settings → Apps → Develop apps, with read access to orders, products and customers."
+docs = "https://shopify.dev/docs/api/admin-rest"
+tags = ["ecommerce", "orders", "store"]
+verify = "/admin/api/2026-01/shop.json"
+account = "/shop/name"
+[[connector.tool]]
+name = "shopify_orders"
+description = "List recent orders."
+get = "/admin/api/2026-01/orders.json"
+params = ["status enum(open,closed,cancelled,any) : Status", "since string =created_at_min : ISO 8601", "limit int(20,1,50) : Max results"]
+pick = "/orders"
+fields = ["id", "name", "created_at", "financial_status", "fulfillment_status", "total_price", "currency", "line_items"]
+[[connector.tool]]
+name = "shopify_products"
+description = "List products with stock and prices."
+get = "/admin/api/2026-01/products.json"
+params = ["title string : Exact title", "limit int(20,1,50) : Max results"]
+pick = "/products"
+fields = ["id", "title", "status", "vendor", "product_type", "variants"]
+
+[[connector]]
+id = "woocommerce"
+name = "WooCommerce"
+category = "Business & CRM"
+description = "Review orders, products and sales of a WooCommerce store."
+accent = "#7f54b3"
+base_url = "required"
+base_label = "Store URL"
+base_example = "https://shop.example.com"
+auth = "basic"
+username_label = "Consumer key"
+username_placeholder = "ck_…"
+token_label = "Consumer secret"
+token_placeholder = "cs_…"
+hint = "Create keys in WooCommerce → Settings → Advanced → REST API. The store must use HTTPS."
+docs = "https://woocommerce.github.io/woocommerce-rest-api-docs/"
+tags = ["ecommerce", "orders", "wordpress"]
+verify = "/wp-json/wc/v3/orders?per_page=1&_fields=id"
+[[connector.tool]]
+name = "woo_orders"
+description = "List recent orders."
+get = "/wp-json/wc/v3/orders"
+params = ["status enum(any,pending,processing,on-hold,completed,cancelled,refunded,failed) : Status", "after string : ISO 8601", "limit int(20,1,50) =per_page : Max results"]
+fields = ["id", "status", "total", "currency", "date_created", "billing.first_name", "billing.last_name", "line_items"]
+[[connector.tool]]
+name = "woo_products"
+description = "Search products."
+get = "/wp-json/wc/v3/products"
+params = ["query string =search : Search text", "stock enum(instock,outofstock,onbackorder) =stock_status : Stock", "limit int(20,1,50) =per_page : Max results"]
+fields = ["id", "name", "status", "price", "stock_status", "stock_quantity", "permalink"]
+[[connector.tool]]
+name = "woo_update_order_status"
+description = "Change an order's status. The customer may be emailed."
+put = "/wp-json/wc/v3/orders/{id}"
+params = ["id! path : Order ID", "status! enum(pending,processing,on-hold,completed,cancelled) : New status"]
+fields = ["id", "status"]
+
+[[connector]]
+id = "wordpress"
+name = "WordPress"
+category = "Business & CRM"
+description = "Search posts and prepare drafts on a WordPress site."
+accent = "#21759b"
+base_url = "required"
+base_label = "Site URL"
+base_example = "https://blog.example.com"
+auth = "basic"
+username_label = "WordPress username"
+username_placeholder = "admin"
+token_label = "Application password"
+token_placeholder = "xxxx xxxx xxxx xxxx xxxx xxxx"
+hint = "Create an application password in WordPress → Users → Profile. The site must use HTTPS."
+docs = "https://developer.wordpress.org/rest-api/"
+tags = ["blog", "cms", "website"]
+verify = "/wp-json/wp/v2/users/me"
+account = "/name"
+[[connector.tool]]
+name = "wordpress_posts"
+description = "Search posts, including drafts."
+get = "/wp-json/wp/v2/posts"
+params = ["query string =search : Search text", "status enum(publish,draft,pending,private,future) : Status, defaults to publish", "limit int(10,1,50) =per_page : Max results"]
+fields = ["id", "status", "date", "link", "title.rendered", "excerpt.rendered"]
+[[connector.tool]]
+name = "wordpress_get_post"
+description = "Read one post."
+get = "/wp-json/wp/v2/posts/{id}"
+params = ["id! path : Post ID"]
+fields = ["id", "status", "date", "link", "title.rendered", "content.rendered"]
+[[connector.tool]]
+name = "wordpress_create_draft"
+description = "Create a draft post. It is not published."
+post = "/wp-json/wp/v2/posts"
+params = ["title! string : Title", "content! string : HTML content", "excerpt string : Excerpt"]
+fixed = { status = "draft" }
+fields = ["id", "status", "link"]
+
+[[connector]]
+id = "webflow"
+name = "Webflow"
+category = "Business & CRM"
+description = "Browse Webflow sites, CMS collections and items."
+accent = "#146ef5"
+base = "https://api.webflow.com/v2"
+auth = "bearer"
+token_label = "Site or workspace token"
+hint = "Create a token in Webflow → Site settings → Apps & integrations → API access."
+docs = "https://developers.webflow.com/data/reference"
+tags = ["website", "cms", "design"]
+verify = "/sites"
+account = "/sites/0/displayName"
+[[connector.tool]]
+name = "webflow_sites"
+description = "List sites."
+get = "/sites"
+pick = "/sites"
+fields = ["id", "displayName", "shortName", "lastPublished", "previewUrl"]
+[[connector.tool]]
+name = "webflow_collections"
+description = "List CMS collections of a site."
+get = "/sites/{site_id}/collections"
+params = ["site_id! path : Site ID"]
+pick = "/collections"
+fields = ["id", "displayName", "slug"]
+[[connector.tool]]
+name = "webflow_items"
+description = "List items of a CMS collection."
+get = "/collections/{collection_id}/items"
+params = ["collection_id! path : Collection ID", "limit int(20,1,100) : Max results"]
+pick = "/items"
+fields = ["id", "isDraft", "lastUpdated", "fieldData"]
+
+[[connector]]
+id = "lemonsqueezy"
+name = "Lemon Squeezy"
+category = "Business & CRM"
+description = "Review orders, subscriptions and store revenue."
+accent = "#7047eb"
+base = "https://api.lemonsqueezy.com/v1"
+auth = "bearer"
+token_label = "API key"
+hint = "Create a key in Lemon Squeezy → Settings → API."
+docs = "https://docs.lemonsqueezy.com/api"
+tags = ["payments", "subscriptions", "sales"]
+headers = { Accept = "application/vnd.api+json" }
+verify = "/users/me"
+account = "/data/attributes/name"
+[[connector.tool]]
+name = "lemonsqueezy_stores"
+description = "List stores with sales and revenue totals. Revenue is in cents."
+get = "/stores"
+pick = "/data"
+fields = ["id", "attributes.name", "attributes.currency", "attributes.total_sales", "attributes.total_revenue", "attributes.thirty_day_sales", "attributes.thirty_day_revenue"]
+[[connector.tool]]
+name = "lemonsqueezy_orders"
+description = "List recent orders."
+get = "/orders"
+params = ["limit int(20,1,50) =page[size] : Max results"]
+pick = "/data"
+fields = ["id", "attributes.user_name", "attributes.status", "attributes.total_formatted", "attributes.created_at", "attributes.first_order_item.product_name"]
+[[connector.tool]]
+name = "lemonsqueezy_subscriptions"
+description = "List subscriptions."
+get = "/subscriptions"
+params = ["status enum(active,on_trial,past_due,unpaid,cancelled,expired) =filter[status] : Status", "limit int(20,1,50) =page[size] : Max results"]
+pick = "/data"
+fields = ["id", "attributes.user_name", "attributes.product_name", "attributes.status", "attributes.renews_at", "attributes.ends_at"]
+
+[[connector]]
+id = "paddle"
+name = "Paddle Billing"
+category = "Business & CRM"
+description = "Review Paddle transactions, subscriptions and customers."
+accent = "#ffdd35"
+base = "https://api.paddle.com"
+base_url = "optional"
+base_label = "API URL (optional)"
+base_example = "https://sandbox-api.paddle.com"
+auth = "bearer"
+token_label = "API key"
+hint = "Create a key in Paddle → Developer tools → Authentication. Sandbox accounts use https://sandbox-api.paddle.com."
+docs = "https://developer.paddle.com/api-reference/overview"
+tags = ["payments", "subscriptions", "sales"]
+verify = "/event-types"
+[[connector.tool]]
+name = "paddle_transactions"
+description = "List recent transactions."
+get = "/transactions"
+params = ["status string : e.g. completed", "limit int(20,1,50) =per_page : Max results"]
+pick = "/data"
+fields = ["id", "status", "customer_id", "currency_code", "created_at", "details.totals.total"]
+[[connector.tool]]
+name = "paddle_subscriptions"
+description = "List subscriptions."
+get = "/subscriptions"
+params = ["status enum(active,canceled,past_due,paused,trialing) : Status", "limit int(20,1,50) =per_page : Max results"]
+pick = "/data"
+fields = ["id", "status", "customer_id", "next_billed_at", "currency_code", "items"]
+
+[[connector]]
+id = "gumroad"
+name = "Gumroad"
+category = "Business & CRM"
+description = "Check products and sales on Gumroad."
+accent = "#ff90e8"
+base = "https://api.gumroad.com/v2"
+auth = "bearer"
+token_label = "Access token"
+hint = "Create an application in Gumroad → Settings → Advanced and generate an access token."
+docs = "https://gumroad.com/api"
+tags = ["sales", "creators", "products"]
+verify = "/user"
+account = "/user/name"
+[[connector.tool]]
+name = "gumroad_products"
+description = "List products."
+get = "/products"
+pick = "/products"
+fields = ["id", "name", "formatted_price", "sales_count", "sales_usd_cents", "published", "short_url"]
+[[connector.tool]]
+name = "gumroad_sales"
+description = "List sales."
+get = "/sales"
+params = ["after string : YYYY-MM-DD", "before string : YYYY-MM-DD"]
+pick = "/sales"
+fields = ["id", "product_name", "formatted_total_price", "created_at", "refunded"]
+
+[[connector]]
+id = "plausible"
+name = "Plausible Analytics"
+category = "Business & CRM"
+description = "Query privacy-friendly website statistics."
+accent = "#5850ec"
+base = "https://plausible.io/api"
+base_url = "optional"
+base_label = "Plausible API URL (optional)"
+base_example = "https://plausible.example.com/api"
+auth = "bearer"
+token_label = "Stats API key"
+hint = "Create a Stats API key in Plausible → Account settings → API keys. The key is checked on the first query."
+docs = "https://plausible.io/docs/stats-api"
+tags = ["analytics", "website", "traffic"]
+[[connector.tool]]
+name = "plausible_query"
+description = "Query website statistics."
+post = "/v2/query"
+read_only = true
+params = ["site_id! string : Site domain", "metrics! list : e.g. visitors, pageviews, bounce_rate, visit_duration", "date_range! string : e.g. day, 7d, 30d, month, 12mo", "dimensions list : e.g. event:page, visit:source, visit:country, time:day"]
+fields = ["results", "query.date_range"]

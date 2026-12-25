@@ -1,0 +1,629 @@
+# Music, film, games, news, markets and messaging.
+
+[[connector]]
+id = "tvmaze"
+name = "TVmaze"
+category = "Social & Media"
+description = "Find TV shows, episode lists and air dates."
+accent = "#3c948b"
+base = "https://api.tvmaze.com"
+docs = "https://www.tvmaze.com/api"
+tags = ["tv", "series", "episodes"]
+[[connector.tool]]
+name = "tvmaze_search"
+description = "Search TV shows."
+get = "/search/shows"
+params = ["query! string =q : Show name"]
+fields = ["show.id", "show.name", "show.premiered", "show.status", "show.genres", "show.network.name", "show.webChannel.name", "show.rating.average", "show.summary"]
+max = 8
+[[connector.tool]]
+name = "tvmaze_episodes"
+description = "List all episodes of a show with air dates."
+get = "/shows/{show_id}/episodes"
+params = ["show_id! path : Show ID"]
+fields = ["season", "number", "name", "airdate", "rating.average"]
+[[connector.tool]]
+name = "tvmaze_next_episode"
+description = "Get a show's next scheduled episode."
+get = "/shows/{show_id}"
+params = ["show_id! path : Show ID"]
+fixed = { embed = "nextepisode" }
+fields = ["name", "status", "_embedded.nextepisode"]
+
+[[connector]]
+id = "anilist"
+name = "AniList"
+category = "Social & Media"
+description = "Search anime and manga with scores and synopses."
+accent = "#02a9ff"
+base = "https://graphql.anilist.co"
+docs = "https://docs.anilist.co/"
+tags = ["anime", "manga"]
+[[connector.tool]]
+name = "anime_search"
+description = "Search anime by title, best match first."
+post = "/"
+read_only = true
+params = ["query! string =variables.search : Title", "limit int(6,1,20) =variables.limit : Max results"]
+pick = "/data/Page/media"
+[connector.tool.fixed]
+query = "query ($search: String, $limit: Int) { Page(perPage: $limit) { media(search: $search, type: ANIME, isAdult: false, sort: SEARCH_MATCH) { title { romaji english } format status episodes nextAiringEpisode { airingAt episode } averageScore startDate { year } genres description(asHtml: false) siteUrl } } }"
+[[connector.tool]]
+name = "manga_search"
+description = "Search manga by title, best match first."
+post = "/"
+read_only = true
+params = ["query! string =variables.search : Title", "limit int(6,1,20) =variables.limit : Max results"]
+pick = "/data/Page/media"
+[connector.tool.fixed]
+query = "query ($search: String, $limit: Int) { Page(perPage: $limit) { media(search: $search, type: MANGA, isAdult: false, sort: SEARCH_MATCH) { title { romaji english } format status chapters volumes averageScore startDate { year } genres description(asHtml: false) siteUrl } } }"
+
+[[connector]]
+id = "musicbrainz"
+name = "MusicBrainz"
+category = "Social & Media"
+description = "Look up artists, albums and recordings in the open music encyclopedia."
+accent = "#ba478f"
+base = "https://musicbrainz.org/ws/2"
+docs = "https://musicbrainz.org/doc/MusicBrainz_API"
+tags = ["music", "artists", "albums"]
+[[connector.tool]]
+name = "musicbrainz_artists"
+description = "Search artists."
+get = "/artist"
+params = ["query! string : Artist name", "limit int(5,1,20) : Max results"]
+fixed = { fmt = "json" }
+pick = "/artists"
+fields = ["id", "name", "type", "country", "life-span", "disambiguation", "tags"]
+[[connector.tool]]
+name = "musicbrainz_albums"
+description = "Search albums and singles. Supports queries such as artist:Radiohead AND primarytype:album."
+get = "/release-group"
+params = ["query! string : Query", "limit int(10,1,30) : Max results"]
+fixed = { fmt = "json" }
+pick = "/release-groups"
+fields = ["id", "title", "primary-type", "first-release-date", "artist-credit"]
+
+[[connector]]
+id = "itunes"
+name = "Apple Media Search"
+category = "Social & Media"
+description = "Search podcasts, songs, films, books and apps in Apple's stores."
+accent = "#ea4cc0"
+base = "https://itunes.apple.com"
+docs = "https://performance-partners.apple.com/search-api"
+tags = ["podcasts", "music", "apps", "books"]
+[[connector.tool]]
+name = "itunes_search"
+description = "Search Apple's catalog."
+get = "/search"
+params = ["query! string =term : Search text", "type enum(podcast,music,movie,ebook,audiobook,software,tvShow) =media : Media type", "country string : Store country, e.g. CZ", "limit int(8,1,25) : Max results"]
+pick = "/results"
+fields = ["trackName", "collectionName", "artistName", "kind", "releaseDate", "primaryGenreName", "feedUrl", "trackViewUrl", "collectionViewUrl", "formattedPrice"]
+
+[[connector]]
+id = "deezer"
+name = "Deezer"
+category = "Social & Media"
+description = "Search tracks, artists and albums and see the current charts."
+accent = "#a238ff"
+base = "https://api.deezer.com"
+docs = "https://developers.deezer.com/api"
+tags = ["music", "charts", "albums"]
+[[connector.tool]]
+name = "deezer_search"
+description = "Search tracks."
+get = "/search"
+params = ["query! string =q : Search text", "limit int(10,1,25) : Max results"]
+pick = "/data"
+fields = ["title", "artist.name", "album.title", "duration", "link", "preview"]
+[[connector.tool]]
+name = "deezer_chart"
+description = "List the most popular tracks right now."
+get = "/chart/0/tracks"
+params = ["limit int(15,1,50) : Max results"]
+pick = "/data"
+fields = ["position", "title", "artist.name", "album.title", "link"]
+
+[[connector]]
+id = "lichess"
+name = "Lichess"
+category = "Social & Media"
+description = "Look up chess players, ratings and the daily puzzle."
+accent = "#6b6b6b"
+base = "https://lichess.org/api"
+docs = "https://lichess.org/api"
+tags = ["chess", "games", "puzzles"]
+[[connector.tool]]
+name = "lichess_player"
+description = "Get a player's profile and ratings."
+get = "/user/{username}"
+params = ["username! path : Username"]
+fields = ["username", "title", "perfs", "count", "createdAt", "seenAt", "url"]
+[[connector.tool]]
+name = "lichess_daily_puzzle"
+description = "Get today's puzzle."
+get = "/puzzle/daily"
+
+[[connector]]
+id = "pokeapi"
+name = "PokéAPI"
+category = "Social & Media"
+description = "Pokémon stats, abilities and types."
+accent = "#ef5350"
+base = "https://pokeapi.co/api/v2"
+docs = "https://pokeapi.co/docs/v2"
+tags = ["pokemon", "games"]
+[[connector.tool]]
+name = "pokemon_get"
+description = "Get a Pokémon by English name or number."
+get = "/pokemon/{name}"
+params = ["name! path : Lowercase name or number"]
+fields = ["id", "name", "height", "weight", "types", "abilities", "stats"]
+
+[[connector]]
+id = "lastfm"
+name = "Last.fm"
+category = "Social & Media"
+description = "See what you have been listening to and find similar artists."
+accent = "#d51007"
+base = "https://ws.audioscrobbler.com/2.0"
+auth = "query:api_key"
+token_label = "API key"
+hint = "Create a free API account at last.fm/api/account/create."
+docs = "https://www.last.fm/api"
+tags = ["music", "scrobbles", "listening"]
+verify = "/?method=chart.gettopartists&limit=1&format=json"
+[[connector.tool]]
+name = "lastfm_recent_tracks"
+description = "List a user's recently played tracks."
+get = "/"
+params = ["user! string : Last.fm username", "limit int(15,1,50) : Max results"]
+fixed = { method = "user.getrecenttracks", format = "json" }
+pick = "/recenttracks/track"
+fields = ["name", "artist.#text", "album.#text", "date.#text", "url"]
+[[connector.tool]]
+name = "lastfm_top_artists"
+description = "List a user's top artists."
+get = "/"
+params = ["user! string : Last.fm username", "period enum(7day,1month,3month,6month,12month,overall) : Period", "limit int(15,1,50) : Max results"]
+fixed = { method = "user.gettopartists", format = "json" }
+pick = "/topartists/artist"
+fields = ["name", "playcount", "url"]
+[[connector.tool]]
+name = "lastfm_similar_artists"
+description = "Find similar artists."
+get = "/"
+params = ["artist! string : Artist name", "limit int(12,1,50) : Max results"]
+fixed = { method = "artist.getsimilar", format = "json", autocorrect = "1" }
+pick = "/similarartists/artist"
+fields = ["name", "match", "url"]
+
+[[connector]]
+id = "discogs"
+name = "Discogs"
+category = "Social & Media"
+description = "Search releases, vinyl pressings and market values."
+accent = "#333333"
+base = "https://api.discogs.com"
+auth = "prefix:Discogs token="
+token_label = "Personal access token"
+hint = "Generate a token in Discogs → Settings → Developers."
+docs = "https://www.discogs.com/developers"
+tags = ["music", "vinyl", "records"]
+verify = "/oauth/identity"
+account = "/username"
+[[connector.tool]]
+name = "discogs_search"
+description = "Search the Discogs database."
+get = "/database/search"
+params = ["query! string =q : Search text", "type enum(release,master,artist,label) : Type", "limit int(12,1,50) =per_page : Max results"]
+pick = "/results"
+fields = ["id", "type", "title", "year", "country", "format", "label", "uri"]
+[[connector.tool]]
+name = "discogs_release"
+description = "Get a release with its track list and lowest price."
+get = "/releases/{id}"
+params = ["id! path : Release ID"]
+fields = ["title", "artists_sort", "year", "country", "formats", "tracklist", "lowest_price", "num_for_sale", "uri"]
+
+[[connector]]
+id = "genius"
+name = "Genius"
+category = "Social & Media"
+description = "Find songs and their release details on Genius. Lyrics are not included."
+accent = "#ffff64"
+base = "https://api.genius.com"
+auth = "bearer"
+token_label = "Client access token"
+hint = "Create an API client at genius.com/api-clients and generate an access token."
+docs = "https://docs.genius.com/"
+tags = ["music", "songs", "artists"]
+verify = "/search?q=test"
+[[connector.tool]]
+name = "genius_search"
+description = "Search songs."
+get = "/search"
+params = ["query! string =q : Song or artist"]
+pick = "/response/hits"
+fields = ["result.id", "result.full_title", "result.url", "result.release_date_for_display"]
+
+[[connector]]
+id = "omdb"
+name = "OMDb"
+category = "Social & Media"
+description = "Movie and series details with IMDb and Rotten Tomatoes ratings."
+accent = "#f5c518"
+base = "https://www.omdbapi.com"
+auth = "query:apikey"
+token_label = "API key"
+hint = "Request a free key at omdbapi.com/apikey.aspx."
+docs = "https://www.omdbapi.com/"
+tags = ["movies", "imdb", "ratings"]
+verify = "/?i=tt0133093"
+[[connector.tool]]
+name = "omdb_title"
+description = "Get a movie or series by title, with ratings."
+get = "/"
+params = ["title! string =t : Title", "year string =y : Release year", "type enum(movie,series,episode) : Type"]
+[[connector.tool]]
+name = "omdb_search"
+description = "Search movies and series."
+get = "/"
+params = ["query! string =s : Search text", "type enum(movie,series,episode) : Type"]
+pick = "/Search"
+
+[[connector]]
+id = "unsplash"
+name = "Unsplash"
+category = "Social & Media"
+description = "Find freely usable, high-quality photos."
+accent = "#111111"
+base = "https://api.unsplash.com"
+auth = "prefix:Client-ID"
+token_label = "Access key"
+hint = "Create an application at unsplash.com/oauth/applications and copy its access key."
+docs = "https://unsplash.com/documentation"
+tags = ["photos", "images", "stock"]
+verify = "/photos?per_page=1"
+[[connector.tool]]
+name = "unsplash_search"
+description = "Search photos. Credit the photographer when using one."
+get = "/search/photos"
+params = ["query! string : Search text", "orientation enum(landscape,portrait,squarish) : Orientation", "limit int(8,1,30) =per_page : Max results"]
+pick = "/results"
+fields = ["id", "alt_description", "urls.regular", "links.html", "user.name", "user.links.html"]
+
+[[connector]]
+id = "pexels"
+name = "Pexels"
+category = "Social & Media"
+description = "Search free stock photos and videos."
+accent = "#05a081"
+base = "https://api.pexels.com"
+auth = "header:Authorization"
+token_label = "API key"
+hint = "Request a free key at pexels.com/api."
+docs = "https://www.pexels.com/api/documentation/"
+tags = ["photos", "videos", "stock"]
+verify = "/v1/curated?per_page=1"
+[[connector.tool]]
+name = "pexels_photos"
+description = "Search photos."
+get = "/v1/search"
+params = ["query! string : Search text", "limit int(8,1,30) =per_page : Max results", "locale string : e.g. cs-CZ"]
+pick = "/photos"
+fields = ["id", "alt", "url", "photographer", "src.large"]
+[[connector.tool]]
+name = "pexels_videos"
+description = "Search videos."
+get = "/videos/search"
+params = ["query! string : Search text", "limit int(5,1,20) =per_page : Max results"]
+pick = "/videos"
+fields = ["id", "url", "duration", "user.name", "image"]
+
+[[connector]]
+id = "giphy"
+name = "GIPHY"
+category = "Social & Media"
+description = "Find a GIF for any occasion."
+accent = "#9933ff"
+base = "https://api.giphy.com/v1"
+auth = "query:api_key"
+token_label = "API key"
+hint = "Create an app at developers.giphy.com and copy its key."
+docs = "https://developers.giphy.com/docs/api/"
+tags = ["gif", "fun", "images"]
+verify = "/gifs/trending?limit=1"
+[[connector.tool]]
+name = "giphy_search"
+description = "Search GIFs."
+get = "/gifs/search"
+params = ["query! string =q : Search text", "limit int(6,1,25) : Max results", "lang string : Language code"]
+fixed = { rating = "pg-13" }
+pick = "/data"
+fields = ["title", "url", "images.original.url"]
+
+[[connector]]
+id = "newsapi"
+name = "NewsAPI"
+category = "Knowledge"
+description = "Search headlines and articles from thousands of news sources."
+accent = "#1a73e8"
+base = "https://newsapi.org/v2"
+auth = "header:X-Api-Key"
+token_label = "API key"
+hint = "Create a free key at newsapi.org. Free keys see articles with a 24-hour delay."
+docs = "https://newsapi.org/docs"
+tags = ["news", "headlines", "articles"]
+verify = "/top-headlines?country=us&pageSize=1"
+[[connector.tool]]
+name = "newsapi_search"
+description = "Search news articles."
+get = "/everything"
+params = ["query! string =q : Query", "language string : e.g. en, de", "from string : YYYY-MM-DD", "sort enum(publishedAt,relevancy,popularity) =sortBy : Order", "limit int(10,1,50) =pageSize : Max results"]
+pick = "/articles"
+fields = ["title", "source.name", "publishedAt", "description", "url"]
+[[connector.tool]]
+name = "newsapi_headlines"
+description = "Get top headlines."
+get = "/top-headlines"
+params = ["country string : Two-letter code, defaults to us", "category enum(business,entertainment,general,health,science,sports,technology) : Topic", "limit int(10,1,50) =pageSize : Max results"]
+pick = "/articles"
+fields = ["title", "source.name", "publishedAt", "description", "url"]
+
+[[connector]]
+id = "guardian"
+name = "The Guardian"
+category = "Knowledge"
+description = "Search Guardian journalism since 1999."
+accent = "#052962"
+base = "https://content.guardianapis.com"
+auth = "query:api-key"
+token_label = "API key"
+hint = "Register for a free developer key at open-platform.theguardian.com. The key 'test' works for a quick try."
+docs = "https://open-platform.theguardian.com/documentation/"
+tags = ["news", "articles", "journalism"]
+verify = "/search?page-size=1"
+[[connector.tool]]
+name = "guardian_search"
+description = "Search Guardian articles."
+get = "/search"
+params = ["query! string =q : Search text", "section string : e.g. technology", "from string =from-date : YYYY-MM-DD", "limit int(10,1,30) =page-size : Max results"]
+fixed = { "show-fields" = "trailText,byline", "order-by" = "newest" }
+pick = "/response/results"
+fields = ["webTitle", "webPublicationDate", "sectionName", "webUrl", "fields.trailText", "fields.byline"]
+
+[[connector]]
+id = "finnhub"
+name = "Finnhub"
+category = "Finance & Data"
+description = "Stock quotes, company profiles and market news."
+accent = "#1db954"
+base = "https://finnhub.io/api/v1"
+auth = "header:X-Finnhub-Token"
+token_label = "API key"
+hint = "Create a free key at finnhub.io/dashboard."
+docs = "https://finnhub.io/docs/api"
+tags = ["stocks", "markets", "news"]
+verify = "/quote?symbol=AAPL"
+[[connector.tool]]
+name = "finnhub_quote"
+description = "Get a stock quote: c current, d change, dp percent change, h high, l low, pc previous close."
+get = "/quote"
+params = ["symbol! string : Ticker, e.g. AAPL"]
+[[connector.tool]]
+name = "finnhub_search"
+description = "Find ticker symbols."
+get = "/search"
+params = ["query! string =q : Company name or ticker"]
+pick = "/result"
+max = 10
+[[connector.tool]]
+name = "finnhub_profile"
+description = "Get a company profile."
+get = "/stock/profile2"
+params = ["symbol! string : Ticker"]
+[[connector.tool]]
+name = "finnhub_company_news"
+description = "Get news about a company."
+get = "/company-news"
+params = ["symbol! string : Ticker", "from! string : YYYY-MM-DD", "to! string : YYYY-MM-DD"]
+fields = ["datetime", "headline", "summary", "source", "url"]
+max = 12
+
+[[connector]]
+id = "alpha_vantage"
+name = "Alpha Vantage"
+category = "Finance & Data"
+description = "Daily stock prices, company fundamentals and market sentiment."
+accent = "#20b27c"
+base = "https://www.alphavantage.co"
+auth = "query:apikey"
+token_label = "API key"
+hint = "Claim a free key at alphavantage.co/support. The free plan allows 25 requests a day. The key is checked on the first query."
+docs = "https://www.alphavantage.co/documentation/"
+tags = ["stocks", "markets", "fundamentals"]
+[[connector.tool]]
+name = "alphavantage_quote"
+description = "Get the latest price of a stock."
+get = "/query"
+params = ["symbol! string : Ticker"]
+fixed = { function = "GLOBAL_QUOTE" }
+[[connector.tool]]
+name = "alphavantage_overview"
+description = "Get company fundamentals."
+get = "/query"
+params = ["symbol! string : Ticker"]
+fixed = { function = "OVERVIEW" }
+
+[[connector]]
+id = "fred"
+name = "FRED Economic Data"
+category = "Finance & Data"
+description = "US and international economic time series from the St. Louis Fed."
+accent = "#2b4c7e"
+base = "https://api.stlouisfed.org/fred"
+auth = "query:api_key"
+token_label = "API key"
+hint = "Request a free key at fredaccount.stlouisfed.org/apikeys."
+docs = "https://fred.stlouisfed.org/docs/api/fred/"
+tags = ["economy", "statistics", "inflation"]
+verify = "/category?category_id=125&file_type=json"
+[[connector.tool]]
+name = "fred_search_series"
+description = "Search economic data series."
+get = "/series/search"
+params = ["query! string =search_text : Search text", "limit int(10,1,50) : Max results"]
+fixed = { file_type = "json" }
+pick = "/seriess"
+fields = ["id", "title", "units", "frequency", "observation_end", "popularity"]
+[[connector.tool]]
+name = "fred_observations"
+description = "Get the latest values of a series."
+get = "/series/observations"
+params = ["series_id! string : e.g. CPIAUCSL, UNRATE, DGS10", "from string =observation_start : YYYY-MM-DD", "limit int(24,1,200) : Max values"]
+fixed = { file_type = "json", sort_order = "desc" }
+pick = "/observations"
+fields = ["date", "value"]
+
+[[connector]]
+id = "kraken"
+name = "Kraken Markets"
+category = "Finance & Data"
+description = "Live cryptocurrency prices from the Kraken exchange."
+accent = "#7132f5"
+base = "https://api.kraken.com/0/public"
+docs = "https://docs.kraken.com/api/"
+tags = ["crypto", "bitcoin", "prices"]
+[[connector.tool]]
+name = "kraken_ticker"
+description = "Get live ticker data for a pair. c is the last trade, h and l the high and low, v the volume."
+get = "/Ticker"
+params = ["pair! string : e.g. XBTEUR, ETHUSD"]
+pick = "/result"
+
+[[connector]]
+id = "openweather"
+name = "OpenWeather"
+category = "Finance & Data"
+description = "Current weather and 5-day forecast for any city."
+accent = "#eb6e4b"
+base = "https://api.openweathermap.org/data/2.5"
+auth = "query:appid"
+token_label = "API key"
+hint = "Create a free key at home.openweathermap.org/api_keys. New keys may take up to two hours to activate."
+docs = "https://openweathermap.org/api"
+tags = ["weather", "forecast"]
+verify = "/weather?q=Prague"
+[[connector.tool]]
+name = "openweather_current"
+description = "Get the current weather in a city."
+get = "/weather"
+params = ["city! string =q : City, optionally with country, e.g. Brno,CZ", "lang string : e.g. cz, en"]
+fixed = { units = "metric" }
+fields = ["name", "weather", "main", "wind", "clouds", "visibility", "sys"]
+[[connector.tool]]
+name = "openweather_forecast"
+description = "Get the forecast in 3-hour steps."
+get = "/forecast"
+params = ["city! string =q : City, optionally with country", "steps int(16,1,40) =cnt : Number of 3-hour steps", "lang string : e.g. cz, en"]
+fixed = { units = "metric" }
+pick = "/list"
+fields = ["dt_txt", "main.temp", "main.feels_like", "weather", "pop", "wind.speed"]
+
+[[connector]]
+id = "webex"
+name = "Webex"
+category = "Communication"
+description = "Read Webex spaces and send messages."
+accent = "#07c1e4"
+base = "https://webexapis.com/v1"
+auth = "bearer"
+token_label = "Bot access token"
+hint = "Create a bot at developer.webex.com/my-apps and copy its token."
+docs = "https://developer.webex.com/docs"
+tags = ["chat", "meetings", "messages"]
+verify = "/people/me"
+account = "/displayName"
+[[connector.tool]]
+name = "webex_rooms"
+description = "List spaces, most recently active first."
+get = "/rooms"
+params = ["limit int(30,1,100) =max : Max results"]
+fixed = { sortBy = "lastactivity" }
+pick = "/items"
+fields = ["id", "title", "type", "lastActivity"]
+[[connector.tool]]
+name = "webex_send"
+description = "Send a message to a space or a person."
+post = "/messages"
+params = ["room_id string =roomId : Space ID", "email string =toPersonEmail : Recipient email, instead of a space", "markdown! string : Message"]
+fields = ["id", "created"]
+
+[[connector]]
+id = "matrix"
+name = "Matrix / Element"
+category = "Communication"
+description = "Read rooms and send messages on any Matrix homeserver. Encrypted rooms are not readable."
+accent = "#0dbd8b"
+base = "https://matrix.org"
+base_url = "optional"
+base_label = "Homeserver URL"
+base_example = "https://matrix.example.com"
+auth = "bearer"
+token_label = "Access token"
+hint = "Copy the token from Element → Settings → Help & About → Advanced."
+docs = "https://spec.matrix.org/latest/client-server-api/"
+tags = ["chat", "element", "messages"]
+verify = "/_matrix/client/v3/account/whoami"
+account = "/user_id"
+[[connector.tool]]
+name = "matrix_joined_rooms"
+description = "List the IDs of joined rooms."
+get = "/_matrix/client/v3/joined_rooms"
+pick = "/joined_rooms"
+[[connector.tool]]
+name = "matrix_room_name"
+description = "Get a room's name."
+get = "/_matrix/client/v3/rooms/{room_id}/state/m.room.name"
+params = ["room_id! path : Room ID"]
+[[connector.tool]]
+name = "matrix_messages"
+description = "Read recent messages in a room, newest first."
+get = "/_matrix/client/v3/rooms/{room_id}/messages"
+params = ["room_id! path : Room ID", "limit int(20,1,50) : Max results"]
+fixed = { dir = "b" }
+pick = "/chunk"
+fields = ["type", "sender", "origin_server_ts", "content.body"]
+[[connector.tool]]
+name = "matrix_send"
+description = "Send a text message to a room."
+put = "/_matrix/client/v3/rooms/{room_id}/send/m.room.message/{txn}"
+params = ["room_id! path : Room ID", "body! string : Message"]
+fixed = { msgtype = "m.text" }
+
+[[connector]]
+id = "line"
+name = "LINE Official Account"
+category = "Communication"
+description = "Send messages from a LINE Official Account and check its quota."
+accent = "#06c755"
+base = "https://api.line.me/v2/bot"
+auth = "bearer"
+token_label = "Channel access token"
+hint = "Issue a long-lived token in LINE Developers → your Messaging API channel."
+docs = "https://developers.line.biz/en/reference/messaging-api/"
+tags = ["chat", "messages"]
+verify = "/info"
+account = "/displayName"
+[[connector.tool]]
+name = "line_quota"
+description = "Get the monthly message quota."
+get = "/message/quota"
+[[connector.tool]]
+name = "line_push"
+description = "Send a text message to a user, group or room."
+post = "/message/push"
+params = ["to! string : User, group or room ID", "text! string =messages.0.text : Message"]
+fixed = { "messages.0.type" = "text" }
