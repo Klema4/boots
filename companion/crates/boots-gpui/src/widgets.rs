@@ -15,7 +15,7 @@ use gpui::{
     transparent_black,
 };
 
-use crate::avatars::{Avatar, AvatarMotion, BOT_COLOR_SWATCHES, BlobShape};
+use crate::avatars::{Avatar, AvatarMotion, BlobShape, Face, color_swatches};
 use crate::connectors_ui::ToolActivity;
 use crate::icons;
 use crate::line_input::LineInput;
@@ -2897,7 +2897,12 @@ pub fn avatar_picker_panel(
     let preview_color =
         theme::parse_hex_color(selected_color_hex).unwrap_or_else(theme::accent_primary);
 
-    let shape_row = |shapes: &[BlobShape]| {
+    let shapes: Vec<_> = BlobShape::all()
+        .map(|shape| shape.with_face(selected_shape.face))
+        .collect();
+    let faces = Face::ALL.map(|face| selected_shape.with_face(face));
+    let colors: Vec<_> = color_swatches().collect();
+    let shape_row = |group: &'static str, shapes: &[BlobShape]| {
         div()
             .w_full()
             .max_w(px(54. * shapes.len() as f32))
@@ -2908,7 +2913,7 @@ pub fn avatar_picker_panel(
                 let selected = shape == selected_shape;
                 let pick = on_shape.clone();
                 div()
-                    .id(format!("{prefix}-shape-{}", shape.as_slug()))
+                    .id(format!("{prefix}-{group}-{}", shape.as_slug()))
                     .size(px(44.))
                     .flex_shrink_0()
                     .flex()
@@ -2925,7 +2930,7 @@ pub fn avatar_picker_panel(
                         37.,
                         AvatarMotion::Picker,
                     ))
-                    .with_spring(format!("{prefix}-ring-{}", shape.as_slug()), motion::response(selected), |el, t| {
+                    .with_spring(format!("{prefix}-{group}-ring-{}", shape.as_slug()), motion::response(selected), |el, t| {
                         el.border_color(theme::border_focus().opacity(t.clamp(0., 1.)))
                     })
             }))
@@ -2947,8 +2952,8 @@ pub fn avatar_picker_panel(
         .flex_col()
         .items_center()
         .gap(px(12.))
-        .child(shape_row(&BlobShape::ALL[..7]))
-        .child(shape_row(&BlobShape::ALL[7..]))
+        .gap(px(10.))
+        .children(shapes.chunks(7).map(|row| shape_row("shape", row)))
         .child(
             div()
                 .w_full()
@@ -2956,32 +2961,33 @@ pub fn avatar_picker_panel(
                 .h(px(1.))
                 .bg(theme::border_card()),
         )
+        .child(shape_row("face", &faces))
         .child(
+            div()
+                .w_full()
+                .max_w(px(378.))
+                .h(px(1.))
+                .bg(theme::border_card()),
+        )
+        .children(colors.chunks(11).map(|row| {
             div()
                 .w_full()
                 .max_w(px(378.))
                 .flex()
                 .items_center()
                 .justify_between()
-                .children(
-                    BOT_COLOR_SWATCHES
-                        .iter()
-                        .copied()
-                        .enumerate()
-                        .map(|(i, hex)| {
-                            let pick = on_color.clone();
-                            let color =
-                                theme::parse_hex_color(hex).unwrap_or_else(theme::accent_primary);
-                            color_swatch(
-                                format!("{prefix}-swatch-{i}"),
-                                color,
-                                selected_color_hex.eq_ignore_ascii_case(hex),
-                                22.,
-                                move |_, w, cx| pick(hex, w, cx),
-                            )
-                        }),
-                ),
-        )
+                .children(row.iter().copied().map(|hex| {
+                    let pick = on_color.clone();
+                    let color = theme::parse_hex_color(hex).unwrap_or_else(theme::accent_primary);
+                    color_swatch(
+                        format!("{prefix}-swatch-{hex}"),
+                        color,
+                        selected_color_hex.eq_ignore_ascii_case(hex),
+                        22.,
+                        move |_, w, cx| pick(hex, w, cx),
+                    )
+                }))
+        }))
 }
 
 pub fn color_swatch(
