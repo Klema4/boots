@@ -8,8 +8,10 @@ import Svg, { Ellipse, G, Path, Rect } from 'react-native-svg';
 import catalog from '../../../assets/avatars.json';
 import { inkOn } from '../lib/theme';
 
-export type Face = (typeof FACES)[number];
-export const FACES = ['classic', 'round', 'happy', 'wink', 'smile', 'glasses', 'cyclops'] as const;
+export type Face = string;
+/** Drawn from the catalog. Every eye is [x, y, width, height] and every line a curve [x, y, bend x, bend y, x, y]. */
+const drawn = new Map(catalog.faces.map((face) => [face.slug, face]));
+export const FACES: Face[] = ['classic', 'round', 'happy', 'wink', 'smile', 'glasses', 'cyclops', ...drawn.keys()];
 export const COLORS = catalog.colors;
 export const SHAPES = catalog.shapes.map((shape) => shape.slug);
 
@@ -31,16 +33,16 @@ export function parseShape(value: string | null | undefined, id = '', index = 0)
   const [slug, face] = (value ?? '').trim().toLowerCase().split(':');
   const known = outlines.get(slug);
   if (known) {
-    return { shape: known.slug, face: FACES.find((f) => f === face) ?? ('classic' as Face) };
+    return { shape: known.slug, face: FACES.includes(face) ? face : 'classic' };
   }
   if (index >= 0 && index < DEFAULTS.length) {
-    return { shape: DEFAULTS[index], face: 'classic' as Face };
+    return { shape: DEFAULTS[index], face: 'classic' };
   }
   let hash = 5381n;
   for (const byte of new TextEncoder().encode(id)) {
     hash = BigInt.asUintN(64, hash * 33n + BigInt(byte));
   }
-  return { shape: SHAPES[Number(hash % 13n)], face: 'classic' as Face };
+  return { shape: SHAPES[Number(hash % 13n)], face: 'classic' };
 }
 
 export function shapeSlug(shape: string, face: Face) {
@@ -61,6 +63,17 @@ const arc = (x: number, y: number, w: number, bend: number) =>
 
 function Eyes({ face, at: [x, y], fill }: { face: Face; at: number[]; fill: string }) {
   const line = { stroke: fill, strokeWidth: 2.8, strokeLinecap: 'round' as const, fill: 'none' };
+  const custom = drawn.get(face);
+  if (custom) {
+    return (
+      <>
+        {custom.eyes.map(([dx, dy, w, h], i) => <Eye key={i} x={x + dx} y={y + dy} w={w} h={h} fill={fill} />)}
+        {!!custom.lines.length && (
+          <Path d={custom.lines.map(([a, b, c, d, e, f]) => `M${x + a} ${y + b}Q${x + c} ${y + d} ${x + e} ${y + f}`).join('')} {...line} />
+        )}
+      </>
+    );
+  }
   switch (face) {
     case 'round':
       return <>{[-6.6, 6.6].map((d) => <Eye key={d} x={x + d} y={y} w={9.2} h={9.6} fill={fill} />)}</>;
@@ -182,17 +195,3 @@ function Moving({
 }
 
 /** A colored letter for connectors, which have no pictures. */
-export function Monogram({ name, color, size = 40 }: { name: string; color: string; size?: number }) {
-  return (
-    <View
-      style={{
-        width: size, height: size, borderRadius: size * 0.3, backgroundColor: color,
-        alignItems: 'center', justifyContent: 'center',
-      }}
-    >
-      <Text allowFontScaling={false} style={{ color: inkOn(color), fontWeight: '700', fontSize: size * 0.42 }}>
-        {name.trim().slice(0, 1).toUpperCase()}
-      </Text>
-    </View>
-  );
-}

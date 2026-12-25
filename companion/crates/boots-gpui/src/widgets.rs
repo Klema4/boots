@@ -2900,7 +2900,7 @@ pub fn avatar_picker_panel(
     let shapes: Vec<_> = BlobShape::all()
         .map(|shape| shape.with_face(selected_shape.face))
         .collect();
-    let faces = Face::ALL.map(|face| selected_shape.with_face(face));
+    let faces: Vec<_> = Face::all().map(|face| selected_shape.with_face(face)).collect();
     let colors: Vec<_> = color_swatches().collect();
     let shape_row = |group: &'static str, shapes: &[BlobShape]| {
         div()
@@ -2961,7 +2961,7 @@ pub fn avatar_picker_panel(
                 .h(px(1.))
                 .bg(theme::border_card()),
         )
-        .child(shape_row("face", &faces))
+        .children(faces.chunks(7).map(|row| shape_row("face", row)))
         .child(
             div()
                 .w_full()

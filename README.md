@@ -32,7 +32,7 @@ The phone must be able to reach the server. By default it listens on this comput
 
 ## Bot avatars
 
-Shapes, colors and faces are in [`assets/avatars.json`](assets/avatars.json), shared by both apps. A bot stores a shape with an optional face, for example `cat` or `cat:glasses`.
+Shapes, colors and faces are in [`assets/avatars.json`](assets/avatars.json), shared by both apps. A bot stores a shape with an optional face, for example `cat` or `cat:glasses`. To add a face, add its eyes and lines to `faces`. Keep the number of faces a multiple of 7, because the pickers show seven in a row.
 
 ## Requirements
 

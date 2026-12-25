@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, Hsla, IntoElement, MouseMoveEvent, PathBuilder, Pixels, Point, RenderOnce, Styled,
+    App, Bounds, Hsla, IntoElement, LineCap, MouseMoveEvent, PathBuilder, PathStyle, Pixels, Point, RenderOnce, Styled,
     Task, Window, canvas, point, px, rgb,
 };
 use serde::Deserialize;
@@ -17,12 +17,23 @@ static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
 #[derive(Deserialize)]
 struct Catalog {
     colors: Vec<Swatch>,
+    faces: Vec<Drawing>,
     shapes: Vec<Silhouette>,
 }
 
 #[derive(Deserialize)]
 struct Swatch {
     hex: String,
+}
+
+/// A face made of data only, measured from the middle of the face.
+#[derive(Deserialize)]
+struct Drawing {
+    slug: String,
+    /// Center, width and height.
+    eyes: Vec<[f32; 4]>,
+    /// Start, bend and end of a curve.
+    lines: Vec<[f32; 6]>,
 }
 
 /// Each cubic runs from the preceding endpoint through two controls to (x, y).
@@ -53,10 +64,12 @@ pub enum Face {
     Smile,
     Glasses,
     Cyclops,
+    /// One from the catalog.
+    Drawn(usize),
 }
 
 impl Face {
-    pub const ALL: [Face; 7] = [
+    const BUILT_IN: [Face; 7] = [
         Face::Classic,
         Face::Round,
         Face::Happy,
@@ -65,6 +78,12 @@ impl Face {
         Face::Glasses,
         Face::Cyclops,
     ];
+
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::BUILT_IN
+            .into_iter()
+            .chain((0..CATALOG.faces.len()).map(Self::Drawn))
+    }
 
     pub fn as_slug(self) -> &'static str {
         match self {
@@ -75,6 +94,7 @@ impl Face {
             Self::Smile => "smile",
             Self::Glasses => "glasses",
             Self::Cyclops => "cyclops",
+            Self::Drawn(index) => &CATALOG.faces[index].slug,
         }
     }
 }
@@ -126,7 +146,7 @@ impl BlobShape {
             .iter()
             .position(|s| s.slug == shape || s.aliases.iter().any(|alias| alias == shape))?;
         // A face from a newer version falls back to the classic one.
-        let face = Face::ALL.into_iter().find(|f| f.as_slug() == face);
+        let face = Face::all().find(|f| f.as_slug() == face);
         Some(Self {
             index,
             face: face.unwrap_or_default(),
@@ -474,6 +494,30 @@ impl Avatar {
         let (sin, cos) = angle.sin_cos();
         let face = if sleepy { Face::Classic } else { self.shape.face };
         let ink = rgb(if self.color.l < 0.24 { 0xf6f6f6 } else { 0x101010 });
+        if let Face::Drawn(index) = face {
+            // Blinking squeezes the whole face, as in the mobile app.
+            let open = 1. - 0.88 * pose.blink;
+            let at = |x: f32, y: f32| {
+                let y = y * open;
+                project(cx + x * cos - y * sin, cy + x * sin + y * cos)
+            };
+            let mut eyes = PathBuilder::fill();
+            let mut lines = PathBuilder::stroke(px(2.8 * scale));
+            if let PathStyle::Stroke(style) = &mut lines.style {
+                style.line_cap = LineCap::Round;
+            }
+            for &[x, y, width, height] in &CATALOG.faces[index].eyes {
+                draw_eye(&mut eyes, |dx, dy| at(x + dx, y + dy), width, height, false);
+            }
+            for &[x, y, bend_x, bend_y, end_x, end_y] in &CATALOG.faces[index].lines {
+                lines.move_to(at(x, y));
+                lines.curve_to(at(end_x, end_y), at(bend_x, bend_y));
+            }
+            for path in [eyes.build(), lines.build()].into_iter().flatten() {
+                window.paint_path(path, ink);
+            }
+            return;
+        }
         let spread = if face == Face::Glasses { 9. } else { 6.6 };
         let mut eyes = PathBuilder::fill();
         let sides: &[f32] = if face == Face::Cyclops { &[0.] } else { &[-1., 1.] };
@@ -619,8 +663,9 @@ mod tests {
     fn saved_shapes_round_trip_and_unknown_ones_fall_back() {
         assert_eq!(color_swatches().len() % 11, 0, "the picker shows rows of 11");
         assert_eq!(BlobShape::all().len() % 7, 0, "the picker shows rows of 7");
+        assert_eq!(Face::all().count() % 7, 0, "the picker shows rows of 7");
         for shape in BlobShape::all() {
-            for face in Face::ALL {
+            for face in Face::all() {
                 let shape = shape.with_face(face);
                 let slug = shape.as_slug();
                 assert!(slug.len() <= 32, "{slug} does not fit the database column");
