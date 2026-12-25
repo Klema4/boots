@@ -50,6 +50,10 @@ jobs:
             echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/boots-server"
           } >> "$GITHUB_OUTPUT"
 
+  tests:
+    needs: prepare
+    uses: ./.github/workflows/tests.yml
+
   server:
     needs: prepare
     runs-on: ubuntu-latest
@@ -215,7 +219,7 @@ jobs:
 
   publish:
     if: needs.prepare.outputs.publish == 'true'
-    needs: [prepare, server, desktop, android, ios]
+    needs: [prepare, tests, server, desktop, android, ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write

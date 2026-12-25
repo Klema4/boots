@@ -73,7 +73,7 @@ cd mobile && npm run check && npm test
 scripts/install-test.sh IMAGE        # Linux with Docker, installs a server image like a new user
 ```
 
-GitHub runs the same on every pull request.
+Run them before you open a pull request, GitHub does not do it there. It runs them in every release, and by hand in **Actions → Tests → Run workflow**.
 
 ## Bot avatars
 

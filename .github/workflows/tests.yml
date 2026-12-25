@@ -1,16 +1,12 @@
-name: CI
+# Runs as a part of every release, or by hand: Actions > Tests > Run workflow.
+name: Tests
 
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   server:
@@ -52,5 +48,5 @@ jobs:
       - uses: actions/checkout@v7
       - run: shellcheck scripts/*.sh deploy/*.sh
       # Installs the server from this commit the way a new user would.
-      - run: docker build -t boots-server:ci -f deploy/Dockerfile .
-      - run: bash scripts/install-test.sh boots-server:ci
+      - run: docker build -t boots-server:test -f deploy/Dockerfile .
+      - run: bash scripts/install-test.sh boots-server:test

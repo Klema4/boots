@@ -34,6 +34,6 @@ docker pull ghcr.io/klema4/boots-server:latest
 
 ## If something fails
 
-A release appears only after everything has built. Fix the problem, then run the same version again.
+A release appears only after all tests pass and everything has built. Fix the problem, then run the same version again.
 
 GitHub charges for the minutes of private repositories, and macOS minutes cost several times more. Public repositories have them for free.
