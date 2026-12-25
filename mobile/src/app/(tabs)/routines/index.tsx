@@ -6,7 +6,7 @@ import { useApi, useResource } from '../../../lib/session';
 import { botColor, useLook } from '../../../lib/theme';
 import { Avatar } from '../../../ui/Avatar';
 import { FLOATING_BARS } from '../../../ui/native';
-import { Card, Empty, Failed, Header, Loading, Refresh, Row, useTabInset } from '../../../ui/kit';
+import { Card, Empty, Failed, Header, Loading, Refresh, Row, count, useTabInset } from '../../../ui/kit';
 
 const STATES = { running: 'Running now', queued: 'Starting soon', paused: 'Paused', finished: 'Finished' };
 
@@ -36,7 +36,7 @@ export default function Routines() {
   });
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <Header title="Routines" back={false} />
+      <Header title="Routines" subtitle={count(routines.data?.length, 'routine')} back={false} />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ flexGrow: 1, padding: 16, paddingBottom: 16 + tabInset, gap: 12 }}

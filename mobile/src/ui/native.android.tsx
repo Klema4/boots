@@ -24,6 +24,7 @@ import camera from '@expo/material-symbols/photo_camera.xml';
 import computer from '@expo/material-symbols/desktop_windows.xml';
 import brain from '@expo/material-symbols/bookmark.xml';
 import trash from '@expo/material-symbols/delete.xml';
+import reply from '@expo/material-symbols/reply.xml';
 import copy from '@expo/material-symbols/content_copy.xml';
 import play from '@expo/material-symbols/play_arrow.xml';
 import pause from '@expo/material-symbols/pause.xml';
@@ -43,12 +44,12 @@ import type {
 } from './native.types';
 
 const XML: Record<IconName, number> = {
-  back, next, down, plus, close, send, stop, check, chat, clock, plug, gear, history, image, camera, computer, brain, trash, copy, play, pause, keyboard, search, link, palette,
+  back, next, down, plus, close, send, stop, check, chat, clock, plug, gear, history, image, camera, computer, brain, trash, reply, copy, play, pause, keyboard, search, link, palette,
 };
 
 function Host(props: ComponentProps<typeof ComposeHost>) {
-  const { scheme, seed } = useLook();
-  return <ComposeHost colorScheme={scheme} seedColor={seed} {...props} />;
+  const { scheme, seed, native } = useLook();
+  return <ComposeHost colorScheme={scheme} seedColor={seed} colorOverrides={native} {...props} />;
 }
 
 function Glyph({ name, color, size = 24, label }: { name: IconName; color?: string; size?: number; label?: string }) {
@@ -130,9 +131,9 @@ export function Fab({ icon, label, onPress }: FabProps) {
   return null;
 }
 
-/** Moves between the main screens. The open one also shows its name. */
+/** Moves between the main screens. Their names are for screen readers, and at the top of each one. */
 export function NavToolbar({ tabs, selected, onSelect }: NavToolbarProps) {
-  const { theme, text } = useLook();
+  const theme = useTheme();
   const fab = useSyncExternalStore((changed) => {
     watchers.add(changed);
     return () => void watchers.delete(changed);
@@ -154,9 +155,6 @@ export function NavToolbar({ tabs, selected, onSelect }: NavToolbarProps) {
       >
         {tabs.map(([name, , icon], i) => (
           <Glyph key={name} name={icon} color={i === selected ? theme.onSelected : theme.secondary} />
-        ))}
-        {tabs.map(([name, label]) => (
-          <Text key={`${name} label`} maxLines={1} overflow="ellipsis" color={theme.onSelected} style={text('tiny', 'SemiBold')}>{label}</Text>
         ))}
         <Glyph key="action" name={fab?.icon ?? 'plus'} color={theme.onAccent} />
       </NativeToolbar>

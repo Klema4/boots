@@ -52,6 +52,8 @@ export type Theme = Record<
 >;
 
 export type Palette = {
+  /** The colors of the phone for controls drawn by the system, when it does not find them itself. */
+  native?: Record<string, string>;
   /** For Compose. Without it, Compose uses the colors of the phone too. */
   seed: string | undefined;
   theme: Theme;

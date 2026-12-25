@@ -12,8 +12,10 @@ export type { HeaderProps };
 export const useHeaderInset = useHeaderHeight;
 
 /** The system navigation bar. The tabs give it a large title. See TabStack. */
-export function Header({ title, subtitle, left, right }: HeaderProps) {
+export function Header({ title, subtitle: line, left, right, back = true }: HeaderProps) {
   const theme = useTheme();
+  // The large title of a main screen has no room for a second line.
+  const subtitle = back ? line : undefined;
   return (
     <Stack.Screen
       options={{

@@ -111,7 +111,7 @@ function Preview() {
   const bubble = (text: string, mine: boolean, joined?: 'above' | 'below') => (
     <View style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '85%', marginTop: joined === 'above' ? 2 : 8, marginHorizontal: 6 }}>
       <BubbleShape mine={mine} tones={t} above={joined === 'above'} below={joined === 'below'}>
-        <T color={mine ? t.onMine : t.onBubble}>{text}</T>
+        <T size="chat" color={mine ? t.onMine : t.onBubble}>{text}</T>
       </BubbleShape>
     </View>
   );
@@ -119,7 +119,7 @@ function Preview() {
     <View style={{ borderRadius: 32, overflow: 'hidden', backgroundColor: t.top }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }}>
         <Cookie color={t.deep} size={64}><Avatar shape={bot?.avatar_shape} color={color} id={bot?.id} index={0} size={38} alive /></Cookie>
-        <T bold size="title" color={t.text} numberOfLines={1} style={{ flex: 1 }}>{bot?.name ?? 'Boots'}</T>
+        <T bold size="name" color={t.text} numberOfLines={1} style={{ flex: 1 }}>{bot?.name ?? 'Boots'}</T>
       </View>
       <View style={{ padding: 14, paddingTop: 8, backgroundColor: t.panel, borderTopLeftRadius: 28, borderTopRightRadius: 28 }}>
         {bubble('Good morning!', true, 'below')}

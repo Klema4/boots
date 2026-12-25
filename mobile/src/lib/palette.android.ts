@@ -1,4 +1,5 @@
 import { getMaterialColors, isDynamicColorAvailable, type MaterialColors } from '@expo/ui/jetpack-compose';
+import { requireNativeModule } from 'expo';
 import type { Appearance } from './appearance';
 import { isGray, mix, type Palette, type Theme, type Tones } from './color';
 
@@ -7,6 +8,8 @@ export const DEFAULTS: Appearance = { mode: 'system', colors: 'phone', text: 2, 
 export const PHONE_COLORS = isDynamicColorAvailable;
 
 const ORANGE = '#ff9310';
+/** See PhonePalette.kt in modules/expressive. */
+const { phonePalette } = requireNativeModule<{ phonePalette: (dark: boolean) => Record<string, string> | null }>('BootsExpressive');
 // The rest of the app expects #rrggbb.
 const hex = (color: string) => color.slice(0, 7).toLowerCase();
 
@@ -56,10 +59,12 @@ function toTones(m: MaterialColors, dark: boolean): Tones {
 export function makePalette(colors: Appearance['colors'], dark: boolean): Palette {
   const scheme = dark ? 'dark' : 'light';
   const seed = colors.startsWith('#') ? colors : PHONE_COLORS ? undefined : ORANGE;
-  const m = getMaterialColors({ scheme, seedColor: seed });
+  const native = (!seed && phonePalette(dark)) || undefined;
+  const m: MaterialColors = { ...getMaterialColors({ scheme, seedColor: seed }), ...native };
   const shared = toTones(m, dark);
   return {
     seed,
+    native,
     theme: toTheme(m, dark),
     // No palette can be made from a gray bot, so it uses the colors of the app.
     tones: (color) => (colors === 'bots' && !isGray(color) ? toTones(getMaterialColors({ scheme, seedColor: color }), dark) : shared),
@@ -67,4 +72,4 @@ export function makePalette(colors: Appearance['colors'], dark: boolean): Palett
 }
 
 /** Changes when the person picks another wallpaper or palette. */
-export const phoneColors = () => (PHONE_COLORS ? Object.values(getMaterialColors({ scheme: 'dark' })).join() : '');
+export const phoneColors = () => (PHONE_COLORS ? Object.values(phonePalette(true) ?? getMaterialColors({ scheme: 'dark' })).join() : '');

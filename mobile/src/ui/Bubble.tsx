@@ -1,14 +1,16 @@
 import * as Clipboard from 'expo-clipboard';
 import { memo, useMemo, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Image, Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Platform, Pressable, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
-import { blocks, onlyEmoji, type Activity, type Line, type Span } from '../lib/protocol';
+import { blocks, onlyEmoji, splitQuote, type Activity, type Line, type Span } from '../lib/protocol';
 import { makeStyles, useLook, type Tones } from '../lib/theme';
 import type { Dialogue } from '../lib/types';
 import { Avatar } from './Avatar';
+import { Cookie } from './Cookie';
 import { Icon } from './icons';
 import { Flip, usePop, useSpring } from './motion';
+import { Swipe, Wide } from './Swipe';
 import { T } from './text';
 import { Working } from './native';
 
@@ -18,11 +20,11 @@ function Spans({ spans, color, link }: { spans: Span[]; color: string; link: str
   const { text } = useLook();
   const styles = useStyles();
   return (
-    <Text style={[{ color }, text('body')]}>
+    <Text style={[{ color }, text('chat')]}>
       {spans.map((span, i) => {
         switch (span.kind) {
           case 'bold':
-            return <Text key={i} style={text('body', 'ExtraBold')}>{span.text}</Text>;
+            return <Text key={i} style={text('chat', 'ExtraBold')}>{span.text}</Text>;
           case 'code':
             return <Text key={i} style={styles.code}>{span.text}</Text>;
           case 'link':
@@ -44,7 +46,7 @@ function Spans({ spans, color, link }: { spans: Span[]; color: string; link: str
   );
 }
 
-function Content({ text, color, link }: { text: string; color: string; link: string }) {
+function Content({ text, color, link, onHold }: { text: string; color: string; link: string; onHold: () => void }) {
   const { theme } = useLook();
   const styles = useStyles();
   const parsed = useMemo(() => blocks(text), [text]);
@@ -53,9 +55,9 @@ function Content({ text, color, link }: { text: string; color: string; link: str
       {parsed.map((block, i) =>
         block.kind === 'code' ? (
           <View key={i} style={styles.codeBlock}>
-            <ScrollView horizontal style={{ flexGrow: 0 }} contentContainerStyle={{ padding: 12, paddingRight: 44 }}>
+            <Wide onLongPress={onHold} style={{ padding: 12, paddingRight: 44 }}>
               <Text style={styles.codeText}>{block.text}</Text>
-            </ScrollView>
+            </Wide>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Copy code"
@@ -68,7 +70,7 @@ function Content({ text, color, link }: { text: string; color: string; link: str
           </View>
         ) : block.kind === 'item' ? (
           <View key={i} style={{ flexDirection: 'row', gap: 8 }}>
-            <T color={color} style={{ minWidth: 10 }}>{block.marker}</T>
+            <T size="chat" color={color} style={{ minWidth: 10 }}>{block.marker}</T>
             <View style={{ flexShrink: 1 }}><Spans spans={block.spans} color={color} link={link} /></View>
           </View>
         ) : (
@@ -148,14 +150,16 @@ function Exchange({ dialogue }: { dialogue: Dialogue }) {
   );
 }
 
-const ROUND = 24;
+const ROUND = ANDROID ? 26 : 24;
 /** Between two bubbles of a group, and under a finger. */
-const JOINED = 7;
+const JOINED = ANDROID ? 6 : 7;
 const HELD = 14;
 
 /**
- * The bubbles of one author form a group: the corners between them are tight, and the last one points
- * at who wrote it. The corners follow on a spring when the group grows or a finger holds the bubble.
+ * The bubbles of one author form a group with tight corners between them. On iOS the last one points
+ * at its author with a tail. On Android a group hangs from its first corner, which is tight and next
+ * to the face of the bot, and opens into round shapes below. The corners follow on a spring when the
+ * group grows or a finger holds the bubble.
  */
 export function BubbleShape({ mine, tones, above, below, onLongPress, children }: {
   mine: boolean;
@@ -169,11 +173,12 @@ export function BubbleShape({ mine, tones, above, below, onLongPress, children }
   const styles = useStyles();
   const [holding, setHolding] = useState(false);
   const held = useSpring(holding ? 1 : 0);
-  const top = useSpring(above ? JOINED : ROUND);
-  const tail = useSpring(below ? 0 : 1);
+  const top = useSpring(above || ANDROID ? JOINED : ROUND);
+  const bottom = useSpring(below ? JOINED : ANDROID ? ROUND : 0);
+  const tail = useSpring(below || ANDROID ? 0 : 1);
   const shape = useAnimatedStyle(() => {
     const at = (radius: number) => Math.max(0, radius + (HELD - radius) * held.value);
-    const near = [at(top.value), Math.max(0, JOINED * (1 - tail.value))];
+    const near = [at(top.value), ANDROID ? at(bottom.value) : Math.max(0, bottom.value)];
     const far = at(ROUND);
     const [left, right] = mine ? [[far, far], near] : [near, [far, far]];
     return {
@@ -184,12 +189,14 @@ export function BubbleShape({ mine, tones, above, below, onLongPress, children }
   const point = useAnimatedStyle(() => ({ transform: [{ scale: Math.max(0, tail.value) }] }));
   const color = mine ? tones.mine : tones.bubble;
   return (
-    <Animated.View style={[{ backgroundColor: color, transformOrigin: mine ? '100% 100%' : '0% 100%' }, shape]}>
-      <Animated.View style={[styles.tail, mine ? { right: -TAIL } : { left: -TAIL }, { transformOrigin: mine ? '0% 100%' : '100% 100%' }, point]}>
-        <Svg width={TAIL + 1} height={16} viewBox={`0 0 ${TAIL + 1} 16`}>
-          <Path d={mine ? `M0 0H1C1 8 3 13 ${TAIL + 1} 16H0Z` : `M${TAIL + 1} 0H${TAIL}C${TAIL} 8 ${TAIL - 2} 13 0 16H${TAIL + 1}Z`} fill={color} />
-        </Svg>
-      </Animated.View>
+    <Animated.View style={[{ backgroundColor: color, transformOrigin: `${mine ? '100%' : '0%'} ${START}` }, shape]}>
+      {!ANDROID && (
+        <Animated.View style={[styles.tail, mine ? { right: -TAIL } : { left: -TAIL }, { transformOrigin: mine ? '0% 100%' : '100% 100%' }, point]}>
+          <Svg width={TAIL + 1} height={16} viewBox={`0 0 ${TAIL + 1} 16`}>
+            <Path d={mine ? `M0 0H1C1 8 3 13 ${TAIL + 1} 16H0Z` : `M${TAIL + 1} 0H${TAIL}C${TAIL} 8 ${TAIL - 2} 13 0 16H${TAIL + 1}Z`} fill={color} />
+          </Svg>
+        </Animated.View>
+      )}
       <Pressable
         disabled={!onLongPress}
         onLongPress={onLongPress}
@@ -205,6 +212,8 @@ export function BubbleShape({ mine, tones, above, below, onLongPress, children }
   );
 }
 const TAIL = 8;
+/** The corner of a message that its author is at. */
+const START = ANDROID ? '0%' : '100%';
 
 /** Who wrote the replies. */
 export type Writer = { shape: string | null | undefined; color: string; id: string; index: number };
@@ -220,82 +229,96 @@ type Props = {
   /** Written just now, not loaded with the chat. */
   fresh: boolean;
   onHold: (line: Line) => void;
+  onReply: (line: Line) => void;
   onImage: (uri: string) => void;
 };
 
-export const Bubble = memo(function Bubble({ line, tones, writer, above, below, writing, showAuthor, fresh, onHold, onImage }: Props) {
+export const Bubble = memo(function Bubble({ line, tones, writer, above, below, writing, showAuthor, fresh, onHold, onReply, onImage }: Props) {
   const { theme, tint } = useLook();
   const styles = useStyles();
   const mine = line.role === 'user';
   const entering = usePop();
   const color = mine ? tones.onMine : tones.onBubble;
-  const text = line.content === '[Image]' && line.images.length ? '' : line.content;
+  const { quote, text: said } = useMemo(
+    () => (mine ? splitQuote(line.content) : { quote: null, text: line.content }),
+    [mine, line.content],
+  );
+  const text = said === '[Image]' && line.images.length ? '' : said;
   // A reply may still grow into a sentence.
-  const large = !writing && onlyEmoji(text);
+  const large = !writing && !quote && onlyEmoji(text);
   const waiting = writing && !text && !line.tools.some((t) => !t.done);
   return (
-    <Animated.View
-      entering={fresh ? entering : undefined}
-      style={[
-        styles.line,
-        mine ? { alignItems: 'flex-end', transformOrigin: '100% 100%' } : { alignItems: 'flex-start', transformOrigin: '0% 100%' },
-        !mine && ANDROID && { paddingLeft: 14 + FACE + TAIL },
-        above && { paddingTop: 1 },
-        below && { paddingBottom: 1 },
-      ]}
-    >
-      {showAuthor && !!line.author && !above && (
-        <T size="tiny" color={theme.muted} style={{ marginHorizontal: 12 }}>{line.author}</T>
-      )}
-      {!!line.routine && (
-        <T size="tiny" color={line.routine.failed ? theme.red : theme.muted} style={{ marginHorizontal: 12 }}>
-          Routine · {line.routine.title}
-        </T>
-      )}
-      {line.tools.length > 0 && <Tools tools={line.tools} />}
-      {!!line.dialogue && <Exchange dialogue={line.dialogue} />}
-      {line.images.length > 0 && (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: mine ? 'flex-end' : 'flex-start' }}>
-          {line.images.map((image, i) => {
-            const uri = `data:${image.mime_type};base64,${image.data_base64}`;
-            return (
-              <Pressable key={i} accessibilityRole="imagebutton" accessibilityLabel={image.name} onPress={() => onImage(uri)}>
-                <Image source={{ uri }} style={line.images.length === 1 ? styles.image : styles.smallImage} />
+    <Swipe enabled={!writing && !!(text || line.images.length)} color={tones.mine} ink={tones.onMine} onSwipe={() => onReply(line)}>
+      <Animated.View
+        entering={fresh ? entering : undefined}
+        style={[
+          styles.line,
+          { alignItems: mine ? 'flex-end' : 'flex-start', transformOrigin: `${mine ? '100%' : '0%'} ${START}` },
+          !mine && ANDROID && { paddingLeft: 12 + FACE + 8 },
+          above && { paddingTop: 1 },
+          below && { paddingBottom: 1 },
+        ]}
+      >
+        {showAuthor && !!line.author && !above && (
+          <T size="tiny" color={theme.muted} style={{ marginHorizontal: 12 }}>{line.author}</T>
+        )}
+        {!!line.routine && (
+          <T size="tiny" color={line.routine.failed ? theme.red : theme.muted} style={{ marginHorizontal: 12 }}>
+            Routine · {line.routine.title}
+          </T>
+        )}
+        {line.tools.length > 0 && <Tools tools={line.tools} />}
+        {!!line.dialogue && <Exchange dialogue={line.dialogue} />}
+        {line.images.length > 0 && (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: mine ? 'flex-end' : 'flex-start' }}>
+            {line.images.map((image, i) => {
+              const uri = `data:${image.mime_type};base64,${image.data_base64}`;
+              return (
+                <Pressable key={i} accessibilityRole="imagebutton" accessibilityLabel={image.name} onPress={() => onImage(uri)}>
+                  <Image source={{ uri }} style={line.images.length === 1 ? styles.image : styles.smallImage} />
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+        {(!!text || !!quote || waiting) && (
+          <View style={{ maxWidth: mine || !ANDROID ? '88%' : '96%' }}>
+            {/* The first message of a group has the face of the bot next to it. */}
+            {!mine && ANDROID && !above && (
+              <View style={styles.face}><Cookie color={tones.bubble} size={FACE} turning={writing}><Avatar {...writer} size={FACE * 0.62} busy={writing} /></Cookie></View>
+            )}
+            {large ? (
+              <Pressable onLongPress={() => onHold(line)} delayLongPress={280} accessibilityHint="Hold for more actions">
+                <T size="emoji" bold color={mine ? tones.mine : tones.text}>{text.trim()}</T>
               </Pressable>
-            );
-          })}
-        </View>
-      )}
-      {(!!text || waiting) && (
-        <View style={{ maxWidth: mine || !ANDROID ? '88%' : '96%' }}>
-          {/* The last message of a group has the face of the bot next to it. */}
-          {!mine && ANDROID && !below && (
-            <View style={styles.face}><Avatar {...writer} size={FACE} busy={writing} /></View>
-          )}
-          {large ? (
-            <Pressable onLongPress={() => onHold(line)} delayLongPress={280} accessibilityHint="Hold for more actions">
-              <T size="emoji" bold color={mine ? tones.mine : tones.text}>{text.trim()}</T>
-            </Pressable>
-          ) : (
-            <BubbleShape mine={mine} tones={tones} above={above} below={below} onLongPress={() => onHold(line)}>
-              {waiting ? (
-                <View accessibilityLabel="Thinking"><Working color={tones.mine} size={36} /></View>
-              ) : (
-                <Content text={text} color={color} link={mine ? color : tint(theme.blue)} />
-              )}
-            </BubbleShape>
-          )}
-        </View>
-      )}
-      {line.reactions.length > 0 && (
-        <View style={[styles.reactions, { borderColor: tones.panel }]}><T size="small">{line.reactions.join(' ')}</T></View>
-      )}
-    </Animated.View>
+            ) : (
+              <BubbleShape mine={mine} tones={tones} above={above} below={below} onLongPress={() => onHold(line)}>
+                {waiting ? (
+                  <View accessibilityLabel="Thinking"><Working color={tones.mine} size={36} /></View>
+                ) : (
+                  <>
+                    {!!quote && (
+                      <View accessibilityLabel={`Reply to: ${quote}`} style={[styles.quote, !!text && { marginBottom: 6 }, { backgroundColor: `${color}24` }]}>
+                        <T size="small" color={color} numberOfLines={2}>{quote}</T>
+                      </View>
+                    )}
+                    {!!text && <Content text={text} color={color} link={mine ? color : tint(theme.blue)} onHold={() => onHold(line)} />}
+                  </>
+                )}
+              </BubbleShape>
+            )}
+          </View>
+        )}
+        {line.reactions.length > 0 && (
+          <View style={[styles.reactions, { borderColor: tones.panel }]}><T size="small">{line.reactions.join(' ')}</T></View>
+        )}
+      </Animated.View>
+    </Swipe>
   );
 });
 
 /** The size of the face next to a reply. */
-const FACE = 32;
+const FACE = 40;
 
 const MONO = Platform.select({ ios: 'Menlo', default: 'monospace' });
 
@@ -306,10 +329,11 @@ const mono = ({ fontSize, lineHeight }: { fontSize: number; lineHeight: number }
 
 const useStyles = makeStyles(({ theme, text, dark }) => ({
   line: { paddingHorizontal: 16, paddingVertical: 5, gap: 5, width: '100%' },
-  bubble: { paddingHorizontal: 16, paddingVertical: 10 },
+  bubble: { paddingHorizontal: ANDROID ? 18 : 16, paddingVertical: ANDROID ? 11 : 10 },
+  quote: { marginHorizontal: -8, marginTop: -2, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 6 },
   tail: { position: 'absolute', bottom: 0 },
-  face: { position: 'absolute', left: -(FACE + TAIL + 2), bottom: 0 },
-  code: { ...mono(text('body')), backgroundColor: dark ? '#00000038' : '#0000001a' },
+  face: { position: 'absolute', left: -(FACE + 8), top: 0 },
+  code: { ...mono(text('chat')), backgroundColor: dark ? '#00000038' : '#0000001a' },
   codeBlock: { backgroundColor: theme.codeBg, borderRadius: 12, borderWidth: 1, borderColor: theme.border },
   codeText: { ...mono(text('small')), color: theme.code },
   copyCode: { position: 'absolute', right: 8, top: 8, padding: 4, backgroundColor: theme.codeBg, borderRadius: 8 },

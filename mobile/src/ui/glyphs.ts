@@ -18,6 +18,7 @@ export const GLYPHS = {
   computer: { ios: 'desktopcomputer', android: 'desktop_windows' },
   brain: { ios: 'bookmark', android: 'bookmark' },
   trash: { ios: 'trash', android: 'delete' },
+  reply: { ios: 'arrowshape.turn.up.left', android: 'reply' },
   copy: { ios: 'doc.on.doc', android: 'content_copy' },
   play: { ios: 'play.fill', android: 'play_arrow' },
   pause: { ios: 'pause.fill', android: 'pause' },

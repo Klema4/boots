@@ -3,11 +3,12 @@ import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { FlatList, Image, Modal, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { FlatList, Image, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
+import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useChat } from '../../../lib/chat';
-import { activity, together, type Line } from '../../../lib/protocol';
+import { activity, plain, splitQuote, together, withQuote, type Line } from '../../../lib/protocol';
 import { message, useApi, useResource } from '../../../lib/session';
 import { botColor, makeStyles, useLook, type Tones } from '../../../lib/theme';
 import { shortTime } from '../../../lib/time';
@@ -16,9 +17,11 @@ import { Avatar } from '../../../ui/Avatar';
 import { Bubble } from '../../../ui/Bubble';
 import { ChatHeader, useChatInset } from '../../../ui/ChatHeader';
 import { Icon } from '../../../ui/icons';
-import { Appear } from '../../../ui/motion';
+import { PhotoViewer } from '../../../ui/PhotoViewer';
+import { Appear, useEntrance } from '../../../ui/motion';
 import { FLOATING_BARS, Glass } from '../../../ui/native';
 import { Button, Header, IconButton, Loading, Notice, useUi } from '../../../ui/kit';
+import { T } from '../../../ui/text';
 
 const REACTIONS = ['👍', '❤️', '👎', '😂', '🎉'];
 const MAX_IMAGES = 4;
@@ -52,6 +55,13 @@ export default function Chat() {
   const [images, setImages] = useState<Picture[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
   const [preview, setPreview] = useState<string | null>(null);
+  const [quoted, setQuoted] = useState<Line | null>(null);
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const reply = useCallback((line: Line) => {
+    setQuoted(line);
+    field.current?.focus();
+  }, []);
+  useEffect(() => setQuoted(null), [session]);
 
   const start = useCallback(async () => {
     setCreating(true);
@@ -93,14 +103,17 @@ export default function Chat() {
     if ((!outgoing && !images.length) || chat.replying) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const attached = images;
+    const answered = quoted;
     setText('');
+    setQuoted(null);
     setImages([]);
     setChosen([]);
     toEnd();
-    if (!(await chat.send(outgoing, attached))) {
+    if (!(await chat.send(answered ? withQuote(quotable(answered), outgoing) : outgoing, attached))) {
       // Do not lose what was typed, unless something new has been written since.
       setText((current) => current || outgoing);
       setImages((current) => (current.length ? current : attached));
+      setQuoted((current) => current ?? answered);
     }
   };
 
@@ -135,9 +148,10 @@ export default function Chat() {
       ui.sheet(
         undefined,
         [
+          { label: 'Reply', icon: 'reply', onPress: () => reply(line) },
           {
             label: 'Copy', icon: 'copy',
-            onPress: () => Clipboard.setStringAsync(line.content).then(() => ui.toast('Copied')),
+            onPress: () => Clipboard.setStringAsync(line.role === 'user' ? splitQuote(line.content).text : line.content).then(() => ui.toast('Copied')),
           },
         ],
         REACTIONS.map((emoji) => ({
@@ -145,7 +159,7 @@ export default function Chat() {
         })),
       );
     },
-    [chat.react, ui],
+    [chat.react, reply, ui],
   );
 
   const history = () =>
@@ -265,6 +279,7 @@ export default function Chat() {
                 showAuthor={!!bot?.shared && item.role === 'user'}
                 fresh={item.seq > loaded.current.seq}
                 onHold={hold}
+                onReply={reply}
                 onImage={setPreview}
               />
             )}
@@ -276,18 +291,31 @@ export default function Chat() {
         {question && (
           <Choices question={question} chosen={chosen} tones={t} onChange={setChosen} onAnswer={submit} />
         )}
+        {quoted && (
+          <Quoted
+            name={quoted.role === 'assistant' ? bot?.name ?? '' : quoted.author ?? 'yourself'}
+            text={plain(quotable(quoted))}
+            tones={t}
+            onClose={() => setQuoted(null)}
+          />
+        )}
         {images.length > 0 && (
           <ScrollView horizontal style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 14, paddingTop: 8 }}>
             {images.map((image, i) => (
-              <Pressable
-                key={i}
-                accessibilityRole="button"
-                accessibilityLabel={`Remove ${image.name}`}
-                onPress={() => setImages(images.filter((_, n) => n !== i))}
-              >
-                <Image source={{ uri: `data:${image.mime_type};base64,${image.data_base64}` }} style={styles.attachment} />
-                <View style={styles.remove}><Icon name="close" size={13} /></View>
-              </Pressable>
+              <View key={i}>
+                <Pressable accessibilityRole="imagebutton" accessibilityLabel={image.name} onPress={() => setPreview(dataUri(image))}>
+                  <Image source={{ uri: dataUri(image) }} style={styles.attachment} />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove ${image.name}`}
+                  hitSlop={8}
+                  onPress={() => setImages(images.filter((_, n) => n !== i))}
+                  style={styles.remove}
+                >
+                  <Icon name="close" size={13} color="#ffffff" />
+                </Pressable>
+              </View>
             ))}
           </ScrollView>
         )}
@@ -296,6 +324,7 @@ export default function Chat() {
           <Glass style={[styles.field, !FLOATING_BARS && { backgroundColor: t.top }]}>
             {!FLOATING_BARS && attachButton}
             <TextInput
+              ref={field}
               accessibilityLabel="Message"
               multiline
               value={text}
@@ -326,24 +355,36 @@ export default function Chat() {
         // iOS does not fade an upside down list under its bar.
         <View pointerEvents="none" style={[styles.fade, { height: headerInset + 12 }]} />
       )}
-      <Modal
-        visible={!!preview}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        navigationBarTranslucent
-        onRequestClose={() => setPreview(null)}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close image"
-          style={{ flex: 1, backgroundColor: '#000000f2' }}
-          onPress={() => setPreview(null)}
-        >
-          {preview && <Image source={{ uri: preview }} style={{ flex: 1 }} resizeMode="contain" />}
-        </Pressable>
-      </Modal>
+      <PhotoViewer uri={preview} onClose={() => setPreview(null)} />
     </View>
+  );
+}
+
+const dataUri = (image: Picture) => `data:${image.mime_type};base64,${image.data_base64}`;
+
+/** The words of a message to quote. A photo may have none. */
+const quotable = (line: Line) => {
+  const { text } = line.role === 'user' ? splitQuote(line.content) : { text: line.content };
+  return !text.trim() || text === '[Image]' ? 'Photo' : text;
+};
+
+function Quoted({ name, text, tones, onClose }: { name: string; text: string; tones: Tones; onClose: () => void }) {
+  const { theme } = useLook();
+  const styles = useStyles();
+  const { entering, exiting } = useEntrance();
+  return (
+    <Animated.View entering={entering} exiting={exiting} style={styles.quotedPlace}>
+      <Glass style={[styles.quoted, !FLOATING_BARS && { backgroundColor: tones.bubble }]}>
+        <Icon name="reply" size={20} color={FLOATING_BARS ? theme.secondary : tones.onBubble} />
+        <View style={{ flex: 1 }}>
+          <T size="tiny" bold color={FLOATING_BARS ? theme.text : tones.onBubble} numberOfLines={1}>Reply to {name}</T>
+          <T size="small" color={FLOATING_BARS ? theme.secondary : tones.onBubble} numberOfLines={1}>{text.replace(/\s+/g, ' ')}</T>
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Cancel reply" hitSlop={10} onPress={onClose} style={{ padding: 6 }}>
+          <Icon name="close" size={18} color={FLOATING_BARS ? theme.secondary : tones.onBubble} />
+        </Pressable>
+      </Glass>
+    </Animated.View>
   );
 }
 
@@ -404,5 +445,7 @@ const useStyles = makeStyles(({ theme, text }) => ({
     position: 'absolute', right: 4, top: 4, width: 22, height: 22, borderRadius: 11,
     backgroundColor: '#000000b0', alignItems: 'center', justifyContent: 'center',
   },
+  quotedPlace: { paddingHorizontal: FLOATING_BARS ? 10 : 12, paddingTop: 8 },
+  quoted: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 22, paddingLeft: 16, paddingRight: 8, paddingVertical: 8 },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 14, paddingTop: 8 },
 }));

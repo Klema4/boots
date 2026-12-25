@@ -29,6 +29,7 @@ android {
 }
 
 dependencies {
+  implementation 'androidx.core:core-ktx:1.17.0'
   // The same versions as in @expo/ui, whose Host these views are drawn in.
   implementation 'androidx.compose.foundation:foundation-android:1.12.1'
   implementation 'androidx.compose.ui:ui-android:1.12.1'

@@ -25,11 +25,13 @@ export default function Connectors() {
   const browse = () => router.push('/connectors/add');
   const all = services(catalog.data);
   const added = connectors.data;
+  const connected = added?.filter((c) => status(c).tone === 'ok').length;
   const suggested = added ? popular(all, added, 8) : [];
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <Header
         title="Connectors"
+        subtitle={connected ? `${connected} connected` : undefined}
         back={false}
         right={!HAS_FAB && <IconButton icon="plus" label="Add a connector" onPress={browse} />}
       />

@@ -11,6 +11,7 @@ import { FONTS } from '../lib/fonts';
 import { SessionProvider, useSession } from '../lib/session';
 import { useLook, useTheme } from '../lib/theme';
 import { UiProvider } from '../ui/kit';
+import { EDGE } from '../ui/Swipe';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -53,7 +54,9 @@ function Screens() {
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
       <Stack.Protected guard={!!api}>
         <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="bot/[id]/index" />
+        {/* iOS would go back from anywhere. Here a swipe replies to a message, so going back starts at the edge.
+            The finger has already moved a little when iOS checks. */}
+        <Stack.Screen name="bot/[id]/index" options={{ gestureResponseDistance: { end: EDGE * 2 } }} />
         <Stack.Screen name="bot/[id]/edit" />
         <Stack.Screen name="bot/[id]/memories" />
         <Stack.Screen name="bot/[id]/computer" />

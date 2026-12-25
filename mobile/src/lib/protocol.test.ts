@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LineReader, activity, applyEvent, blocks, onlyEmoji, pairingLink, plain, serverUrl, spans, toLine, together } from './protocol.ts';
+import { LineReader, activity, applyEvent, blocks, onlyEmoji, pairingLink, plain, serverUrl, spans, splitQuote, toLine, together, withQuote } from './protocol.ts';
 import { nextRun, ranAt, repeats, routineState } from './routine.ts';
 import { shortTime } from './time.ts';
 import type { Message, Routine, StreamEvent } from './types.ts';
@@ -157,4 +157,16 @@ test('messages of a group', () => {
 test('messages shown large', () => {
   for (const text of ['🎉', '👍🏽', '👨‍👩‍👧 ❤️']) assert.equal(onlyEmoji(text), true, text);
   for (const text of ['', 'NICE', 'OK!', '12', '🎉🎉🎉🎉', 'Super 🎉', '2026!', '->']) assert.equal(onlyEmoji(text), false, text);
+});
+
+test('a reply quotes the message like the desktop app', () => {
+  const sent = withQuote('**Dva** plány:\n\n- první\n- druhý', 'Ten druhý.\n\nDíky');
+  assert.equal(sent, '> Dva plány: • první • druhý\n\nTen druhý.\n\nDíky');
+  assert.deepEqual(splitQuote(sent), { quote: 'Dva plány: • první • druhý', text: 'Ten druhý.\n\nDíky' });
+  // A reply to a reply quotes only what was added, and a photo can be the whole answer.
+  assert.equal(withQuote(sent, 'ok'), '> Ten druhý. Díky\n\nok');
+  assert.deepEqual(splitQuote(withQuote('ahoj', '')), { quote: 'ahoj', text: '' });
+  assert.equal(withQuote('  ', 'ok'), 'ok');
+  assert.equal([...splitQuote(withQuote('🎉'.repeat(300), 'ok')).quote!].length, 221);
+  for (const text of ['ahoj', '> jen citát', '>bez mezery\n\nx', 'a\n> b\n\nc']) assert.deepEqual(splitQuote(text), { quote: null, text });
 });

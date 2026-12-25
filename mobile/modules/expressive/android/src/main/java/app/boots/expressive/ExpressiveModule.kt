@@ -3,26 +3,19 @@
 package app.boots.expressive
 
 import android.graphics.Color
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -49,7 +42,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -67,6 +59,12 @@ import androidx.compose.ui.graphics.Color as ComposeColor
 class ExpressiveModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("BootsExpressive")
+
+    // Null where the colors of Compose are the ones the person picked.
+    Function("phonePalette") { dark: Boolean ->
+      val context = appContext.currentActivity ?: appContext.reactContext
+      context?.takeIf { needsPalette }?.let { phonePalette(it, dark) }
+    }
 
     View<MorphButtonProps>("MorphButton") {
       val onButtonPressed by Event<Unit>()
@@ -221,23 +219,22 @@ private fun FunctionalComposableScope.ConnectedButtons(props: ButtonGroupProps, 
   }
 }
 
-/** The main screens in a floating toolbar. The open one has a pill with its name. */
+/** The main screens in a floating toolbar. The open one has a pill that springs wider. */
 @Composable
 private fun FunctionalComposableScope.NavToolbar(
   props: NavToolbarProps,
   onSelect: (Int) -> Unit,
   onAction: () -> Unit
 ) {
-  val count = props.labels.size
   val colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
     toolbarContainerColor = props.container.compose,
     toolbarContentColor = props.content.compose,
     fabContainerColor = props.actionContainer.compose,
     fabContentColor = props.actionContent.compose
   )
-  // With large text the name gives way, not the other tabs.
-  val tabs: @Composable (Dp) -> Unit = { room ->
+  val tabs: @Composable () -> Unit = {
     Row(
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
       verticalAlignment = Alignment.CenterVertically,
       modifier = Modifier.selectableGroup()
     ) {
@@ -247,40 +244,28 @@ private fun FunctionalComposableScope.NavToolbar(
           if (open) props.selectedContainer.compose else props.container.compose,
           MaterialTheme.motionScheme.fastEffectsSpec()
         )
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
+        val width by animateDpAsState(if (open) 64.dp else 48.dp, MaterialTheme.motionScheme.fastSpatialSpec())
+        Box(
+          contentAlignment = Alignment.Center,
           modifier = Modifier
-            .height(48.dp)
+            .size(width, 48.dp)
             .clip(CircleShape)
             .background(fill)
             .selectable(selected = open, role = Role.Tab) { onSelect(index) }
             .semantics { contentDescription = label }
-            .padding(horizontal = if (open) 12.dp else 10.dp)
         ) {
           view.Child(ComposableScope(), index)
-          AnimatedVisibility(
-            visible = open,
-            enter = expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) +
-              fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
-            exit = shrinkHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) +
-              fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
-          ) {
-            Box(Modifier.padding(start = 6.dp).widthIn(max = room)) { view.Child(ComposableScope(), count + index) }
-          }
         }
       }
     }
   }
-  BoxWithConstraints(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-    // Everything but the name: the ends of the toolbar, the tabs, the margins of the open one, and the button.
-    val taken = 16.dp + 44.dp * count + 10.dp + if (props.action == null) 0.dp else 64.dp
-    val room = (maxWidth - taken).coerceAtLeast(0.dp)
+  Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
     if (props.action == null) {
       HorizontalFloatingToolbar(
         expanded = true,
         colors = colors,
         expandedShadowElevation = 3.dp,
-        content = { tabs(room) }
+        content = { tabs() }
       )
     } else {
       HorizontalFloatingToolbar(
@@ -293,10 +278,10 @@ private fun FunctionalComposableScope.NavToolbar(
             contentColor = props.actionContent.compose,
             modifier = Modifier.semantics { contentDescription = props.action }
           ) {
-            view.Child(ComposableScope(), count * 2)
+            view.Child(ComposableScope(), props.labels.size)
           }
         },
-        content = { tabs(room) }
+        content = { tabs() }
       )
     }
   }

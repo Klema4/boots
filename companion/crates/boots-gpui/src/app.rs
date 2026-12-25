@@ -47,6 +47,7 @@ mod computer;
 mod desktop;
 mod exchange;
 mod groups;
+mod photo;
 
 const MAX_IMAGES_PER_MESSAGE: usize = 4;
 const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
@@ -409,6 +410,7 @@ pub struct BootsApp {
     pub(crate) hovered_pinned_bot_id: Option<String>,
     pub(crate) resize_drag: Option<ResizeDrag>,
     exchange_view: Option<exchange::View>,
+    photo: Option<photo::Photo>,
     pub(crate) chat_scroll: ScrollHandle,
     pub(crate) settings_focus: FocusHandle,
     pub(crate) removal: Option<BotRemoval>,
@@ -580,6 +582,7 @@ impl BootsApp {
             hovered_pinned_bot_id: None,
             resize_drag: None,
             exchange_view: None,
+            photo: None,
             chat_scroll: ScrollHandle::new(),
             settings_focus: cx.focus_handle(),
             removal: None,
@@ -663,6 +666,8 @@ impl BootsApp {
     fn on_escape(&mut self, _: &CancelOverlay, window: &mut Window, cx: &mut Context<Self>) {
         if self.sidebar_drag.take().is_some() && cx.stop_active_drag(window) {
             cx.notify();
+        } else if self.close_photo(window, cx) {
+            // Esc closes one thing at a time.
         } else if self.removal.is_some() {
             self.dismiss_removal(window, cx);
         } else if self.bot_menu.take().is_some() {
@@ -1416,6 +1421,7 @@ impl BootsApp {
         self.provider_settings.picker = Default::default();
         self.prefs.save();
         self.close_desktop(cx);
+        self.photo = None;
         self.creds = None;
         self.phone = None;
         self.routines.reset();
@@ -2418,7 +2424,7 @@ impl BootsApp {
     }
 
     pub(crate) fn send_message(&mut self, cx: &mut Context<Self>) {
-        if self.streaming || self.overlay != Overlay::None {
+        if self.streaming || self.overlay != Overlay::None || self.photo.is_some() {
             return;
         }
         let raw_text = self.composer_field.read(cx).text().trim().to_string();
@@ -3254,6 +3260,7 @@ impl BootsApp {
                 );
                 let view_rx = cx.entity();
                 let memory_view = cx.entity();
+                let photo_view = cx.entity();
                 let exchange = line.dialogue.as_ref().map(|d| self.exchange_link(idx, d, message_width, cx));
                 let row = chat_message_row(
                     MessageRow {
@@ -3325,6 +3332,13 @@ impl BootsApp {
                         window.focus(&focus, cx);
                         cx.notify();
                     }),
+                    move |image, window, cx| {
+                        photo_view.update(cx, |this, cx| {
+                            if let Some(image) = this.messages.get(idx).and_then(|line| line.images.get(image)) {
+                                this.open_photo(image.preview.clone(), window, cx);
+                            }
+                        });
+                    },
                     cx.listener(move |this, _, _, cx| {
                         this.react_menu_idx = None;
                         this.more_menu_idx = if this.more_menu_idx == Some(idx) {
@@ -3412,6 +3426,7 @@ impl BootsApp {
         let reply_preview = self.reply_preview.clone();
         let attachments = &self.attachments;
         let view_att = cx.entity();
+        let view_photo = cx.entity();
 
         let chat = div()
             .id("chat-pane")
@@ -3535,6 +3550,13 @@ impl BootsApp {
                             this.sync_composer_theme(cx);
                             cx.notify();
                         }),
+                        move |idx, window, cx| {
+                            view_photo.update(cx, |this, cx| {
+                                if let Some(AttachmentKind::Image { preview, .. }) = this.attachments.get(idx).map(|file| &file.kind) {
+                                    this.open_photo(preview.clone(), window, cx);
+                                }
+                            });
+                        },
                         move |idx, _, cx| {
                             view_att.update(cx, |this, cx| {
                                 if idx < this.attachments.len() {
@@ -4168,6 +4190,7 @@ impl BootsApp {
             .when_some(self.removal.as_ref(), |el, request| {
                 el.child(self.render_bot_removal(request, cx))
             })
+            .when_some(self.render_photo(window, cx), |el, photo| el.child(photo))
             .when_some(self.toast_message.clone(), |el, msg| {
                 if self.removal.is_none() && matches!(overlay, Overlay::Settings(_)) {
                     return el; // Rendered inside the settings content pane.

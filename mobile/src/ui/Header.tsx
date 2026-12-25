@@ -17,7 +17,7 @@ export function Header({
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   return (
-    <View style={[styles.header, { paddingTop: insets.top + 6, backgroundColor: theme.bg }]}>
+    <View style={[styles.header, !back && styles.first, { paddingTop: insets.top + (back ? 6 : 20), backgroundColor: theme.bg }]}>
       {back && (
         <IconButton
           icon="back"
@@ -27,9 +27,10 @@ export function Header({
         />
       )}
       {left}
-      <View style={{ flex: 1, marginLeft: back ? 4 : 8 }}>
-        <T bold numberOfLines={1} size={back ? 'title' : 'display'}>{title}</T>
-        {!!subtitle && <T size="tiny" color={theme.muted} numberOfLines={1}>{subtitle}</T>}
+      <View style={{ flex: 1, marginLeft: back ? 4 : 12 }}>
+        {/* A main screen starts with a large, light title. */}
+        <T bold={back} numberOfLines={1} size={back ? 'title' : 'display'}>{title}</T>
+        {!!subtitle && <T size={back ? 'tiny' : 'small'} color={theme.muted} numberOfLines={1}>{subtitle}</T>}
       </View>
       {right}
     </View>
@@ -41,4 +42,5 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8, paddingBottom: 8,
     minHeight: 64,
   },
+  first: { paddingBottom: 12 },
 });

@@ -45,7 +45,7 @@ export default function Settings() {
   };
 
   return (
-    <Screen title="Settings" back={false} tab>
+    <Screen title="Settings" subtitle={me?.name} back={false} tab>
       <Card>
         <Row
           left={<Swatch color={theme.accent} selected size={44}><Icon name="palette" size={24} color={theme.onAccent} /></Swatch>}

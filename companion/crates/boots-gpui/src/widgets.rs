@@ -1475,6 +1475,7 @@ pub fn chat_message_row(
     on_toggle_react_menu: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_pick_reaction: impl Fn(&'static str, &mut Window, &mut gpui::App) + 'static + Clone,
     on_reply: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    on_photo: impl Fn(usize, &mut Window, &mut gpui::App) + 'static + Clone,
     on_toggle_more: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_copy: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_copy_id: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
@@ -1573,8 +1574,12 @@ pub fn chat_message_row(
                         .flex_wrap()
                         .justify_end()
                         .gap(px(6.))
-                        .children(images.iter().map(|ci| {
+                        .children(images.iter().enumerate().map(|(n, ci)| {
+                            let open = on_photo.clone();
                             div()
+                                .id(format!("msg-{idx}-photo-{n}"))
+                                .cursor_pointer()
+                                .on_click(move |_, w, cx| open(n, w, cx))
                                 .rounded(px(14.))
                                 .overflow_hidden()
                                 .border_1()
@@ -1584,7 +1589,7 @@ pub fn chat_message_row(
                                     img(ci.preview.clone())
                                         .max_w(px(260.))
                                         .max_h(px(220.))
-                                        .object_fit(ObjectFit::Contain),
+                                        .object_fit(ObjectFit::Cover),
                                 )
                         })),
                 )
@@ -1937,6 +1942,7 @@ pub fn composer_bar(
     reply_preview: Option<String>,
     attachments: &[AttachedFile],
     on_clear_reply: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    on_open_attachment: impl Fn(usize, &mut Window, &mut gpui::App) + 'static + Clone,
     on_remove_attachment: impl Fn(usize, &mut Window, &mut gpui::App) + 'static + Clone,
     on_toggle_plus_menu: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_send: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
@@ -2078,8 +2084,12 @@ pub fn composer_bar(
                     .gap(px(8.))
                     .children(attachments.iter().enumerate().map(|(ai, file)| {
                         let cb = on_remove_attachment.clone();
+                        let open = on_open_attachment.clone();
                         match &file.kind {
                             AttachmentKind::Image { preview, .. } => div()
+                                .id(format!("att-photo-{ai}"))
+                                .cursor_pointer()
+                                .on_click(move |_, w, cx| open(ai, w, cx))
                                 .relative()
                                 .w(px(56.))
                                 .h(px(56.))
@@ -2109,7 +2119,10 @@ pub fn composer_bar(
                                         .justify_center()
                                         .cursor_pointer()
                                         .hover(|s| s.bg(rgba(0x000000e0)))
-                                        .on_click(move |_, w, cx| cb(ai, w, cx))
+                                        .on_click(move |_, w, cx| {
+                                            cx.stop_propagation();
+                                            cb(ai, w, cx)
+                                        })
                                         .child(icons::icon(
                                             icons::IconName::X,
                                             12.,

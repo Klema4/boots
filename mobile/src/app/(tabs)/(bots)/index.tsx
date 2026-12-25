@@ -7,7 +7,7 @@ import type { Bot } from '../../../lib/types';
 import { Avatar } from '../../../ui/Avatar';
 import { BotList, BotRow } from '../../../ui/BotRow';
 import { FLOATING_BARS } from '../../../ui/native';
-import { Empty, Fab, Failed, HAS_FAB, Header, IconButton, Loading, Refresh, useTabInset, useUi } from '../../../ui/kit';
+import { Empty, Fab, Failed, HAS_FAB, Header, IconButton, Loading, Refresh, count, useTabInset, useUi } from '../../../ui/kit';
 
 export default function Bots() {
   const api = useApi();
@@ -32,6 +32,7 @@ export default function Bots() {
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <Header
         title="Boots"
+        subtitle={count(bots.data?.length, 'bot')}
         back={false}
         right={!HAS_FAB && <IconButton icon="plus" label="New bot" onPress={add} />}
       />

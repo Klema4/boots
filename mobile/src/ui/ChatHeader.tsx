@@ -40,10 +40,10 @@ export function ChatHeader({ tones, avatar, name, activity, onOpen, right }: Cha
       onPress={onOpen}
       style={small ? styles.small : styles.large}
     >
-      <Cookie color={tones.deep} size={small ? 52 : 104} turning={busy}>{avatar(small ? 32 : 62)}</Cookie>
+      <Cookie color={tones.deep} size={small ? 52 : 76} turning={busy}>{avatar(small ? 32 : 46)}</Cookie>
       <View style={small ? { flex: 1 } : { alignItems: 'center', maxWidth: '100%', marginTop: 4 }}>
         <View style={styles.name}>
-          <T bold size="title" color={tones.text} numberOfLines={1} style={{ flexShrink: 1 }}>{name}</T>
+          <T bold size="name" color={tones.text} numberOfLines={1} style={{ flexShrink: 1 }}>{name}</T>
           {onOpen && <Icon name="next" size={18} color={tones.secondary} />}
         </View>
         <Animated.View style={[{ overflow: 'hidden' }, room]}>

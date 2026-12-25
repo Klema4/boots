@@ -37,7 +37,7 @@ export const ConnectedButtons: ComponentType<{
   children: ReactNode;
 }> = requireNativeView('BootsExpressive', 'ConnectedButtons');
 
-/** The children are the icons of the tabs, then their names, then the icon of the action. */
+/** The children are the icons of the tabs, then the icon of the action. */
 export const NavToolbar: ComponentType<{
   labels: string[];
   selected: number;

@@ -57,6 +57,9 @@ export function Screen({
   );
 }
 
+/** How many there are, for the line under a title. */
+export const count = (n: number | undefined, thing: string) => (n ? `${n} ${thing}${n === 1 ? '' : 's'}` : undefined);
+
 /** Pulling a list down loads it again. */
 export function Refresh({ from, ...props }: { from: { refreshing: boolean; refresh: () => void } } & Partial<RefreshControlProps>) {
   const theme = useTheme();

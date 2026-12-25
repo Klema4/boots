@@ -194,6 +194,22 @@ export function activity(last: Line | undefined, replying: boolean): string | nu
   return last.content ? 'Writing…' : 'Thinking…';
 }
 
+const QUOTE = /^> ([^\n]+)\n\n([\s\S]*)$/;
+
+/** The desktop app sends a reply as a quoted first line, so this one does too. */
+export function withQuote(quote: string, text: string) {
+  const line = plain(splitQuote(quote).text).split(/\s+/).filter(Boolean).join(' ');
+  if (!line) return text;
+  const letters = [...line];
+  return `> ${letters.length > 220 ? `${letters.slice(0, 220).join('')}…` : line}\n\n${text}`;
+}
+
+/** What a message replies to, and the message itself. */
+export function splitQuote(content: string): { quote: string | null; text: string } {
+  const match = QUOTE.exec(content);
+  return match ? { quote: match[1], text: match[2] } : { quote: null, text: content };
+}
+
 const GROUP_SECONDS = 10 * 60;
 
 /** Whether `next` continues what the same author wrote just before, so that the two belong together. */
