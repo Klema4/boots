@@ -230,90 +230,49 @@ async fn update_bot(
         .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
     let bot = parse_entity_id(&bot_id).map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
 
-    let existing = sqlx::query_scalar::<_, i64>(
-        "SELECT 1 FROM bots WHERE id = ? AND owner_principal_id = ? AND archived_at IS NULL",
+    let bad_request = axum::http::StatusCode::BAD_REQUEST;
+    let required = |value: &Option<String>| match value.as_deref().map(str::trim) {
+        Some("") => Err(bad_request),
+        value => Ok(value.map(str::to_owned)),
+    };
+    let name = required(&body.name)?;
+    let instructions = required(&body.instructions)?;
+    let color = match &body.accent_color {
+        Some(raw) => Some(normalize_hex_color(raw).ok_or(bad_request)?),
+        None => None,
+    };
+    // An empty value clears these fields, so "not sent" needs its own flag.
+    let optional = |value: &Option<String>| value.as_deref().and_then(normalize_optional_field);
+    let updated = sqlx::query(
+        "UPDATE bots SET
+            name = COALESCE(?3, name),
+            instructions = COALESCE(?4, instructions),
+            accent_color = COALESCE(?5, accent_color),
+            chat_model = CASE WHEN ?6 THEN ?7 ELSE chat_model END,
+            default_model = CASE WHEN ?6 THEN ?7 ELSE default_model END,
+            sub_agent_model = CASE WHEN ?8 THEN ?9 ELSE sub_agent_model END,
+            avatar_shape = CASE WHEN ?10 THEN ?11 ELSE avatar_shape END,
+            role_overrides_json = CASE WHEN ?12 THEN ?13 ELSE role_overrides_json END
+         WHERE id = ?1 AND owner_principal_id = ?2 AND archived_at IS NULL",
     )
     .bind(entity_id_bytes(&bot).as_slice())
     .bind(entity_id_bytes(&principal).as_slice())
-    .fetch_optional(&state.pool)
+    .bind(name)
+    .bind(instructions)
+    .bind(color)
+    .bind(body.chat_model.is_some())
+    .bind(optional(&body.chat_model))
+    .bind(body.sub_agent_model.is_some())
+    .bind(optional(&body.sub_agent_model))
+    .bind(body.avatar_shape.is_some())
+    .bind(optional(&body.avatar_shape))
+    .bind(body.role_overrides.is_some())
+    .bind(role_overrides_json(&body.role_overrides))
+    .execute(&state.pool)
     .await
     .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if existing.is_none() {
+    if updated.rows_affected() == 0 {
         return Err(axum::http::StatusCode::NOT_FOUND);
-    }
-
-    if let Some(name) = &body.name {
-        let trimmed = name.trim();
-        if trimmed.is_empty() {
-            return Err(axum::http::StatusCode::BAD_REQUEST);
-        }
-        sqlx::query("UPDATE bots SET name = ? WHERE id = ?")
-            .bind(trimmed)
-            .bind(entity_id_bytes(&bot).as_slice())
-            .execute(&state.pool)
-            .await
-            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-    }
-    if let Some(instructions) = &body.instructions {
-        let trimmed = instructions.trim();
-        if trimmed.is_empty() {
-            return Err(axum::http::StatusCode::BAD_REQUEST);
-        }
-        sqlx::query("UPDATE bots SET instructions = ? WHERE id = ?")
-            .bind(trimmed)
-            .bind(entity_id_bytes(&bot).as_slice())
-            .execute(&state.pool)
-            .await
-            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-    }
-    if let Some(chat_model) = &body.chat_model {
-        let value = normalize_optional_field(chat_model);
-        sqlx::query("UPDATE bots SET chat_model = ?, default_model = ? WHERE id = ?")
-            .bind(&value)
-            .bind(&value)
-            .bind(entity_id_bytes(&bot).as_slice())
-            .execute(&state.pool)
-            .await
-            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-    }
-    if let Some(sub) = &body.sub_agent_model {
-        let value = normalize_optional_field(sub);
-        sqlx::query("UPDATE bots SET sub_agent_model = ? WHERE id = ?")
-            .bind(&value)
-            .bind(entity_id_bytes(&bot).as_slice())
-            .execute(&state.pool)
-            .await
-            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-    }
-    if let Some(color) = &body.accent_color {
-        let Some(hex) = normalize_hex_color(color) else {
-            return Err(axum::http::StatusCode::BAD_REQUEST);
-        };
-        sqlx::query("UPDATE bots SET accent_color = ? WHERE id = ?")
-            .bind(hex)
-            .bind(entity_id_bytes(&bot).as_slice())
-            .execute(&state.pool)
-            .await
-            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-    }
-    if let Some(shape) = &body.avatar_shape {
-        let value = normalize_optional_field(shape);
-        sqlx::query("UPDATE bots SET avatar_shape = ? WHERE id = ?")
-            .bind(&value)
-            .bind(entity_id_bytes(&bot).as_slice())
-            .execute(&state.pool)
-            .await
-            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-    }
-    if let Some(roles) = &body.role_overrides {
-        let json = role_overrides_json(&Some(roles.clone()));
-        sqlx::query("UPDATE bots SET role_overrides_json = ? WHERE id = ?")
-            .bind(json)
-            .bind(entity_id_bytes(&bot).as_slice())
-            .execute(&state.pool)
-            .await
-            .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
     }
 
     state.notify_bot(bot, boots_stream::LiveEvent::Bots).await;

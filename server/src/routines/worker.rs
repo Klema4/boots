@@ -261,7 +261,7 @@ async fn execute(state: &AppState, job: &Job) -> Result<(&'static str, String)> 
         local(now_unix(),&spec.schedule.timezone),spec.schedule.timezone,tools.system_note)));
     messages.push(ChatMessage::text("user", spec.prompt.clone()));
     let mut stream = openrouter::stream_chat_with_tools(
-        reqwest::Client::new(),
+        crate::connectors::http::model_client(),
         key,
         model,
         messages,

@@ -1,18 +1,21 @@
-use futures::{StreamExt, stream::BoxStream};
+use futures::{FutureExt, StreamExt, stream::BoxStream};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use crate::state::AppState;
 use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 use crate::{bot_messages, routes::runners};
-use crate::connectors::providers::http_client as connector_http_client;
+use crate::connectors::http::{http_client as connector_http_client, model_client};
 use crate::connectors::tools::{
-    ActiveToolSet, ToolDefinition, execute_tool_call, summarize_tool_call,
+    ActiveToolSet, BoundTool, ToolDefinition, execute_tool_call, summarize_tool_call,
 };
 
 // Preserve the six-request ceiling, reserving the last request for an answer.
 const MAX_TOOL_ROUNDS: usize = 5;
+const MAX_PARALLEL_READS: usize = 6;
 
 fn prepare_round<'a>(
     round: usize,
@@ -566,7 +569,33 @@ fn stream_turn(
             if let Some(defs) = &mut tool_defs {
                 defs.retain(|d| d.function.name == crate::questions::TOOL || local(&d.function.name) == local_turn);
             }
-            for call in calls {
+            // Reads from connected apps do not affect each other, so they run together. Their
+            // results are still reported in the order the model asked for them.
+            let reads = !local_turn && calls.len() > 1 && calls.iter().all(|c| {
+                ts.bindings.get(&c.function.name).is_some_and(BoundTool::is_plain_read)
+            });
+            let mut results: Vec<Option<(bool, String)>> = if reads {
+                for call in &calls {
+                    let bound = &ts.bindings[&call.function.name];
+                    let args = serde_json::from_str(&call.function.arguments).unwrap_or_default();
+                    yield TurnEvent::ToolStarted {
+                        connector: bound.connector_name.clone(),
+                        tool: call.function.name.clone(),
+                        summary: summarize_tool_call(&call.function.name, &args),
+                    };
+                }
+                let mut runs = Vec::with_capacity(calls.len());
+                for call in &calls {
+                    runs.push(execute_tool_call(
+                        &state.pool, &state.config, &tool_http,
+                        &ts.bindings[&call.function.name], &call.function.arguments,
+                    ).boxed());
+                }
+                futures::stream::iter(runs).buffered(MAX_PARALLEL_READS).map(Some).collect().await
+            } else {
+                calls.iter().map(|_| None).collect()
+            };
+            for (index, call) in calls.into_iter().enumerate() {
                 let args_val: Value = serde_json::from_str(&call.function.arguments)
                     .unwrap_or_else(|_| Value::Object(serde_json::Map::new()));
                 if local(&call.function.name) {
@@ -609,14 +638,18 @@ fn stream_turn(
                     continue;
                 };
 
-                yield TurnEvent::ToolStarted {
-                    connector: bound.connector_name.clone(),
-                    tool: call.function.name.clone(),
-                    summary: summary.clone(),
+                let (ok, output) = match results[index].take() {
+                    Some(result) => result,
+                    None => {
+                        yield TurnEvent::ToolStarted {
+                            connector: bound.connector_name.clone(),
+                            tool: call.function.name.clone(),
+                            summary: summary.clone(),
+                        };
+                        execute_tool_call(&state.pool, &state.config, &tool_http, bound, &call.function.arguments)
+                            .await
+                    }
                 };
-                let (ok, output) =
-                    execute_tool_call(&state.pool, &state.config, &tool_http, bound, &call.function.arguments)
-                        .await;
                 yield TurnEvent::ToolCompleted {
                     connector: bound.connector_name.clone(),
                     tool: call.function.name.clone(),
@@ -637,17 +670,20 @@ fn response_deltas(resp: reqwest::Response) -> BoxStream<'static, reqwest::Resul
         while let Some(chunk) = bytes.next().await {
             // Complete lines keep UTF-8 characters intact across network chunks.
             buffer.extend_from_slice(&chunk?);
-            while let Some(pos) = buffer.iter().position(|&b| b == b'\n') {
-                let line: Vec<_> = buffer.drain(..=pos).collect();
-                let line = String::from_utf8_lossy(&line);
-                let line = line.trim();
-                let json = line.strip_prefix("data: ").unwrap_or(line);
-                if let Ok(parsed) = serde_json::from_str::<StreamChunk>(json)
+            let mut start = 0;
+            while let Some(length) = buffer[start..].iter().position(|&b| b == b'\n') {
+                let line = buffer[start..start + length].trim_ascii();
+                start += length + 1;
+                let json = line.strip_prefix(b"data: ").unwrap_or(line);
+                // Keep-alive comments and [DONE] are not worth a parse attempt.
+                if json.first() == Some(&b'{')
+                    && let Ok(parsed) = serde_json::from_slice::<StreamChunk>(json)
                     && let Some(choice) = parsed.choices.into_iter().next()
                 {
                     yield choice.delta;
                 }
             }
+            buffer.drain(..start);
         }
     }
     .boxed()
@@ -689,6 +725,7 @@ pub async fn complete_messages(
             temperature,
             max_tokens,
         })
+        .timeout(Duration::from_secs(90))
         .send()
         .await?;
 
@@ -752,9 +789,25 @@ pub async fn embedding_vec(
         .unwrap_or_default())
 }
 
-pub async fn fetch_model_catalog(client: &Client, api_key: &str) -> anyhow::Result<Vec<String>> {
-    let response = client
+/// The list is large and rarely changes, so it is kept for ten minutes.
+pub async fn model_catalog(api_key: &str) -> anyhow::Result<Arc<Vec<String>>> {
+    type Cached = Option<(Instant, Arc<Vec<String>>)>;
+    static CACHE: LazyLock<tokio::sync::Mutex<Cached>> = LazyLock::new(Default::default);
+    let mut cache = CACHE.lock().await;
+    if let Some((at, ids)) = cache.as_ref()
+        && at.elapsed() < Duration::from_secs(600)
+    {
+        return Ok(ids.clone());
+    }
+    let ids = Arc::new(fetch_model_catalog(api_key).await?);
+    *cache = Some((Instant::now(), ids.clone()));
+    Ok(ids)
+}
+
+async fn fetch_model_catalog(api_key: &str) -> anyhow::Result<Vec<String>> {
+    let response = model_client()
         .get("https://openrouter.ai/api/v1/models")
+        .timeout(Duration::from_secs(10))
         .bearer_auth(api_key)
         .send()
         .await?;

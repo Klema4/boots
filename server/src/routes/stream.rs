@@ -1,108 +1,61 @@
-use axum::response::sse::{Event, Sse};
 use futures::{StreamExt, stream::BoxStream};
 use serde::Serialize;
 
 use crate::openrouter::TurnEvent;
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct StreamEvent {
     #[serde(rename = "type")]
-    pub event_type: String,
+    event_type: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
+    text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
+    continuation_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub continuation_token: Option<String>,
+    connector: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub connector: Option<String>,
+    tool: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tool: Option<String>,
+    summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ok: Option<bool>,
+    ok: Option<bool>,
 }
 
-pub fn ndjson_line(event: &StreamEvent) -> String {
+fn ndjson_line(event: &StreamEvent) -> String {
     format!("{}\n", serde_json::to_string(event).unwrap_or_default())
 }
 
-pub fn turn_started() -> StreamEvent {
+fn turn_started() -> StreamEvent {
+    StreamEvent { event_type: "turn.started", ..Default::default() }
+}
+
+fn text_delta(text: &str) -> StreamEvent {
+    StreamEvent { event_type: "text.delta", text: Some(text.into()), ..Default::default() }
+}
+
+fn tool_started(connector: &str, tool: &str, summary: &str) -> StreamEvent {
     StreamEvent {
-        event_type: "turn.started".into(),
-        text: None,
-        message: None,
-        continuation_token: None,
-        connector: None,
-        tool: None,
-        summary: None,
-        ok: None,
+        event_type: "tool.started",
+        connector: Some(connector.into()),
+        tool: Some(tool.into()),
+        summary: Some(summary.into()),
+        ..Default::default()
     }
 }
 
-pub fn text_delta(text: &str) -> StreamEvent {
+fn tool_completed(connector: &str, tool: &str, summary: &str, ok: bool) -> StreamEvent {
     StreamEvent {
-        event_type: "text.delta".into(),
-        text: Some(text.to_string()),
-        message: None,
-        continuation_token: None,
-        connector: None,
-        tool: None,
-        summary: None,
-        ok: None,
-    }
-}
-
-pub fn tool_started(connector: &str, tool: &str, summary: &str) -> StreamEvent {
-    StreamEvent {
-        event_type: "tool.started".into(),
-        text: None,
-        message: None,
-        continuation_token: None,
-        connector: Some(connector.to_string()),
-        tool: Some(tool.to_string()),
-        summary: Some(summary.to_string()),
-        ok: None,
-    }
-}
-
-pub fn tool_completed(connector: &str, tool: &str, summary: &str, ok: bool) -> StreamEvent {
-    StreamEvent {
-        event_type: "tool.completed".into(),
-        text: None,
-        message: None,
-        continuation_token: None,
-        connector: Some(connector.to_string()),
-        tool: Some(tool.to_string()),
-        summary: Some(summary.to_string()),
+        event_type: "tool.completed",
         ok: Some(ok),
+        ..tool_started(connector, tool, summary)
     }
 }
 
-pub fn turn_completed(continuation_token: &str) -> StreamEvent {
+fn turn_completed(continuation_token: &str) -> StreamEvent {
     StreamEvent {
-        event_type: "turn.completed".into(),
-        text: None,
-        message: None,
-        continuation_token: Some(continuation_token.to_string()),
-        connector: None,
-        tool: None,
-        summary: None,
-        ok: None,
-    }
-}
-
-pub fn error_event(message: &str) -> StreamEvent {
-    StreamEvent {
-        event_type: "error".into(),
-        text: None,
-        message: Some(message.to_string()),
-        continuation_token: None,
-        connector: None,
-        tool: None,
-        summary: None,
-        ok: None,
+        event_type: "turn.completed",
+        continuation_token: Some(continuation_token.into()),
+        ..Default::default()
     }
 }
 
@@ -119,6 +72,7 @@ pub fn into_ndjson_response(
     full_reply_sink: tokio::sync::oneshot::Sender<TurnReply>,
     persisted_rx: tokio::sync::oneshot::Receiver<()>,
     continuation_token: String,
+    survive_disconnect: bool,
 ) -> axum::response::Response {
     use axum::body::Body;
     use axum::response::Response;
@@ -188,23 +142,31 @@ pub fn into_ndjson_response(
         yield Ok(ndjson_line(&turn_completed(&continuation_token)));
     };
 
+    let body = if survive_disconnect {
+        // Phones drop the connection when the screen turns off. The reply continues here and
+        // is saved, so the app finds it after reconnecting.
+        let (lines, received) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let mut stream = std::pin::pin!(stream);
+            while let Some(line) = stream.next().await {
+                let _ = lines.send(line);
+            }
+        });
+        Body::from_stream(futures::stream::unfold(received, |mut received| async move {
+            received.recv().await.map(|line| (line, received))
+        }))
+    } else {
+        Body::from_stream(stream)
+    };
     Response::builder()
         .header(axum::http::header::CONTENT_TYPE, "application/x-ndjson")
-        .body(Body::from_stream(stream))
+        // Reverse proxies must pass on each piece of text at once.
+        .header("X-Accel-Buffering", "no")
+        .header(axum::http::header::CACHE_CONTROL, "no-cache")
+        .body(body)
         .unwrap()
 }
 
-#[allow(dead_code)]
-pub fn into_sse(
-    mut token_stream: BoxStream<'static, String>,
-) -> Sse<impl futures::Stream<Item = Result<Event, std::convert::Infallible>>> {
-    let stream = async_stream::stream! {
-        while let Some(delta) = token_stream.next().await {
-            yield Ok(Event::default().data(delta));
-        }
-    };
-    Sse::new(stream)
-}
 #[tokio::test]
 async fn question_survives_stream_and_persistence_handoff() {
     let q = boots_stream::Question {
@@ -218,7 +180,7 @@ async fn question_survives_stream_and_persistence_handoff() {
     ]).boxed();
     let (tx, rx) = tokio::sync::oneshot::channel();
     let (done, persisted) = tokio::sync::oneshot::channel();
-    let response = into_ndjson_response(stream, tx, persisted, "next".into());
+    let response = into_ndjson_response(stream, tx, persisted, "next".into(), false);
     let read = axum::body::to_bytes(response.into_body(), 4096);
     let persist = async {
         let TurnReply { full: text, question, .. } = rx.await.unwrap();
@@ -231,4 +193,23 @@ async fn question_survives_stream_and_persistence_handoff() {
         .filter_map(boots_stream::parse_ndjson_line).collect();
     assert_eq!(events[2].question.as_ref(), Some(&q));
     assert_eq!(events[3].event_type, "turn.completed");
+}
+
+#[tokio::test]
+async fn reply_is_finished_after_the_client_disconnects() {
+    let (next, mut parts) = tokio::sync::mpsc::unbounded_channel::<&str>();
+    let stream = async_stream::stream! {
+        while let Some(text) = parts.recv().await {
+            yield TurnEvent::TextDelta(text.into());
+        }
+    };
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (_done, persisted) = tokio::sync::oneshot::channel();
+    let response = into_ndjson_response(stream.boxed(), tx, persisted, "next".into(), true);
+    next.send("Ahoj").unwrap();
+    drop(response);
+    tokio::task::yield_now().await;
+    next.send(" světe").unwrap();
+    drop(next);
+    assert_eq!(rx.await.unwrap().full, "Ahoj světe");
 }

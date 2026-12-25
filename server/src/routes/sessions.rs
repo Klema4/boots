@@ -4,12 +4,12 @@ use axum::{
     routing::{delete, get},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use reqwest::Client;
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::auth::AuthPrincipal;
-use crate::connectors::{load_active_for_bot, tools::build_tool_set};
+use crate::connectors::{http::model_client, load_active_for_bot, tools::build_tool_set};
 use crate::ids::{
     entity_id_bytes, entity_id_to_string, new_entity_id, new_opaque_token, now_unix,
     parse_entity_id,
@@ -41,6 +41,7 @@ pub fn routes() -> Router<AppState> {
                 .post(post_message)
                 .layer(DefaultBodyLimit::max(MAX_MESSAGE_BODY_BYTES)),
         )
+        .route("/v1/sessions/{session_id}/stop", axum::routing::post(stop_reply))
         .route(
             "/v1/sessions/{session_id}/messages/{seq}/react",
             axum::routing::post(toggle_reaction),
@@ -102,10 +103,22 @@ struct ToggleReactionResponse {
     reactions: Vec<String>,
 }
 
+#[derive(Deserialize)]
+struct ListMessagesQuery {
+    /// Returns only the newest messages. Everything is returned without a limit.
+    limit: Option<i64>,
+    /// Returns messages older than this `seq`.
+    before: Option<i64>,
+}
+
 #[derive(Serialize)]
 struct SessionMessagesResponse {
     session_id: String,
     continuation_token: String,
+    /// Older messages exist before the first returned one.
+    has_more: bool,
+    /// A reply is being written right now.
+    replying: bool,
     messages: Vec<MessageRow>,
 }
 
@@ -245,6 +258,7 @@ async fn list_messages(
     State(state): State<AppState>,
     auth: AuthPrincipal,
     Path(session_id): Path<String>,
+    Query(page): Query<ListMessagesQuery>,
 ) -> Result<Json<SessionMessagesResponse>, axum::http::StatusCode> {
     let principal = parse_entity_id(&auth.principal_id)
         .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
@@ -278,17 +292,26 @@ async fn list_messages(
         author: Option<String>,
         author_id: Option<Vec<u8>>,
     }
-    let rows = sqlx::query_as::<_, StoredMessage>(
+    // One extra row tells whether there are more. SQLite treats -1 as no limit.
+    let limit = page.limit.map(|limit| limit.clamp(1, 500));
+    let mut rows = sqlx::query_as::<_, StoredMessage>(
         "SELECT m.seq, m.role, m.content, m.reactions_json, m.images_json, m.created_at,
                 m.question_json, m.tool_results_json, m.bot_exchange_json, m.routine_json, m.author AS author_id,
                 p.avatar || ' ' || COALESCE(p.display_name,'Member') || ' · ' || substr(hex(p.id),-6) AS author
          FROM messages m LEFT JOIN principals p ON p.id=m.author
-         WHERE m.session_id = ? ORDER BY m.seq ASC",
+         WHERE m.session_id = ? AND m.seq < ? ORDER BY m.seq DESC LIMIT ?",
     )
     .bind(entity_id_bytes(&session).as_slice())
+    .bind(page.before.unwrap_or(i64::MAX))
+    .bind(limit.map_or(-1, |limit| limit + 1))
     .fetch_all(&state.pool)
     .await
     .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+    let has_more = limit.is_some_and(|limit| rows.len() as i64 > limit);
+    if has_more {
+        rows.pop();
+    }
+    rows.reverse();
 
     let messages = rows
         .into_iter()
@@ -338,8 +361,33 @@ async fn list_messages(
     Ok(Json(SessionMessagesResponse {
         session_id,
         continuation_token,
+        has_more,
+        replying: state.is_replying(session),
         messages,
     }))
+}
+
+/// Ends the running reply. The text written so far is kept.
+async fn stop_reply(
+    State(state): State<AppState>,
+    auth: AuthPrincipal,
+    Path(session_id): Path<String>,
+) -> Result<axum::http::StatusCode, axum::http::StatusCode> {
+    let principal = parse_entity_id(&auth.principal_id)
+        .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
+    let session = parse_entity_id(&session_id).map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
+    sqlx::query("SELECT 1 FROM sessions WHERE id = ? AND bot_id IN (SELECT bot FROM bot_access WHERE viewer=?)")
+        .bind(entity_id_bytes(&session).as_slice())
+        .bind(entity_id_bytes(&principal).as_slice())
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(axum::http::StatusCode::NOT_FOUND)?;
+    if state.stop_reply(session) {
+        Ok(axum::http::StatusCode::NO_CONTENT)
+    } else {
+        Err(axum::http::StatusCode::CONFLICT)
+    }
 }
 
 async fn delete_session(
@@ -642,9 +690,8 @@ pub(super) async fn run_turn(
         };
         match Secrets::openrouter_key(&state.config) {
             Some(api_key) => {
-                let client = Client::new();
                 match openrouter::stream_chat_with_tools(
-                    client,
+                    model_client(),
                     api_key,
                     model,
                     history,
@@ -682,6 +729,13 @@ pub(super) async fn run_turn(
                 ))
             }
         }
+    };
+
+    // A desktop turn depends on that app's connection, so it has nothing to continue with.
+    let token_stream = if local {
+        token_stream
+    } else {
+        token_stream.take_until(state.on_stop(session)).boxed()
     };
 
     tokio::spawn(async move {
@@ -748,6 +802,7 @@ pub(super) async fn run_turn(
         tx,
         done_rx,
         new_token.to_string(),
+        !local,
     ))
 }
 
@@ -759,11 +814,12 @@ async fn append_user_message(
     images: &[MessageImage],
 ) -> sqlx::Result<i64> {
     let session_bytes = entity_id_bytes(session_id);
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
     let seq: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE session_id = ?",
     )
     .bind(session_bytes.as_slice())
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
 
     let images_json = (!images.is_empty())
@@ -778,7 +834,7 @@ async fn append_user_message(
     .bind(content)
     .bind(&images_json)
     .bind(now_ts).bind(author.as_bytes().as_slice())
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
 
     // Set a human-readable session title from the first user message and track activity immediately.
@@ -794,25 +850,15 @@ async fn append_user_message(
         .chars()
         .take(64)
         .collect();
-    if !title.is_empty() {
-        let _ = sqlx::query(
-            "UPDATE sessions SET title = COALESCE(title, ?), message_count = message_count + 1, last_message_at = ? WHERE id = ?",
-        )
-        .bind(&title)
-        .bind(now_ts)
-        .bind(session_bytes.as_slice())
-        .execute(&state.pool)
-        .await;
-    } else {
-        let _ = sqlx::query(
-            "UPDATE sessions SET message_count = message_count + 1, last_message_at = ? WHERE id = ?",
-        )
-        .bind(now_ts)
-        .bind(session_bytes.as_slice())
-        .execute(&state.pool)
-        .await;
-    }
-
+    sqlx::query(
+        "UPDATE sessions SET title = COALESCE(title, NULLIF(?, '')), message_count = message_count + 1, last_message_at = ? WHERE id = ?",
+    )
+    .bind(&title)
+    .bind(now_ts)
+    .bind(session_bytes.as_slice())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(seq)
 }
 

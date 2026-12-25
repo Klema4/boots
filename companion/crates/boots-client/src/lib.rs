@@ -151,6 +151,9 @@ pub struct ToggleReactionResponse {
 pub struct SessionMessagesResponse {
     pub session_id: String,
     pub continuation_token: String,
+    /// Older messages exist. Servers before 0.2 always send the whole chat.
+    #[serde(default)]
+    pub has_more: bool,
     pub messages: Vec<MessageRecord>,
 }
 
@@ -612,8 +615,28 @@ impl BootsClient {
         resp.json().await.context("decode sessions")
     }
 
-    pub async fn list_messages(&self, session_id: &str) -> anyhow::Result<SessionMessagesResponse> {
-        let url = format!("{}/v1/sessions/{session_id}/messages", self.base_url);
+    /// Asks the server to end the running reply. The text written so far is kept.
+    pub async fn stop_reply(&self, session_id: &str) -> anyhow::Result<()> {
+        let url = format!("{}/v1/sessions/{session_id}/stop", self.base_url);
+        self.http
+            .post(&url)
+            .bearer_auth(self.bearer()?)
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+
+    /// Returns the newest `limit` messages.
+    pub async fn list_messages(
+        &self,
+        session_id: &str,
+        limit: usize,
+    ) -> anyhow::Result<SessionMessagesResponse> {
+        let url = format!(
+            "{}/v1/sessions/{session_id}/messages?limit={limit}",
+            self.base_url
+        );
         let resp = self
             .http
             .get(&url)

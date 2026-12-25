@@ -42,6 +42,13 @@ pub struct BoundTool {
     pub is_write: bool,
 }
 
+impl BoundTool {
+    /// MCP servers do not reliably say which tools change something.
+    pub fn is_plain_read(&self) -> bool {
+        !self.is_write && self.connector.provider != "mcp"
+    }
+}
+
 pub struct ChatScope {
     pub owner: Vec<u8>,
     pub bot: Vec<u8>,

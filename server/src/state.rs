@@ -14,6 +14,8 @@ pub struct AppState {
             std::collections::HashMap<uuid::Uuid, std::sync::Weak<tokio::sync::Mutex<()>>>,
         >,
     >,
+    /// Ends a running reply early. Dropped together with the turn.
+    stops: Arc<std::sync::Mutex<std::collections::HashMap<uuid::Uuid, tokio::sync::oneshot::Sender<()>>>>,
     pub(crate) live: tokio::sync::broadcast::Sender<crate::routes::live::Notice>,
     pub(crate) install: Arc<tokio::sync::Mutex<Option<crate::routes::runners::Install>>>,
     pub(crate) runners: Arc<Vec<crate::routes::runners::Runner>>,
@@ -35,6 +37,7 @@ impl AppState {
             install: Default::default(),
             runners: Default::default(),
             turns: Default::default(),
+            stops: Default::default(),
             pool,
             config: Arc::new(config),
             models: Arc::new(RwLock::new(models)),
@@ -45,6 +48,25 @@ impl AppState {
     // Keep an active turn locked until the assistant reply has been committed.
     pub fn begin_turn(&self, id: uuid::Uuid) -> Option<tokio::sync::OwnedMutexGuard<()>> {
         self.turn_lock(id).try_lock_owned().ok()
+    }
+
+    pub fn is_replying(&self, id: uuid::Uuid) -> bool {
+        let turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
+        turns.get(&id).is_some_and(|lock| lock.strong_count() > 0)
+    }
+
+    /// Resolves when the user stops the reply. The caller must hold the turn.
+    pub fn on_stop(&self, id: uuid::Uuid) -> tokio::sync::oneshot::Receiver<()> {
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let mut stops = self.stops.lock().unwrap_or_else(|e| e.into_inner());
+        stops.retain(|_, stop| !stop.is_closed());
+        stops.insert(id, stop);
+        stopped
+    }
+
+    pub fn stop_reply(&self, id: uuid::Uuid) -> bool {
+        let mut stops = self.stops.lock().unwrap_or_else(|e| e.into_inner());
+        stops.remove(&id).is_some_and(|stop| stop.send(()).is_ok())
     }
 
     // Scheduled replies can queue behind a streaming turn instead of racing its reserved seq.

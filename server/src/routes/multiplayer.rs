@@ -6,7 +6,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
-async fn call(
+pub(super) async fn call(
     app: &Router,
     method: &str,
     url: &str,
