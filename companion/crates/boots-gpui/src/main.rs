@@ -1,3 +1,6 @@
+// Without this, a release on Windows opens a console window too.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod avatars;
 mod connectors_ui;

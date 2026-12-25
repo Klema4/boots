@@ -271,7 +271,8 @@ pub fn sidebar_top_bar(
         .w_full()
         .h(px(theme::TOOLBAR_HEIGHT))
         .flex_shrink_0()
-        .pl(px(74.))
+        // Room for the window buttons of macOS.
+        .pl(px(if cfg!(target_os = "macos") { 74. } else { 8. }))
         .pr(px(8.))
         .flex()
         .flex_row()
