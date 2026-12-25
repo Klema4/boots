@@ -326,20 +326,20 @@ async fn websocket_follows_access_and_reconnects_to_current_history() -> anyhow:
         .post_message_stream(sid, &chat.continuation_token, "hello", vec![])
         .await?;
     expect(&mut feed, changed(false)).await;
-    assert_eq!(guest.list_messages(sid).await?.messages[0].content, "hello");
+    assert_eq!(guest.list_messages(sid, 100).await?.messages[0].content, "hello");
     while let Some(item) = reply.next().await {
         item?;
     }
     expect(&mut feed, changed(false)).await;
     assert_eq!(
-        guest.list_messages(sid).await?.messages[1].role,
+        guest.list_messages(sid, 100).await?.messages[1].role,
         "assistant"
     );
     owner.toggle_reaction(sid, 2, "👍").await?;
     expect(&mut feed, changed(false)).await;
     owner.update_members(Some(id), share(false)).await?;
     expect(&mut feed, LiveEvent::Bots).await;
-    assert!(guest.list_messages(sid).await.is_err());
+    assert!(guest.list_messages(sid, 100).await.is_err());
     owner.toggle_reaction(sid, 2, "👍").await?;
     owner
         .update_members(Some(id), json!({"global":true}))
@@ -351,7 +351,7 @@ async fn websocket_follows_access_and_reconnects_to_current_history() -> anyhow:
     let mut feed: Feed = Box::pin(guest.live().await?);
     expect(&mut feed, LiveEvent::Sync).await;
     assert_eq!(
-        guest.list_messages(sid).await?.messages[1].reactions,
+        guest.list_messages(sid, 100).await?.messages[1].reactions,
         vec!["👍"]
     );
     owner.delete_session(sid).await?;

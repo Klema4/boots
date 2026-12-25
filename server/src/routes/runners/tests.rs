@@ -146,7 +146,7 @@ async fn desktop_turn_to_worker_and_back() -> anyhow::Result<()> {
     let sid = sid.to_string();
     let mut args = spawn();
     for expected in ["queued", "fixture reply"] {
-        let token = t.api.list_messages(&sid).await?.continuation_token;
+        let token = t.api.list_messages(&sid, 100).await?.continuation_token;
         let mut request = Some(args);
         let stream = t
             .api
@@ -185,7 +185,7 @@ async fn desktop_turn_to_worker_and_back() -> anyhow::Result<()> {
                 .iter()
                 .any(|e| matches!(e,StreamItem::ToolCompleted{tool,ok:true,..} if tool==TOOL))
         );
-        let history = t.api.list_messages(&sid).await?;
+        let history = t.api.list_messages(&sid, 100).await?;
         let activity = &history.messages.last().unwrap().tool_results[0];
         assert_eq!(activity.tool, TOOL);
         if expected == "queued" {
@@ -701,7 +701,7 @@ async fn display_mode_is_admin_only_and_preserves_resource_policy() -> anyhow::R
 #[cfg(unix)]
 async fn chat_terminal(t: &Test, sid: Uuid) -> anyhow::Result<()> {
     let sid = sid.to_string();
-    let token = t.api.list_messages(&sid).await?.continuation_token;
+    let token = t.api.list_messages(&sid, 100).await?.continuation_token;
     let mut first = true;
     let stream=t.api.post_desktop_message(&sid,&token,"Check Python in your Linux computer",vec![],move|prompt|{
         let initial=std::mem::take(&mut first);

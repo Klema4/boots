@@ -403,7 +403,7 @@ mod tests {
         assert!(target.last_message_at.is_some());
         assert!(
             client
-                .list_messages(&newer.session_id)
+                .list_messages(&newer.session_id, 100)
                 .await?
                 .messages
                 .is_empty()
@@ -412,7 +412,7 @@ mod tests {
             client.get_bot(&bot).await?.last_reply_preview.as_deref(),
             Some("Ahoj! 👋")
         );
-        let chat = client.list_messages(&sid).await?;
+        let chat = client.list_messages(&sid, 100).await?;
         assert_eq!(chat.messages[0].role, "assistant");
         assert_eq!(chat.messages[0].content, "Ahoj! 👋");
         let trigger = chat.messages[0].routine.as_ref().unwrap();
@@ -427,7 +427,7 @@ mod tests {
         while let Some(event) = reply.next().await {
             event?;
         }
-        let messages = client.list_messages(&sid).await?.messages;
+        let messages = client.list_messages(&sid, 100).await?.messages;
         assert_eq!(messages.len(), 3);
         assert_eq!(messages[0].routine.as_ref(), Some(trigger));
         assert!(messages[1].routine.is_none() && messages[2].routine.is_none());
