@@ -1,4 +1,0 @@
-# Example reverse proxy — for production copy to deploy/Caddyfile or mount here.
-:80 {
-  reverse_proxy 127.0.0.1:8080
-}

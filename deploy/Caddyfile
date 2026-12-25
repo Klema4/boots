@@ -1,9 +1,0 @@
-# Example — replace bot.example.com with your domain.
-:80 {
-  reverse_proxy boots-server:8080
-}
-
-# With TLS (production):
-# bot.example.com {
-#   reverse_proxy boots-server:8080
-# }

@@ -1,7 +1,10 @@
 target
 data
 .git
+.github
 *.db
+docs
+mobile
 vm-runner/worker
 .env
 **/.env
