@@ -31,6 +31,7 @@ struct BotRow {
     shared: bool,
     is_global: bool,
     last_reply_preview: Option<String>,
+    last_reply_at: Option<i64>,
     instructions: String,
     /// Legacy alias for `chat_model`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -102,20 +103,21 @@ fn normalize_optional_field(raw: &str) -> Option<String> {
 // Find only the newest assistant row per session via (session_id, seq).
 // The autoincrement message id orders replies across chats even within one second.
 const BOT_SELECT: &str = r#"
-    SELECT id, name, slug, owner_principal_id=?1 AS owned, is_global, (SELECT shared FROM bot_scope WHERE bot=bots.id) AS shared, CASE WHEN owner_principal_id=?1 THEN instructions ELSE '' END AS instructions, default_model, chat_model, sub_agent_model,
+    SELECT bots.id, name, slug, owner_principal_id=?1 AS owned, is_global, (SELECT shared FROM bot_scope WHERE bot=bots.id) AS shared, CASE WHEN owner_principal_id=?1 THEN instructions ELSE '' END AS instructions, default_model, chat_model, sub_agent_model,
            role_overrides_json, accent_color, avatar_shape,
-           (SELECT substr(content, 1, 256) FROM messages WHERE id = (
-               SELECT MAX((
-                   SELECT m.id FROM messages m
-                   WHERE m.session_id = s.id AND m.role = 'assistant'
-                     AND trim(m.content, char(9, 10, 13, 32)) <> ''
-                   ORDER BY m.seq DESC LIMIT 1
-               ))
-               FROM sessions s
-               WHERE s.bot_id = bots.id
-           )) AS last_reply_preview
+           substr(reply.content, 1, 256) AS last_reply_preview, reply.created_at AS last_reply_at
     FROM bots
-    WHERE id IN (SELECT bot FROM bot_access WHERE viewer = ?1)
+    LEFT JOIN messages reply ON reply.id = (
+        SELECT MAX((
+            SELECT m.id FROM messages m
+            WHERE m.session_id = s.id AND m.role = 'assistant'
+              AND trim(m.content, char(9, 10, 13, 32)) <> ''
+            ORDER BY m.seq DESC LIMIT 1
+        ))
+        FROM sessions s
+        WHERE s.bot_id = bots.id
+    )
+    WHERE bots.id IN (SELECT bot FROM bot_access WHERE viewer = ?1)
 "#;
 
 async fn list_bots(
@@ -125,7 +127,7 @@ async fn list_bots(
     let principal = parse_entity_id(&auth.principal_id)
         .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
 
-    let rows = sqlx::query_as::<_, BotDbRow>(&format!("{BOT_SELECT} ORDER BY created_at ASC"))
+    let rows = sqlx::query_as::<_, BotDbRow>(&format!("{BOT_SELECT} ORDER BY bots.created_at ASC"))
         .bind(entity_id_bytes(&principal).as_slice())
         .fetch_all(&state.pool)
         .await
@@ -340,7 +342,7 @@ async fn fetch_bot(
         .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
     let bot = parse_entity_id(bot_id).map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
 
-    let row = sqlx::query_as::<_, BotDbRow>(&format!("{BOT_SELECT} AND id = ?2"))
+    let row = sqlx::query_as::<_, BotDbRow>(&format!("{BOT_SELECT} AND bots.id = ?2"))
         .bind(entity_id_bytes(&principal).as_slice())
         .bind(entity_id_bytes(&bot).as_slice())
         .fetch_optional(&state.pool)
@@ -367,6 +369,7 @@ struct BotDbRow {
     shared: bool,
     is_global: bool,
     last_reply_preview: Option<String>,
+    last_reply_at: Option<i64>,
     instructions: String,
     default_model: Option<String>,
     chat_model: Option<String>,
@@ -392,6 +395,7 @@ impl BotDbRow {
             slug: self.slug,
             instructions: self.instructions,
             last_reply_preview: self.last_reply_preview,
+            last_reply_at: self.last_reply_at,
             default_model: self.chat_model.clone().or(self.default_model),
             chat_model: self.chat_model,
             sub_agent_model: self.sub_agent_model,
@@ -409,12 +413,12 @@ async fn preview_uses_latest_assistant_reply_across_chats() -> anyhow::Result<()
     let owner: Vec<u8> = sqlx::query_scalar("SELECT owner_principal_id FROM bots WHERE slug = 'default'")
         .fetch_one(&pool).await?;
     let preview = || async {
-        sqlx::query_as::<_, BotDbRow>(BOT_SELECT)
+        let bot = sqlx::query_as::<_, BotDbRow>(BOT_SELECT)
             .bind(&owner)
             .fetch_one(&pool)
             .await
-            .unwrap()
-            .last_reply_preview
+            .unwrap();
+        bot.last_reply_preview.zip(bot.last_reply_at)
     };
     assert_eq!(preview().await, None);
     sqlx::raw_sql(
@@ -425,13 +429,13 @@ async fn preview_uses_latest_assistant_reply_across_chats() -> anyhow::Result<()
          INSERT INTO messages (session_id, seq, role, content, created_at)
          SELECT id, 1, 'assistant', 'Older', 3 FROM sessions WHERE created_at = 2;
          INSERT INTO messages (session_id, seq, role, content, created_at) VALUES
-         (zeroblob(16), 1, 'assistant', 'Nová odpověď', 3),
-         (zeroblob(16), 2, 'user', 'Question', 4),
-         (zeroblob(16), 3, 'assistant', '  ', 5);",
+         (zeroblob(16), 1, 'assistant', 'Nová odpověď', 6),
+         (zeroblob(16), 2, 'user', 'Question', 7),
+         (zeroblob(16), 3, 'assistant', '  ', 8);",
     ).execute(&pool).await?;
-    assert_eq!(preview().await.as_deref(), Some("Nová odpověď"));
+    assert_eq!(preview().await, Some(("Nová odpověď".into(), 6)));
     sqlx::query("DELETE FROM sessions WHERE id = zeroblob(16)").execute(&pool).await?;
-    assert_eq!(preview().await.as_deref(), Some("Older"));
+    assert_eq!(preview().await, Some(("Older".into(), 3)));
     Ok(())
 }
 
