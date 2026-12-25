@@ -540,7 +540,8 @@ impl Connection<'_> {
         let credentials = encrypt_json(&state.config, self.secrets)?;
         let config = serde_json::to_string(self.config)?;
         let now = now_unix();
-        let mut tx = state.pool.begin().await?;
+        // It reads first. Without the write lock SQLite refuses it when another user saves meanwhile.
+        let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
         let existing: Option<Vec<u8>> = if replace {
             sqlx::query_scalar(
                 "SELECT id FROM connectors WHERE owner_principal_id = ? AND provider = ? \
