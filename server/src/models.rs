@@ -71,13 +71,6 @@ struct ModelsFile {
     defaults: HashMap<String, String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct RoleModelsResponse {
-    pub active: HashMap<String, String>,
-    pub file_defaults: HashMap<String, String>,
-    pub config_path: String,
-    pub openrouter_catalog: String,
-}
 
 #[derive(Debug, Clone)]
 pub struct ModelRegistry {

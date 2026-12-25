@@ -18,6 +18,45 @@ In **Settings → Computers**, admins can connect a **Linux server** over SSH or
 
 The optional [runner protocol and admin limits](server/runner-protocol.md) let a private chat queue a task for a local computer or a remote sandbox, check its result and request cancellation. This requires a separate runner. The server keeps this tool disabled until configured. See the [Worker v2 setup guide in Czech](vm-runner/worker/SETUP.md) for Docker and QEMU/KVM prerequisites.
 
+## Connectors
+
+**Connectors** offers over 350 entries: about 220 built-in connectors (most are in `server/src/connectors/rest/catalog/*.toml`, one table per app) and 142 remote MCP servers (`server/src/connectors/mcp/directory.rs`). Many MCP servers support **Sign in** without copying a token. If the server runs on another machine without `BOOTS_PUBLIC_URL`, the browser ends on an address that does not open. Copy that address back into Boots to finish.
+
+New connectors are read-only until you allow changes.
+
+### Chat with bots on Discord
+
+Bots can answer on Discord through an app that belongs to you. They answer only the Discord account that owns the app.
+
+1. Create an application at [discord.com/developers/applications](https://discord.com/developers/applications). On its **Bot** page choose **Reset Token** and copy the Bot Token. The Client Secret cannot receive messages.
+2. In Boots, connect **Discord** in **Connectors** with this token and turn on **Chat with bots** in its details.
+3. Use **Add to a server**, or **Add to my account** to have the commands in every conversation.
+
+Write to the app in private messages, mention it in a channel, or use a command:
+
+| Command | What it does |
+| --- | --- |
+| `/ask` | Writes to a bot, optionally with an image or with a reply only you see |
+| `/bot` | Chooses the bot that answers in this channel |
+| `/new` | Starts a new chat |
+| `/stop` | Stops the reply |
+| `/listen` | Answers all your messages in this channel without a mention. Needs **Message Content Intent** |
+| **Apps → Send to a bot** in the menu of a message | Hands the message to a bot |
+
+Bots can send you private messages when you ask them to, and results of routines arrive there too. The chats are also in the Boots apps. Replies on Discord use the model of the server, not the account signed in on your computer.
+
+The Boots server keeps one connection per linked app. An idle one takes about 40 kB of memory.
+
+## Phone app
+
+[`mobile/`](mobile/README.md) is an Android and iPhone app (Expo, React Native) for chats, routines, connectors, memories and bot computers. In the desktop app, open **Settings → Account → Connect a phone** and scan the QR code.
+
+The phone must be able to reach the server. By default it listens on this computer only. For your home network, start it with `BOOTS_LISTEN=0.0.0.0:8080`. Traffic is then unencrypted, so use it only on a network you trust. Elsewhere use an `https://` address.
+
+## Bot avatars
+
+Shapes, colors and faces are in [`assets/avatars.json`](assets/avatars.json), shared by both apps. A bot stores a shape with an optional face, for example `cat` or `cat:glasses`. To add a face, add its eyes and lines to `faces`. Keep the number of faces a multiple of 7, because the pickers show seven in a row.
+
 ## Requirements
 
 - **Rust** stable **≥ 1.100.0** (GPUI 0.3 macros use stabilized `str::trim_prefix`; `rust-toolchain.toml` enforces this via rustup)
@@ -193,6 +232,8 @@ Linux CI can build `boots-server` only. **`boots-gpui` needs a macOS host with X
 ```text
 server/           # boots-server (axum + SQLite)
 companion/        # GPUI workspace (boots-gpui, boots-client, …)
+mobile/           # Android and iPhone app (Expo)
+assets/           # avatars shared by both apps
 deploy/           # Docker, Caddy, systemd example
 scripts/          # install.sh
 vm-runner/        # placeholder

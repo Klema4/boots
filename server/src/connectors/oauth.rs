@@ -1,13 +1,15 @@
 use anyhow::Context;
-use reqwest::Client;
+use reqwest::{Client, RequestBuilder};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::SqlitePool;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 use url::Url;
 
 use crate::config::Config;
 use crate::connectors::crypto::{decrypt_json, encrypt_json};
-use crate::connectors::http::{error_text, sanitize_tenant_id};
+use crate::connectors::http::{sanitize_tenant_id, send_json};
 use crate::connectors::{ConnectorDbRow, ConnectorSecrets, catalog::catalog_entry};
 use crate::ids::now_unix;
 
@@ -43,6 +45,142 @@ pub struct OAuthTokenResult {
     pub scope: Option<String>,
 }
 
+/// How a client identifies itself at the token endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClientAuth {
+    None,
+    #[default]
+    Post,
+    Basic,
+}
+
+impl ClientAuth {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Post => "client_secret_post",
+            Self::Basic => "client_secret_basic",
+        }
+    }
+}
+
+struct Endpoints {
+    authorize: String,
+    token: String,
+    client_auth: ClientAuth,
+}
+
+fn endpoints(provider: &str, tenant_id: Option<&str>) -> Option<Endpoints> {
+    use ClientAuth::{Basic, Post};
+    let (authorize, token, client_auth) = match provider {
+        p if is_google_provider(p) => (
+            "https://accounts.google.com/o/oauth2/v2/auth",
+            "https://oauth2.googleapis.com/token",
+            Post,
+        ),
+        p if is_microsoft_provider(p) => {
+            let tenant = sanitize_tenant_id(tenant_id.unwrap_or("common"));
+            let base = format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0");
+            return Some(Endpoints {
+                authorize: format!("{base}/authorize"),
+                token: format!("{base}/token"),
+                client_auth: Post,
+            });
+        }
+        "github" => (
+            "https://github.com/login/oauth/authorize",
+            "https://github.com/login/oauth/access_token",
+            Post,
+        ),
+        "gitlab" => (
+            "https://gitlab.com/oauth/authorize",
+            "https://gitlab.com/oauth/token",
+            Post,
+        ),
+        "notion" => (
+            "https://api.notion.com/v1/oauth/authorize",
+            "https://api.notion.com/v1/oauth/token",
+            Basic,
+        ),
+        "linear" => (
+            "https://linear.app/oauth/authorize",
+            "https://api.linear.app/oauth/token",
+            Post,
+        ),
+        "slack" => (
+            "https://slack.com/oauth/v2/authorize",
+            "https://slack.com/api/oauth.v2.access",
+            Post,
+        ),
+        "asana" => (
+            "https://app.asana.com/-/oauth_authorize",
+            "https://app.asana.com/-/oauth_token",
+            Post,
+        ),
+        "dropbox" => (
+            "https://www.dropbox.com/oauth2/authorize",
+            "https://api.dropboxapi.com/oauth2/token",
+            Post,
+        ),
+        "spotify" => (
+            "https://accounts.spotify.com/authorize",
+            "https://accounts.spotify.com/api/token",
+            Basic,
+        ),
+        "hubspot" => (
+            "https://app.hubspot.com/oauth/authorize",
+            "https://api.hubapi.com/oauth/v1/token",
+            Post,
+        ),
+        "reddit" => (
+            "https://www.reddit.com/api/v1/authorize",
+            "https://www.reddit.com/api/v1/access_token",
+            Basic,
+        ),
+        _ => return None,
+    };
+    Some(Endpoints {
+        authorize: authorize.into(),
+        token: token.into(),
+        client_auth,
+    })
+}
+
+/// Sends a token request and reads the answer. Every provider uses the same format.
+pub async fn request_token(
+    request: RequestBuilder,
+    client_auth: ClientAuth,
+    client_id: &str,
+    client_secret: Option<&str>,
+    form: &[(&str, &str)],
+    label: &str,
+) -> anyhow::Result<OAuthTokenResult> {
+    let mut form = form.to_vec();
+    let request = match (client_auth, client_secret) {
+        (ClientAuth::Basic, Some(secret)) => {
+            // RFC 6749 wants both parts form-encoded before they are joined.
+            let encode = |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
+            request.basic_auth(encode(client_id), Some(encode(secret)))
+        }
+        (ClientAuth::Post, Some(secret)) => {
+            form.extend([("client_id", client_id), ("client_secret", secret)]);
+            request
+        }
+        _ => {
+            form.push(("client_id", client_id));
+            request
+        }
+    };
+    let request = request.header("Accept", "application/json").form(&form);
+    let value = send_json(request, label).await?;
+    if let Some(error) = value.get("error").and_then(Value::as_str) {
+        let detail = value.get("error_description").and_then(Value::as_str);
+        anyhow::bail!("{label} error: {}", detail.unwrap_or(error));
+    }
+    serde_json::from_value(value).with_context(|| format!("{label} returned no access token"))
+}
+
 pub fn build_oauth_authorize_url(
     provider: &str,
     client_id: &str,
@@ -52,29 +190,9 @@ pub fn build_oauth_authorize_url(
     allow_write: bool,
 ) -> anyhow::Result<String> {
     let scopes = oauth_scopes(provider, allow_write);
-    let mut url = if is_google_provider(provider) {
-        Url::parse("https://accounts.google.com/o/oauth2/v2/auth")?
-    } else if is_microsoft_provider(provider) {
-        let tenant = sanitize_tenant_id(tenant_id.unwrap_or("common"));
-        Url::parse(&format!(
-            "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"
-        ))?
-    } else {
-        match provider {
-            "github" => Url::parse("https://github.com/login/oauth/authorize")?,
-            "gitlab" => Url::parse("https://gitlab.com/oauth/authorize")?,
-            "notion" => Url::parse("https://api.notion.com/v1/oauth/authorize")?,
-            "linear" => Url::parse("https://linear.app/oauth/authorize")?,
-            "slack" => Url::parse("https://slack.com/oauth/v2/authorize")?,
-            "discord" => Url::parse("https://discord.com/api/oauth2/authorize")?,
-            "asana" => Url::parse("https://app.asana.com/-/oauth_authorize")?,
-            "dropbox" => Url::parse("https://www.dropbox.com/oauth2/authorize")?,
-            "spotify" => Url::parse("https://accounts.spotify.com/authorize")?,
-            "hubspot" => Url::parse("https://app.hubspot.com/oauth/authorize")?,
-            "reddit" => Url::parse("https://www.reddit.com/api/v1/authorize")?,
-            other => anyhow::bail!("OAuth is not supported for '{other}'"),
-        }
-    };
+    let endpoints = endpoints(provider, tenant_id)
+        .with_context(|| format!("OAuth is not supported for '{provider}'"))?;
+    let mut url = Url::parse(&endpoints.authorize)?;
 
     {
         let mut q = url.query_pairs_mut();
@@ -214,7 +332,7 @@ fn oauth_scopes(provider: &str, allow_write: bool) -> Vec<String> {
             s
         }
         _ => catalog_entry(provider)
-            .map(|e| e.default_scopes)
+            .map(|e| e.default_scopes.clone())
             .unwrap_or_default(),
     }
 }
@@ -228,285 +346,109 @@ pub async fn exchange_oauth_code(
     code: &str,
     tenant_id: Option<&str>,
 ) -> anyhow::Result<OAuthTokenResult> {
-    let resp = if is_google_provider(provider) {
-        client
-            .post("https://oauth2.googleapis.com/token")
-            .form(&[
-                ("code", code),
-                ("client_id", client_id),
-                ("client_secret", client_secret),
-                ("redirect_uri", redirect_uri),
-                ("grant_type", "authorization_code"),
-            ])
-            .send()
-            .await?
-    } else if is_microsoft_provider(provider) {
-        let tenant = sanitize_tenant_id(tenant_id.unwrap_or("common"));
-        client
-            .post(format!(
-                "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
-            ))
-            .form(&[
-                ("code", code),
-                ("client_id", client_id),
-                ("client_secret", client_secret),
-                ("redirect_uri", redirect_uri),
-                ("grant_type", "authorization_code"),
-            ])
-            .send()
-            .await?
-    } else {
-        match provider {
-            "github" => {
-                client
-                    .post("https://github.com/login/oauth/access_token")
-                    .header("Accept", "application/json")
-                    .form(&[
-                        ("code", code),
-                        ("client_id", client_id),
-                        ("client_secret", client_secret),
-                        ("redirect_uri", redirect_uri),
-                    ])
-                    .send()
-                    .await?
-            }
-            "gitlab" => {
-                client
-                    .post("https://gitlab.com/oauth/token")
-                    .form(&[
-                        ("code", code),
-                        ("client_id", client_id),
-                        ("client_secret", client_secret),
-                        ("redirect_uri", redirect_uri),
-                        ("grant_type", "authorization_code"),
-                    ])
-                    .send()
-                    .await?
-            }
-            "notion" => {
-                client
-                    .post("https://api.notion.com/v1/oauth/token")
-                    .basic_auth(client_id, Some(client_secret))
-                    .json(&json!({
-                        "grant_type": "authorization_code",
-                        "code": code,
-                        "redirect_uri": redirect_uri
-                    }))
-                    .send()
-                    .await?
-            }
-            "linear" => {
-                client
-                    .post("https://api.linear.app/oauth/token")
-                    .form(&[
-                        ("code", code),
-                        ("client_id", client_id),
-                        ("client_secret", client_secret),
-                        ("redirect_uri", redirect_uri),
-                        ("grant_type", "authorization_code"),
-                    ])
-                    .send()
-                    .await?
-            }
-            "slack" => {
-                client
-                    .post("https://slack.com/api/oauth.v2.access")
-                    .form(&[
-                        ("code", code),
-                        ("client_id", client_id),
-                        ("client_secret", client_secret),
-                        ("redirect_uri", redirect_uri),
-                    ])
-                    .send()
-                    .await?
-            }
-            "discord" => {
-                client
-                    .post("https://discord.com/api/oauth2/token")
-                    .form(&[
-                        ("code", code),
-                        ("client_id", client_id),
-                        ("client_secret", client_secret),
-                        ("redirect_uri", redirect_uri),
-                        ("grant_type", "authorization_code"),
-                    ])
-                    .send()
-                    .await?
-            }
-            "asana" => {
-                client
-                    .post("https://app.asana.com/-/oauth_token")
-                    .form(&[
-                        ("code", code),
-                        ("client_id", client_id),
-                        ("client_secret", client_secret),
-                        ("redirect_uri", redirect_uri),
-                        ("grant_type", "authorization_code"),
-                    ])
-                    .send()
-                    .await?
-            }
-            "dropbox" => {
-                client
-                    .post("https://api.dropboxapi.com/oauth2/token")
-                    .form(&[
-                        ("code", code),
-                        ("client_id", client_id),
-                        ("client_secret", client_secret),
-                        ("redirect_uri", redirect_uri),
-                        ("grant_type", "authorization_code"),
-                    ])
-                    .send()
-                    .await?
-            }
-            "spotify" => {
-                client
-                    .post("https://accounts.spotify.com/api/token")
-                    .basic_auth(client_id, Some(client_secret))
-                    .form(&[
-                        ("code", code),
-                        ("redirect_uri", redirect_uri),
-                        ("grant_type", "authorization_code"),
-                    ])
-                    .send()
-                    .await?
-            }
-            "hubspot" => {
-                client
-                    .post("https://api.hubapi.com/oauth/v1/token")
-                    .form(&[
-                        ("code", code),
-                        ("client_id", client_id),
-                        ("client_secret", client_secret),
-                        ("redirect_uri", redirect_uri),
-                        ("grant_type", "authorization_code"),
-                    ])
-                    .send()
-                    .await?
-            }
-            "reddit" => {
-                client
-                    .post("https://www.reddit.com/api/v1/access_token")
-                    .basic_auth(client_id, Some(client_secret))
-                    .form(&[
-                        ("code", code),
-                        ("redirect_uri", redirect_uri),
-                        ("grant_type", "authorization_code"),
-                    ])
-                    .send()
-                    .await?
-            }
-            other => anyhow::bail!("OAuth exchange unsupported for '{other}'"),
-        }
-    };
-
-    if !resp.status().is_success() {
-        return Err(error_text(resp, &format!("{provider} OAuth")).await);
-    }
-    let val: Value = resp.json().await.context("decode OAuth token response")?;
-    if let Some(err) = val.get("error").and_then(|v| v.as_str()) {
-        let desc = val
-            .get("error_description")
-            .and_then(|v| v.as_str())
-            .unwrap_or(err);
-        anyhow::bail!("{provider} OAuth error: {desc}");
-    }
-    let access_token = val
-        .get("access_token")
-        .and_then(|v| v.as_str())
-        .context("OAuth response missing access_token")?
-        .to_string();
-    Ok(OAuthTokenResult {
-        access_token,
-        refresh_token: val
-            .get("refresh_token")
-            .and_then(|v| v.as_str())
-            .map(str::to_string),
-        expires_in: val.get("expires_in").and_then(|v| v.as_i64()),
-        scope: val.get("scope").and_then(|v| v.as_str()).map(str::to_string),
-    })
+    let endpoints = endpoints(provider, tenant_id)
+        .with_context(|| format!("OAuth is not supported for '{provider}'"))?;
+    let form = [
+        ("grant_type", "authorization_code"),
+        ("code", code),
+        ("redirect_uri", redirect_uri),
+    ];
+    request_token(
+        client.post(&endpoints.token),
+        endpoints.client_auth,
+        client_id,
+        Some(client_secret),
+        &form,
+        &format!("{provider} OAuth"),
+    )
+    .await
 }
 
-/// Refreshes expiring OAuth tokens (Google, Microsoft, Dropbox, Spotify, HubSpot, Reddit, GitLab)
-/// and persists updated credentials back into SQLite.
+/// One lock per connector. Many services invalidate a refresh token as soon as it is used, so
+/// two refreshes at the same time would sign the user out.
+fn refresh_lock(id: &[u8]) -> Arc<tokio::sync::Mutex<()>> {
+    type Locks = Mutex<HashMap<Vec<u8>, Arc<tokio::sync::Mutex<()>>>>;
+    static LOCKS: LazyLock<Locks> = LazyLock::new(Mutex::default);
+    let mut locks = LOCKS.lock().unwrap();
+    locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+    locks.entry(id.to_vec()).or_default().clone()
+}
+
+fn is_expiring(secrets: &ConnectorSecrets) -> bool {
+    secrets.token_expires_at.is_some_and(|at| at <= now_unix() + 60)
+}
+
+/// Returns the connector's credentials and renews an OAuth token that is about to expire.
 pub async fn resolve_fresh_secrets(
     pool: &SqlitePool,
     config: &Config,
     client: &Client,
     row: &ConnectorDbRow,
 ) -> anyhow::Result<ConnectorSecrets> {
-    let mut secrets: ConnectorSecrets = decrypt_json(config, &row.credentials_enc)?;
-    let now = now_unix();
-    let expired = secrets.token_expires_at.is_some_and(|exp| exp <= now + 60);
-    if !expired {
+    let secrets: ConnectorSecrets = decrypt_json(config, &row.credentials_enc)?;
+    if !is_expiring(&secrets) || secrets.refresh_token.is_none() {
         return Ok(secrets);
     }
 
-    let (Some(refresh), Some(client_id), Some(client_secret)) = (
+    let lock = refresh_lock(&row.id);
+    let _guard = lock.lock().await;
+    // Another request may have renewed the token while this one waited.
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT credentials_enc FROM connectors WHERE id = ?")
+            .bind(&row.id)
+            .fetch_optional(pool)
+            .await?;
+    let mut secrets: ConnectorSecrets = match stored {
+        Some(stored) => decrypt_json(config, &stored)?,
+        None => secrets,
+    };
+    let (true, Some(refresh), Some(client_id)) = (
+        is_expiring(&secrets),
         secrets.refresh_token.clone(),
         secrets.client_id.clone(),
-        secrets.client_secret.clone(),
     ) else {
         return Ok(secrets);
     };
 
-    let token_url = if is_google_provider(&row.provider) {
-        "https://oauth2.googleapis.com/token".to_string()
-    } else if is_microsoft_provider(&row.provider) {
-        let tenant = sanitize_tenant_id(secrets.tenant_id.as_deref().unwrap_or("common"));
-        format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token")
+    let secret = secrets.client_secret.as_deref();
+    let renewed = if let Some(oauth) = &secrets.mcp_oauth {
+        let mcp_url = row.parsed_config().mcp_url.unwrap_or_default();
+        oauth.refresh(client, &mcp_url, (&client_id, secret), &refresh).await
     } else {
-        match row.provider.as_str() {
-            "dropbox" => "https://api.dropboxapi.com/oauth2/token".to_string(),
-            "spotify" => "https://accounts.spotify.com/api/token".to_string(),
-            "hubspot" => "https://api.hubapi.com/oauth/v1/token".to_string(),
-            "reddit" => "https://www.reddit.com/api/v1/access_token".to_string(),
-            "gitlab" => "https://gitlab.com/oauth/token".to_string(),
-            _ => return Ok(secrets),
-        }
-    };
-
-    let use_basic = matches!(row.provider.as_str(), "spotify" | "reddit");
-    let mut req = client.post(&token_url);
-    if use_basic {
-        req = req.basic_auth(&client_id, Some(&client_secret)).form(&[
-            ("refresh_token", refresh.as_str()),
-            ("grant_type", "refresh_token"),
-        ]);
-    } else {
-        req = req.form(&[
-            ("refresh_token", refresh.as_str()),
-            ("client_id", client_id.as_str()),
-            ("client_secret", client_secret.as_str()),
-            ("grant_type", "refresh_token"),
-        ]);
-    }
-
-    let resp = req.send().await.context("refresh OAuth token")?;
-    if !resp.status().is_success() {
-        return Err(error_text(resp, "OAuth token refresh").await);
-    }
-    let val: Value = resp.json().await.context("decode refreshed token")?;
-    if let Some(tok) = val.get("access_token").and_then(|v| v.as_str()) {
-        secrets.access_token = Some(tok.to_string());
-    }
-    if let Some(new_ref) = val.get("refresh_token").and_then(|v| v.as_str()) {
-        secrets.refresh_token = Some(new_ref.to_string());
-    }
-    if let Some(exp_in) = val.get("expires_in").and_then(|v| v.as_i64()) {
-        secrets.token_expires_at = Some(now + exp_in);
-    }
-
-    if let Ok(enc) = encrypt_json(config, &secrets) {
-        let _ = sqlx::query(
-            "UPDATE connectors SET credentials_enc = ?, updated_at = ? WHERE id = ?",
+        let Some(endpoints) = endpoints(&row.provider, secrets.tenant_id.as_deref()) else {
+            return Ok(secrets);
+        };
+        request_token(
+            client.post(&endpoints.token),
+            endpoints.client_auth,
+            &client_id,
+            secret,
+            &[("grant_type", "refresh_token"), ("refresh_token", &refresh)],
+            &format!("{} OAuth", row.provider),
         )
-        .bind(&enc)
-        .bind(now)
+        .await
+    }
+    .context("the sign-in could not be renewed. Connect this app again if it keeps failing")?;
+
+    secrets.apply(renewed);
+    let encrypted = encrypt_json(config, &secrets)?;
+    sqlx::query("UPDATE connectors SET credentials_enc = ?, updated_at = ? WHERE id = ?")
+        .bind(&encrypted)
+        .bind(now_unix())
         .bind(&row.id)
         .execute(pool)
-        .await;
-    }
-
+        .await
+        .context("save the renewed sign-in")?;
     Ok(secrets)
+}
+
+impl ConnectorSecrets {
+    pub fn apply(&mut self, token: OAuthTokenResult) {
+        self.access_token = Some(token.access_token);
+        // Without a new refresh token, the old one stays valid.
+        if token.refresh_token.is_some() {
+            self.refresh_token = token.refresh_token;
+        }
+        self.token_expires_at = token.expires_in.map(|secs| now_unix() + secs);
+    }
 }

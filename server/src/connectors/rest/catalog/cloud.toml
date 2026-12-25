@@ -1,0 +1,215 @@
+# Hosting, networking and uptime.
+
+[[connector]]
+id = "heroku"
+name = "Heroku"
+category = "Cloud & Infra"
+description = "Check apps, dynos and releases, and restart dynos."
+accent = "#79589f"
+base = "https://api.heroku.com"
+auth = "bearer"
+token_label = "API token"
+hint = "Create one with 'heroku authorizations:create', or copy your key from Heroku account settings."
+docs = "https://devcenter.heroku.com/articles/platform-api-reference"
+tags = ["hosting", "deploy", "apps"]
+headers = { Accept = "application/vnd.heroku+json; version=3" }
+verify = "/account"
+account = "/email"
+[[connector.tool]]
+name = "heroku_apps"
+description = "List apps."
+get = "/apps"
+fields = ["id", "name", "web_url", "region.name", "stack.name", "released_at", "maintenance"]
+[[connector.tool]]
+name = "heroku_dynos"
+description = "List an app's dynos and their state."
+get = "/apps/{app}/dynos"
+params = ["app! path : App name"]
+fields = ["name", "type", "size", "state", "command", "updated_at"]
+[[connector.tool]]
+name = "heroku_releases"
+description = "List an app's releases."
+get = "/apps/{app}/releases"
+params = ["app! path : App name"]
+headers = { Range = "version ..; order=desc,max=10" }
+fields = ["version", "status", "description", "user.email", "created_at", "current"]
+[[connector.tool]]
+name = "heroku_restart"
+description = "Restart all dynos of an app."
+delete = "/apps/{app}/dynos"
+params = ["app! path : App name"]
+
+[[connector]]
+id = "hetzner"
+name = "Hetzner Cloud"
+category = "Cloud & Infra"
+description = "Monitor servers, and power them on or reboot them."
+accent = "#d50c2d"
+base = "https://api.hetzner.cloud/v1"
+auth = "bearer"
+token_label = "API token"
+hint = "Create a token in Hetzner Console → your project → Security → API tokens. A read-only token is enough for monitoring."
+docs = "https://docs.hetzner.cloud/"
+tags = ["servers", "vps", "hosting"]
+verify = "/servers?per_page=1"
+[[connector.tool]]
+name = "hetzner_servers"
+description = "List servers."
+get = "/servers"
+params = ["name string : Exact name"]
+pick = "/servers"
+fields = ["id", "name", "status", "public_net.ipv4.ip", "server_type.name", "location.name", "image.name", "created"]
+[[connector.tool]]
+name = "hetzner_reboot_server"
+description = "Gracefully reboot a server."
+post = "/servers/{id}/actions/reboot"
+params = ["id! path : Server ID"]
+pick = "/action"
+[[connector.tool]]
+name = "hetzner_power_on"
+description = "Power on a server."
+post = "/servers/{id}/actions/poweron"
+params = ["id! path : Server ID"]
+pick = "/action"
+
+[[connector]]
+id = "linode"
+name = "Linode (Akamai)"
+category = "Cloud & Infra"
+description = "Check Linode instances and reboot them."
+accent = "#00a95c"
+base = "https://api.linode.com/v4"
+auth = "bearer"
+token_label = "Personal access token"
+hint = "Create a token in Cloud Manager → API Tokens with Linodes and Account access."
+docs = "https://techdocs.akamai.com/linode-api/reference/api"
+tags = ["servers", "vps", "hosting"]
+verify = "/profile"
+account = "/username"
+[[connector.tool]]
+name = "linode_instances"
+description = "List Linode instances."
+get = "/linode/instances"
+pick = "/data"
+fields = ["id", "label", "status", "ipv4", "region", "type", "updated"]
+[[connector.tool]]
+name = "linode_reboot"
+description = "Reboot an instance."
+post = "/linode/instances/{id}/reboot"
+params = ["id! path : Instance ID"]
+
+[[connector]]
+id = "vultr"
+name = "Vultr"
+category = "Cloud & Infra"
+description = "Check instances and account balance, and reboot servers."
+accent = "#007bfc"
+base = "https://api.vultr.com/v2"
+auth = "bearer"
+token_label = "API key"
+hint = "Enable the API in Vultr → Account → API and allow this server's IP address."
+docs = "https://www.vultr.com/api/"
+tags = ["servers", "vps", "hosting"]
+verify = "/account"
+account = "/account/name"
+[[connector.tool]]
+name = "vultr_instances"
+description = "List instances."
+get = "/instances"
+pick = "/instances"
+fields = ["id", "label", "main_ip", "status", "power_status", "region", "plan", "os"]
+[[connector.tool]]
+name = "vultr_account"
+description = "Get the account balance and pending charges."
+get = "/account"
+pick = "/account"
+fields = ["name", "balance", "pending_charges", "last_payment_date"]
+[[connector.tool]]
+name = "vultr_reboot"
+description = "Reboot an instance."
+post = "/instances/{id}/reboot"
+params = ["id! path : Instance ID"]
+
+[[connector]]
+id = "tailscale"
+name = "Tailscale"
+category = "Cloud & Infra"
+description = "See which devices are in your tailnet and whether they are up to date."
+accent = "#242424"
+base = "https://api.tailscale.com/api/v2"
+auth = "bearer"
+token_label = "API access token"
+token_placeholder = "tskey-api-…"
+hint = "Create a token in Tailscale admin → Settings → Keys."
+docs = "https://tailscale.com/api"
+tags = ["vpn", "network", "devices"]
+verify = "/tailnet/-/devices"
+[[connector.tool]]
+name = "tailscale_devices"
+description = "List devices in the tailnet."
+get = "/tailnet/-/devices"
+pick = "/devices"
+fields = ["id", "name", "hostname", "os", "addresses", "lastSeen", "updateAvailable", "clientVersion", "user"]
+
+[[connector]]
+id = "better_stack"
+name = "Better Stack Uptime"
+category = "Cloud & Infra"
+description = "See monitor status and incidents, and acknowledge them."
+accent = "#5b63d3"
+base = "https://uptime.betterstack.com/api/v2"
+auth = "bearer"
+token_label = "Uptime API token"
+hint = "Copy the token from Better Stack → API tokens."
+docs = "https://betterstack.com/docs/uptime/api/getting-started-with-uptime-api/"
+tags = ["uptime", "monitoring", "incidents"]
+verify = "/monitors?per_page=1"
+[[connector.tool]]
+name = "betterstack_monitors"
+description = "List monitors and their status."
+get = "/monitors"
+params = ["limit int(50,1,100) =per_page : Max results"]
+pick = "/data"
+fields = ["id", "attributes.pronounceable_name", "attributes.url", "attributes.status", "attributes.last_checked_at"]
+[[connector.tool]]
+name = "betterstack_incidents"
+description = "List recent incidents."
+get = "https://uptime.betterstack.com/api/v3/incidents"
+params = ["limit int(15,1,50) =per_page : Max results"]
+pick = "/data"
+fields = ["id", "attributes.name", "attributes.cause", "attributes.started_at", "attributes.acknowledged_at", "attributes.resolved_at"]
+[[connector.tool]]
+name = "betterstack_acknowledge"
+description = "Acknowledge an incident."
+post = "https://uptime.betterstack.com/api/v3/incidents/{id}/acknowledge"
+params = ["id! path : Incident ID"]
+
+[[connector]]
+id = "healthchecks"
+name = "Healthchecks.io"
+category = "Cloud & Infra"
+description = "Watch cron jobs and background tasks, and pause their checks."
+accent = "#22bc66"
+base = "https://healthchecks.io/api/v3"
+base_url = "optional"
+base_label = "API URL (optional)"
+base_example = "https://hc.example.com/api/v3"
+auth = "header:X-Api-Key"
+token_label = "Project API key"
+hint = "Create a key in Healthchecks → Project settings → API access."
+docs = "https://healthchecks.io/docs/api/"
+tags = ["cron", "monitoring", "uptime"]
+verify = "/checks/"
+[[connector.tool]]
+name = "healthchecks_list"
+description = "List checks with their status and last ping."
+get = "/checks/"
+params = ["tag string : Tag filter"]
+pick = "/checks"
+fields = ["uuid", "name", "status", "last_ping", "next_ping", "tags", "schedule", "timeout", "grace"]
+[[connector.tool]]
+name = "healthchecks_pause"
+description = "Pause monitoring of a check until its next ping."
+post = "/checks/{uuid}/pause"
+params = ["uuid! path : Check UUID"]
+fields = ["name", "status"]

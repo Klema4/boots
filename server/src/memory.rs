@@ -4,7 +4,6 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::collections::HashSet;
-use std::time::Duration;
 use tracing::{debug, info, warn};
 
 use crate::ids::{entity_id_bytes, entity_id_to_string, new_entity_id, now_unix};
@@ -177,10 +176,7 @@ pub fn schedule_post_turn_jobs(
     let bot_id = bot_id.to_vec();
 
     tokio::spawn(async move {
-        let client = Client::builder()
-            .timeout(Duration::from_secs(20))
-            .build()
-            .unwrap_or_else(|_| Client::new());
+        let client = crate::connectors::http::model_client();
 
         // A second extraction could paraphrase and duplicate a deliberate save.
         if !explicit_memory

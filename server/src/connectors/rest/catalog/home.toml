@@ -1,0 +1,456 @@
+# Self-hosted services. The base URL usually points to a private network address.
+
+[[connector]]
+id = "n8n"
+name = "n8n"
+category = "Home & Self-hosted"
+description = "Inspect workflows and failed executions, and switch workflows on or off."
+accent = "#ea4b71"
+base_url = "required"
+base_label = "n8n URL"
+base_example = "https://n8n.example.com"
+auth = "header:X-N8N-API-KEY"
+token_label = "API key"
+hint = "Create a key in n8n → Settings → n8n API."
+docs = "https://docs.n8n.io/api/"
+tags = ["automation", "workflows"]
+verify = "/api/v1/workflows?limit=1"
+[[connector.tool]]
+name = "n8n_workflows"
+description = "List workflows."
+get = "/api/v1/workflows"
+params = ["active bool : Only active or inactive", "limit int(30,1,100) : Max results"]
+pick = "/data"
+fields = ["id", "name", "active", "updatedAt"]
+[[connector.tool]]
+name = "n8n_executions"
+description = "List recent executions."
+get = "/api/v1/executions"
+params = ["status enum(error,success,waiting) : Status", "workflow_id string =workflowId : Workflow ID", "limit int(15,1,50) : Max results"]
+pick = "/data"
+fields = ["id", "workflowId", "status", "mode", "startedAt", "stoppedAt"]
+[[connector.tool]]
+name = "n8n_activate"
+description = "Activate a workflow."
+post = "/api/v1/workflows/{id}/activate"
+params = ["id! path : Workflow ID"]
+fields = ["id", "name", "active"]
+[[connector.tool]]
+name = "n8n_deactivate"
+description = "Deactivate a workflow."
+post = "/api/v1/workflows/{id}/deactivate"
+params = ["id! path : Workflow ID"]
+fields = ["id", "name", "active"]
+
+[[connector]]
+id = "coolify"
+name = "Coolify"
+category = "Home & Self-hosted"
+description = "Check applications and servers on Coolify, and trigger deployments."
+accent = "#8c52ff"
+base_url = "required"
+base_label = "Coolify URL"
+base_example = "https://coolify.example.com"
+auth = "bearer"
+token_label = "API token"
+hint = "Enable the API in Coolify → Settings, then create a token in Keys & Tokens."
+docs = "https://coolify.io/docs/api-reference/authorization"
+tags = ["hosting", "deploy", "docker"]
+verify = "/api/v1/version"
+[[connector.tool]]
+name = "coolify_applications"
+description = "List applications."
+get = "/api/v1/applications"
+fields = ["uuid", "name", "fqdn", "status", "git_repository", "git_branch"]
+[[connector.tool]]
+name = "coolify_servers"
+description = "List servers."
+get = "/api/v1/servers"
+fields = ["uuid", "name", "ip", "description", "is_reachable", "is_usable"]
+[[connector.tool]]
+name = "coolify_deploy"
+description = "Deploy an application or service."
+get = "/api/v1/deploy"
+write = true
+params = ["uuid! string : Application or service UUID", "force bool : Rebuild without cache"]
+
+[[connector]]
+id = "portainer"
+name = "Portainer"
+category = "Home & Self-hosted"
+description = "See Docker environments, containers and stacks, and restart containers."
+accent = "#13bef9"
+base_url = "required"
+base_label = "Portainer URL"
+base_example = "https://portainer.example.com:9443"
+auth = "header:X-API-Key"
+token_label = "Access token"
+token_placeholder = "ptr_…"
+hint = "Create a token in Portainer → My account → Access tokens. HTTPS needs a trusted certificate."
+docs = "https://docs.portainer.io/api/access"
+tags = ["docker", "containers"]
+verify = "/api/users/me"
+account = "/Username"
+[[connector.tool]]
+name = "portainer_environments"
+description = "List environments and their IDs."
+get = "/api/endpoints"
+fields = ["Id", "Name", "Status", "Type", "URL"]
+[[connector.tool]]
+name = "portainer_containers"
+description = "List containers in an environment."
+get = "/api/endpoints/{environment_id}/docker/containers/json"
+params = ["environment_id! path : Environment ID", "all bool : Include stopped containers"]
+fields = ["Id", "Names", "Image", "State", "Status"]
+[[connector.tool]]
+name = "portainer_restart_container"
+description = "Restart a container."
+post = "/api/endpoints/{environment_id}/docker/containers/{container_id}/restart"
+params = ["environment_id! path : Environment ID", "container_id! path : Container ID or name"]
+
+[[connector]]
+id = "jellyfin"
+name = "Jellyfin"
+category = "Home & Self-hosted"
+description = "Search your media library and see what is playing."
+accent = "#aa5cc3"
+base_url = "required"
+base_label = "Jellyfin URL"
+base_example = "http://192.168.1.10:8096"
+auth = "header:X-Emby-Token"
+token_label = "API key"
+hint = "Create a key in Jellyfin → Dashboard → API keys."
+docs = "https://api.jellyfin.org/"
+tags = ["media", "movies", "tv", "music"]
+verify = "/System/Info"
+account = "/ServerName"
+[[connector.tool]]
+name = "jellyfin_search"
+description = "Search the media library."
+get = "/Items"
+params = ["query! string =searchTerm : Title", "types string =includeItemTypes : Comma-separated: Movie,Series,Episode,Audio", "limit int(15,1,50) : Max results"]
+fixed = { recursive = "true", fields = "Overview,Genres" }
+pick = "/Items"
+fields = ["Id", "Name", "Type", "ProductionYear", "SeriesName", "Overview", "Genres", "CommunityRating"]
+[[connector.tool]]
+name = "jellyfin_sessions"
+description = "List active sessions and what they are playing."
+get = "/Sessions"
+params = ["active_within int(960,60,86400) =activeWithinSeconds : Seconds since last activity"]
+fields = ["UserName", "Client", "DeviceName", "NowPlayingItem.Name", "NowPlayingItem.SeriesName", "PlayState.IsPaused"]
+
+[[connector]]
+id = "immich"
+name = "Immich"
+category = "Home & Self-hosted"
+description = "Search your photo library by its contents and browse albums."
+accent = "#4250af"
+base_url = "required"
+base_label = "Immich URL"
+base_example = "http://192.168.1.10:2283"
+auth = "header:x-api-key"
+token_label = "API key"
+hint = "Create a key in Immich → Account settings → API keys."
+docs = "https://api.immich.app/"
+tags = ["photos", "gallery"]
+verify = "/api/users/me"
+account = "/name"
+[[connector.tool]]
+name = "immich_smart_search"
+description = "Find photos by describing what is in them."
+post = "/api/search/smart"
+read_only = true
+params = ["query! string : Description", "limit int(12,1,50) =size : Max results"]
+pick = "/assets/items"
+fields = ["id", "originalFileName", "type", "localDateTime", "isFavorite"]
+[[connector.tool]]
+name = "immich_albums"
+description = "List albums."
+get = "/api/albums"
+fields = ["id", "albumName", "assetCount", "startDate", "endDate", "shared"]
+
+[[connector]]
+id = "paperless"
+name = "Paperless-ngx"
+category = "Home & Self-hosted"
+description = "Search scanned documents and read their recognized text."
+accent = "#17541f"
+base_url = "required"
+base_label = "Paperless URL"
+base_example = "http://192.168.1.10:8000"
+auth = "prefix:Token"
+token_label = "API token"
+hint = "Copy the token from Paperless → My profile."
+docs = "https://docs.paperless-ngx.com/api/"
+tags = ["documents", "scans", "ocr"]
+verify = "/api/documents/?page_size=1&fields=id"
+[[connector.tool]]
+name = "paperless_search"
+description = "Full-text search of documents."
+get = "/api/documents/"
+params = ["query! string : Search query", "limit int(10,1,50) =page_size : Max results"]
+fixed = { truncate_content = "true" }
+pick = "/results"
+fields = ["id", "title", "created", "correspondent", "document_type", "tags", "content"]
+[[connector.tool]]
+name = "paperless_get_document"
+description = "Read one document's text."
+get = "/api/documents/{id}/"
+params = ["id! path : Document ID"]
+fields = ["id", "title", "created", "content", "notes"]
+
+[[connector]]
+id = "linkding"
+name = "linkding"
+category = "Home & Self-hosted"
+description = "Search and save bookmarks in linkding."
+accent = "#5856e0"
+base_url = "required"
+base_label = "linkding URL"
+base_example = "https://links.example.com"
+auth = "prefix:Token"
+token_label = "REST API token"
+hint = "Copy the token from linkding → Settings → Integrations."
+docs = "https://linkding.link/api/"
+tags = ["bookmarks", "links"]
+verify = "/api/user/profile/"
+[[connector.tool]]
+name = "linkding_search"
+description = "Search bookmarks."
+get = "/api/bookmarks/"
+params = ["query string =q : Search text or #tag", "limit int(20,1,100) : Max results"]
+pick = "/results"
+fields = ["id", "url", "title", "description", "notes", "tag_names", "date_added"]
+[[connector.tool]]
+name = "linkding_save"
+description = "Save a bookmark."
+post = "/api/bookmarks/"
+params = ["url! string : URL", "title string : Title", "description string : Description", "tags list =tag_names : Tags"]
+fields = ["id", "url", "title"]
+
+[[connector]]
+id = "miniflux"
+name = "Miniflux"
+category = "Home & Self-hosted"
+description = "Read unread RSS entries and subscribe to feeds."
+accent = "#33995b"
+base_url = "required"
+base_label = "Miniflux URL"
+base_example = "https://rss.example.com"
+auth = "header:X-Auth-Token"
+token_label = "API key"
+hint = "Create a key in Miniflux → Settings → API keys."
+docs = "https://miniflux.app/docs/api.html"
+tags = ["rss", "news", "reader"]
+verify = "/v1/me"
+account = "/username"
+[[connector.tool]]
+name = "miniflux_entries"
+description = "List feed entries, newest first."
+get = "/v1/entries"
+params = ["status enum(unread,read) : Status", "query string =search : Search text", "limit int(20,1,100) : Max results"]
+fixed = { direction = "desc", order = "published_at" }
+pick = "/entries"
+fields = ["id", "title", "url", "published_at", "feed.title", "status"]
+[[connector.tool]]
+name = "miniflux_add_feed"
+description = "Subscribe to a feed."
+post = "/v1/feeds"
+params = ["feed_url! string : Feed URL", "category_id int : Category ID"]
+
+[[connector]]
+id = "vikunja"
+name = "Vikunja"
+category = "Home & Self-hosted"
+description = "Manage tasks and projects in Vikunja."
+accent = "#196aff"
+base_url = "required"
+base_label = "Vikunja URL"
+base_example = "https://todo.example.com"
+auth = "bearer"
+token_label = "API token"
+token_placeholder = "tk_…"
+hint = "Create a token in Vikunja → Settings → API tokens with task and project access."
+docs = "https://vikunja.io/docs/api-documentation/"
+tags = ["tasks", "todo", "projects"]
+verify = "/api/v1/projects?per_page=1"
+[[connector.tool]]
+name = "vikunja_projects"
+description = "List projects."
+get = "/api/v1/projects"
+fields = ["id", "title", "description", "is_archived"]
+[[connector.tool]]
+name = "vikunja_project_tasks"
+description = "List tasks in a project."
+get = "/api/v1/projects/{project_id}/tasks"
+params = ["project_id! path : Project ID", "query string =s : Search text", "limit int(40,1,50) =per_page : Max results"]
+fields = ["id", "title", "done", "due_date", "priority", "description"]
+[[connector.tool]]
+name = "vikunja_create_task"
+description = "Create a task."
+put = "/api/v1/projects/{project_id}/tasks"
+params = ["project_id! path : Project ID", "title! string : Title", "description string : Description", "due_date string : RFC 3339", "priority int(0,0,5) : Priority"]
+fields = ["id", "title", "due_date"]
+[[connector.tool]]
+name = "vikunja_complete_task"
+description = "Mark a task as done."
+post = "/api/v1/tasks/{task_id}"
+params = ["task_id! path : Task ID"]
+fixed = { done = true }
+fields = ["id", "title", "done"]
+
+[[connector]]
+id = "mealie"
+name = "Mealie"
+category = "Home & Self-hosted"
+description = "Search your recipes, meal plan and shopping lists."
+accent = "#e58325"
+base_url = "required"
+base_label = "Mealie URL"
+base_example = "http://192.168.1.10:9925"
+auth = "bearer"
+token_label = "API token"
+hint = "Create a token in Mealie → Profile → API tokens."
+docs = "https://docs.mealie.io/documentation/getting-started/api-usage/"
+tags = ["recipes", "cooking", "meal-plan"]
+verify = "/api/users/self"
+account = "/fullName"
+[[connector.tool]]
+name = "mealie_search"
+description = "Search recipes."
+get = "/api/recipes"
+params = ["query string =search : Search text", "limit int(15,1,50) =perPage : Max results"]
+pick = "/items"
+fields = ["slug", "name", "description", "totalTime", "rating"]
+[[connector.tool]]
+name = "mealie_recipe"
+description = "Read a recipe."
+get = "/api/recipes/{slug}"
+params = ["slug! path : Recipe slug"]
+fields = ["name", "description", "recipeServings", "totalTime", "recipeIngredient", "recipeInstructions"]
+[[connector.tool]]
+name = "mealie_import"
+description = "Import a recipe from a web page."
+post = "/api/recipes/create/url"
+params = ["url! string : Recipe page URL"]
+
+[[connector]]
+id = "sonarr"
+name = "Sonarr"
+category = "Home & Self-hosted"
+description = "See upcoming episodes and your TV library."
+accent = "#00ccff"
+base_url = "required"
+base_label = "Sonarr URL"
+base_example = "http://192.168.1.10:8989"
+auth = "header:X-Api-Key"
+token_label = "API key"
+hint = "Copy the key from Sonarr → Settings → General."
+docs = "https://sonarr.tv/docs/api/"
+tags = ["tv", "media"]
+verify = "/api/v3/system/status"
+account = "/instanceName"
+[[connector.tool]]
+name = "sonarr_calendar"
+description = "List upcoming episodes."
+get = "/api/v3/calendar"
+params = ["start string : YYYY-MM-DD", "end string : YYYY-MM-DD"]
+fixed = { includeSeries = "true" }
+fields = ["series.title", "seasonNumber", "episodeNumber", "title", "airDateUtc", "hasFile"]
+[[connector.tool]]
+name = "sonarr_series"
+description = "List series in the library."
+get = "/api/v3/series"
+fields = ["id", "title", "year", "status", "nextAiring", "statistics.percentOfEpisodes"]
+max = 100
+
+[[connector]]
+id = "radarr"
+name = "Radarr"
+category = "Home & Self-hosted"
+description = "See your movie library and upcoming releases."
+accent = "#ffc230"
+base_url = "required"
+base_label = "Radarr URL"
+base_example = "http://192.168.1.10:7878"
+auth = "header:X-Api-Key"
+token_label = "API key"
+hint = "Copy the key from Radarr → Settings → General."
+docs = "https://radarr.video/docs/api/"
+tags = ["movies", "media"]
+verify = "/api/v3/system/status"
+account = "/instanceName"
+[[connector.tool]]
+name = "radarr_movies"
+description = "List movies in the library."
+get = "/api/v3/movie"
+fields = ["id", "title", "year", "status", "hasFile", "runtime"]
+max = 150
+[[connector.tool]]
+name = "radarr_calendar"
+description = "List upcoming releases."
+get = "/api/v3/calendar"
+params = ["start string : YYYY-MM-DD", "end string : YYYY-MM-DD"]
+fields = ["title", "year", "inCinemas", "digitalRelease", "physicalRelease", "hasFile"]
+
+[[connector]]
+id = "adguard_home"
+name = "AdGuard Home"
+category = "Home & Self-hosted"
+description = "See blocked DNS queries and pause or resume protection."
+accent = "#68bc71"
+base_url = "required"
+base_label = "AdGuard Home URL"
+base_example = "http://192.168.1.2:3000"
+auth = "basic"
+username_label = "Username"
+username_placeholder = "admin"
+token_label = "Password"
+token_placeholder = "Password"
+hint = "Use your AdGuard Home web login."
+docs = "https://github.com/AdguardTeam/AdGuardHome/tree/master/openapi"
+tags = ["dns", "ads", "network"]
+verify = "/control/status"
+account = "/version"
+[[connector.tool]]
+name = "adguard_stats"
+description = "Get DNS query statistics."
+get = "/control/stats"
+fields = ["num_dns_queries", "num_blocked_filtering", "avg_processing_time", "top_queried_domains", "top_blocked_domains", "top_clients"]
+[[connector.tool]]
+name = "adguard_set_protection"
+description = "Turn DNS protection on or off, optionally for a limited time."
+post = "/control/protection"
+params = ["enabled! bool : On or off", "duration int : Milliseconds to pause when turning off"]
+
+[[connector]]
+id = "gotify"
+name = "Gotify"
+category = "Home & Self-hosted"
+description = "Read your notifications and send new ones."
+accent = "#3f8fd2"
+base_url = "required"
+base_label = "Gotify URL"
+base_example = "https://push.example.com"
+auth = "header:X-Gotify-Key"
+second = "tool"
+second_label = "Application token"
+token_label = "Client token"
+hint = "Create a client and an application in Gotify. The client token reads messages, the application token sends them."
+docs = "https://gotify.net/api-docs"
+tags = ["push", "notifications"]
+verify = "/current/user"
+account = "/name"
+[[connector.tool]]
+name = "gotify_messages"
+description = "List recent messages."
+get = "/message"
+params = ["limit int(20,1,100) : Max results"]
+pick = "/messages"
+fields = ["id", "title", "message", "priority", "date"]
+[[connector.tool]]
+name = "gotify_send"
+description = "Send a push notification."
+post = "/message"
+use_second = true
+params = ["message! string : Message", "title string : Title", "priority int(5,0,10) : Priority"]

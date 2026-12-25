@@ -151,6 +151,9 @@ pub struct ToggleReactionResponse {
 pub struct SessionMessagesResponse {
     pub session_id: String,
     pub continuation_token: String,
+    /// Older messages exist. Servers before 0.2 always send the whole chat.
+    #[serde(default)]
+    pub has_more: bool,
     pub messages: Vec<MessageRecord>,
 }
 
@@ -379,6 +382,28 @@ pub struct CreateConnectorRequest {
     pub allow_write: bool,
 }
 
+/// Chatting with bots on Discord.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Discord {
+    pub enabled: bool,
+    pub online: bool,
+    pub problem: Option<String>,
+    pub user_name: Option<String>,
+    pub bot_id: Option<String>,
+    pub routines: bool,
+    pub server_url: Option<String>,
+    pub account_url: Option<String>,
+}
+
+/// Only what should change.
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct SaveDiscord {
+    pub enabled: Option<bool>,
+    pub bot_id: Option<String>,
+    pub routines: Option<bool>,
+    pub timezone: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct UpdateConnectorRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -413,6 +438,12 @@ pub struct StartOAuthRequest {
     pub redirect_uri: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tenant_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_preset_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub allow_write: bool,
 }
 
@@ -427,6 +458,9 @@ pub struct StartOAuthResponse {
     pub authorization_url: String,
     pub state: String,
     pub redirect_uri: String,
+    /// The user has to copy the final browser address back into the app.
+    #[serde(default)]
+    pub manual_callback: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -603,8 +637,28 @@ impl BootsClient {
         resp.json().await.context("decode sessions")
     }
 
-    pub async fn list_messages(&self, session_id: &str) -> anyhow::Result<SessionMessagesResponse> {
-        let url = format!("{}/v1/sessions/{session_id}/messages", self.base_url);
+    /// Asks the server to end the running reply. The text written so far is kept.
+    pub async fn stop_reply(&self, session_id: &str) -> anyhow::Result<()> {
+        let url = format!("{}/v1/sessions/{session_id}/stop", self.base_url);
+        self.http
+            .post(&url)
+            .bearer_auth(self.bearer()?)
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+
+    /// Returns the newest `limit` messages.
+    pub async fn list_messages(
+        &self,
+        session_id: &str,
+        limit: usize,
+    ) -> anyhow::Result<SessionMessagesResponse> {
+        let url = format!(
+            "{}/v1/sessions/{session_id}/messages?limit={limit}",
+            self.base_url
+        );
         let resp = self
             .http
             .get(&url)
@@ -848,6 +902,23 @@ impl BootsClient {
         resp.json().await.context("decode tested connector")
     }
 
+    /// `None` until the Discord connector is connected.
+    pub async fn discord(&self) -> anyhow::Result<Option<Discord>> {
+        let request = self.http.get(format!("{}/v1/discord", self.base_url));
+        let resp = ensure_ok(request.bearer_auth(self.bearer()?).send().await?).await?;
+        resp.json().await.context("decode discord settings")
+    }
+
+    pub async fn save_discord(&self, change: &SaveDiscord) -> anyhow::Result<Discord> {
+        let change = SaveDiscord {
+            timezone: iana_time_zone::get_timezone().ok(),
+            ..change.clone()
+        };
+        let request = self.http.put(format!("{}/v1/discord", self.base_url));
+        let resp = request.bearer_auth(self.bearer()?).json(&change).send().await?;
+        ensure_ok(resp).await?.json().await.context("decode discord settings")
+    }
+
     pub async fn set_bot_connector_enabled(
         &self,
         bot_id: &str,
@@ -884,6 +955,19 @@ impl BootsClient {
             .await?;
         let resp = ensure_ok(resp).await?;
         resp.json().await.context("decode oauth start response")
+    }
+
+    /// Finishes a sign-in with the address the browser ended on.
+    pub async fn complete_connector_oauth(&self, url: &str) -> anyhow::Result<ConnectorView> {
+        let resp = self
+            .http
+            .post(format!("{}/v1/connectors/oauth/complete", self.base_url))
+            .bearer_auth(self.bearer()?)
+            .json(&serde_json::json!({ "url": url }))
+            .send()
+            .await?;
+        let resp = ensure_ok(resp).await?;
+        resp.json().await.context("decode connector")
     }
 
     pub async fn save_google_oauth(
@@ -1129,6 +1213,31 @@ impl BootsClient {
             .error_for_status()?;
         Ok(())
     }
+    /// The server address as seen from a phone, or `None` when only this computer can reach it.
+    pub async fn phone_address(&self) -> Option<String> {
+        let mut url = reqwest::Url::parse(&self.base_url).ok()?;
+        let host = url.host_str()?.trim_matches(['[', ']']);
+        let loopback = host == "localhost"
+            || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+        if !loopback {
+            return Some(self.base_url.clone());
+        }
+        // Connecting a UDP socket only picks the outgoing interface. Nothing is sent.
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        socket.connect("192.0.2.1:9").ok()?;
+        url.set_ip_host(socket.local_addr().ok()?.ip()).ok()?;
+        let address = url.as_str().trim_end_matches('/').to_owned();
+        self.http
+            .get(format!("{address}/health"))
+            .timeout(std::time::Duration::from_secs(2))
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        Some(address)
+    }
+
     pub async fn invite(&self, device: bool) -> anyhow::Result<String> {
         #[derive(Deserialize)]
         struct Invite {

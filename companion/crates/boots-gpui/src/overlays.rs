@@ -948,6 +948,7 @@ impl BootsApp {
                         }),
                     ))),
             )
+            .child(self.phone_pairing(accent, cx))
             .child(self.invitations(accent,cx))
             .child(settings_group_title("Custom instructions"))
             .child(

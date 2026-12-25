@@ -210,7 +210,7 @@ mod tests {
                 })
                 .collect();
             assert_eq!(lengths, (2..expected).collect::<Vec<_>>());
-            let saved = api.list_messages(&chat.session_id).await?;
+            let saved = api.list_messages(&chat.session_id, 100).await?;
             assert_eq!(saved.messages.len(), 2);
             assert_eq!(saved.messages[1].content, "Summary");
             let exchange = saved.messages[1].bot_exchange.as_ref().unwrap();
@@ -291,7 +291,7 @@ mod tests {
         assert!(events.iter().any(
             |e| matches!(e, StreamItem::ToolStarted {connector, ..} if connector == "Anna → Petr")
         ));
-        let saved = api.list_messages(&chat.session_id).await?;
+        let saved = api.list_messages(&chat.session_id, 100).await?;
         let answer = &saved.messages[1];
         assert_eq!(answer.content, "Petr doporučuje zelený čaj.");
         let exchange = answer.bot_exchange.as_ref().unwrap();
@@ -392,7 +392,7 @@ mod tests {
                 .any(|e| matches!(e, StreamItem::ToolCompleted { ok: true, .. }))
         );
         assert!(events.iter().any(|e| matches!(e, StreamItem::Question(_))));
-        let saved = client(owner).list_messages(sid).await?;
+        let saved = client(owner).list_messages(sid, 100).await?;
         assert_eq!(saved.messages.len(), 2);
         assert!(saved.messages[0].tool_results.is_empty());
         let results = &saved.messages[1].tool_results;
@@ -434,7 +434,7 @@ mod tests {
             )
             .await?;
         let _: Vec<_> = next.try_collect().await?;
-        let saved = api.list_messages(sid).await?;
+        let saved = api.list_messages(sid, 100).await?;
         assert_eq!(saved.messages[3].content, "Výborně.");
         let interrupted = api.create_session(&bot.id).await?;
         let failed = api
@@ -453,7 +453,7 @@ mod tests {
             state.turn_lock(interrupted_id).lock_owned(),
         )
         .await?;
-        let abandoned = api.list_messages(&interrupted.session_id).await?;
+        let abandoned = api.list_messages(&interrupted.session_id, 100).await?;
         assert_eq!(abandoned.continuation_token, interrupted.continuation_token);
         assert_eq!(abandoned.messages.len(), 1);
         assert_eq!(abandoned.messages[0].role, "user");
@@ -482,7 +482,7 @@ mod tests {
             .await?;
         assert!(changed.try_collect::<Vec<_>>().await.is_err());
         assert!(
-            api.list_messages(&interrupted.session_id)
+            api.list_messages(&interrupted.session_id, 100)
                 .await?
                 .messages
                 .iter()
@@ -501,7 +501,7 @@ mod tests {
                     .contains("403")
             );
         }
-        assert_eq!(api.list_messages(sid).await?.messages.len(), 4);
+        assert_eq!(api.list_messages(sid, 100).await?.messages.len(), 4);
         server.abort();
         Ok(())
     }

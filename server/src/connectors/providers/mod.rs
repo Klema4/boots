@@ -11,8 +11,11 @@ pub mod social_media;
 
 use reqwest::Client;
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
-use crate::connectors::mcp::{format_mcp_label, mcp_discover_tools_with_header};
+use crate::connectors::rest;
+use crate::connectors::mcp::{format_mcp_label, McpServer};
 use crate::connectors::{ConnectorCatalogEntry, ConnectorConfig, ConnectorSecrets, validate_http_url};
 use crate::connectors::tools::ToolDefinition;
 
@@ -21,6 +24,20 @@ pub use crate::connectors::http::{http_client, sanitize_tenant_id};
 pub use crate::connectors::oauth::{
     build_oauth_authorize_url, exchange_oauth_code, resolve_fresh_secrets,
 };
+
+/// Asks each provider module in turn. The one that knows the provider returns `Some`.
+macro_rules! dispatch {
+    ($function:ident($($arg:expr),*)) => {
+        dispatch!(@ $function($($arg),*) rest google microsoft code_hosts project_mgmt
+            communication cloud_infra knowledge packages data_finance social_media)
+    };
+    (@ $function:ident $args:tt $($module:ident)*) => {
+        // Boxed, so the caller does not hold the state of every provider at once.
+        $(if let Some(result) = Box::pin($module::$function $args).await {
+            return result;
+        })*
+    };
+}
 
 #[derive(Debug, Clone)]
 pub struct VerificationOutcome {
@@ -46,20 +63,49 @@ pub fn make_tool(
     }
 }
 
-pub fn all_provider_catalog_entries() -> Vec<ConnectorCatalogEntry> {
-    let mut out = Vec::with_capacity(110);
-    out.extend(google::catalog());
-    out.extend(microsoft::catalog());
-    out.extend(code_hosts::catalog());
-    out.extend(project_mgmt::catalog());
-    out.extend(communication::catalog());
-    out.extend(cloud_infra::catalog());
-    out.extend(knowledge::catalog());
-    out.extend(packages::catalog());
-    out.extend(data_finance::catalog());
-    out.extend(social_media::catalog());
-    out.push(custom_mcp_entry());
-    out
+/// Everything about a provider that never changes while the server runs. Building it once
+/// matters: the catalog has hundreds of entries and used to be rebuilt for each lookup.
+struct Registry {
+    entries: Vec<ConnectorCatalogEntry>,
+    index: HashMap<String, usize>,
+    tools: HashMap<String, Vec<ProviderToolSpec>>,
+}
+
+static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
+    let entries: Vec<_> = [
+        google::catalog(),
+        microsoft::catalog(),
+        code_hosts::catalog(),
+        project_mgmt::catalog(),
+        communication::catalog(),
+        cloud_infra::catalog(),
+        knowledge::catalog(),
+        packages::catalog(),
+        data_finance::catalog(),
+        social_media::catalog(),
+        rest::catalog(),
+        vec![custom_mcp_entry()],
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    Registry {
+        index: entries.iter().enumerate().map(|(i, e)| (e.id.clone(), i)).collect(),
+        tools: entries.iter().map(|e| (e.id.clone(), build_tools(&e.id))).collect(),
+        entries,
+    }
+});
+
+pub fn all_provider_catalog_entries() -> &'static [ConnectorCatalogEntry] {
+    &REGISTRY.entries
+}
+
+pub fn provider_entry(provider: &str) -> Option<&'static ConnectorCatalogEntry> {
+    REGISTRY.index.get(provider).map(|&i| &REGISTRY.entries[i])
+}
+
+pub fn tools_for_provider(provider: &str) -> &'static [ProviderToolSpec] {
+    REGISTRY.tools.get(provider).map_or(&[], Vec::as_slice)
 }
 
 pub fn custom_mcp_entry() -> ConnectorCatalogEntry {
@@ -95,38 +141,23 @@ pub fn custom_mcp_entry() -> ConnectorCatalogEntry {
     }
 }
 
-pub fn tools_for_provider(provider: &str) -> Vec<ProviderToolSpec> {
-    if let Some(t) = google::tools(provider) {
-        return t;
-    }
-    if let Some(t) = microsoft::tools(provider) {
-        return t;
-    }
-    if let Some(t) = code_hosts::tools(provider) {
-        return t;
-    }
-    if let Some(t) = project_mgmt::tools(provider) {
-        return t;
-    }
-    if let Some(t) = communication::tools(provider) {
-        return t;
-    }
-    if let Some(t) = cloud_infra::tools(provider) {
-        return t;
-    }
-    if let Some(t) = knowledge::tools(provider) {
-        return t;
-    }
-    if let Some(t) = packages::tools(provider) {
-        return t;
-    }
-    if let Some(t) = data_finance::tools(provider) {
-        return t;
-    }
-    if let Some(t) = social_media::tools(provider) {
-        return t;
-    }
-    Vec::new()
+fn build_tools(provider: &str) -> Vec<ProviderToolSpec> {
+    [
+        google::tools,
+        microsoft::tools,
+        code_hosts::tools,
+        project_mgmt::tools,
+        communication::tools,
+        cloud_infra::tools,
+        knowledge::tools,
+        packages::tools,
+        data_finance::tools,
+        social_media::tools,
+        rest::tools,
+    ]
+    .iter()
+    .find_map(|tools| tools(provider))
+    .unwrap_or_default()
 }
 
 pub fn count_tools_for_provider(
@@ -138,7 +169,7 @@ pub fn count_tools_for_provider(
         return config.mcp_tools.len();
     }
     tools_for_provider(provider)
-        .into_iter()
+        .iter()
         .filter(|t| allow_write || !t.is_write)
         .count()
 }
@@ -160,13 +191,13 @@ pub async fn verify_connector(
             .as_deref()
             .or(secrets.access_token.as_deref())
             .filter(|s| !s.trim().is_empty());
-        let (server_name, discovered) = mcp_discover_tools_with_header(
+        let server = McpServer {
             client,
-            &mcp_url,
+            url: &mcp_url,
             token,
-            config.mcp_auth_header.as_deref(),
-        )
-        .await?;
+            auth_header: config.mcp_auth_header.as_deref(),
+        };
+        let (server_name, discovered) = server.discover_tools().await?;
         let count = discovered.len();
         let mut next_config = config.clone();
         next_config.mcp_url = Some(mcp_url.clone());
@@ -177,36 +208,7 @@ pub async fn verify_connector(
         });
     }
 
-    if let Some(res) = google::verify(client, provider, secrets, config).await {
-        return res;
-    }
-    if let Some(res) = microsoft::verify(client, provider, secrets, config).await {
-        return res;
-    }
-    if let Some(res) = code_hosts::verify(client, provider, secrets, config).await {
-        return res;
-    }
-    if let Some(res) = project_mgmt::verify(client, provider, secrets, config).await {
-        return res;
-    }
-    if let Some(res) = communication::verify(client, provider, secrets, config).await {
-        return res;
-    }
-    if let Some(res) = cloud_infra::verify(client, provider, secrets, config).await {
-        return res;
-    }
-    if let Some(res) = knowledge::verify(client, provider, secrets, config).await {
-        return res;
-    }
-    if let Some(res) = packages::verify(client, provider, secrets, config).await {
-        return res;
-    }
-    if let Some(res) = data_finance::verify(client, provider, secrets, config).await {
-        return res;
-    }
-    if let Some(res) = social_media::verify(client, provider, secrets, config).await {
-        return res;
-    }
+    dispatch!(verify(client, provider, secrets, config));
     anyhow::bail!("unsupported connector provider: {provider}")
 }
 
@@ -218,35 +220,6 @@ pub async fn execute_provider_tool(
     config: &ConnectorConfig,
     args: &Value,
 ) -> anyhow::Result<Value> {
-    if let Some(res) = google::execute(client, provider, tool_name, secrets, config, args).await {
-        return res;
-    }
-    if let Some(res) = microsoft::execute(client, provider, tool_name, secrets, config, args).await {
-        return res;
-    }
-    if let Some(res) = code_hosts::execute(client, provider, tool_name, secrets, config, args).await {
-        return res;
-    }
-    if let Some(res) = project_mgmt::execute(client, provider, tool_name, secrets, config, args).await {
-        return res;
-    }
-    if let Some(res) = communication::execute(client, provider, tool_name, secrets, config, args).await {
-        return res;
-    }
-    if let Some(res) = cloud_infra::execute(client, provider, tool_name, secrets, config, args).await {
-        return res;
-    }
-    if let Some(res) = knowledge::execute(client, provider, tool_name, secrets, config, args).await {
-        return res;
-    }
-    if let Some(res) = packages::execute(client, provider, tool_name, secrets, config, args).await {
-        return res;
-    }
-    if let Some(res) = data_finance::execute(client, provider, tool_name, secrets, config, args).await {
-        return res;
-    }
-    if let Some(res) = social_media::execute(client, provider, tool_name, secrets, config, args).await {
-        return res;
-    }
+    dispatch!(execute(client, provider, tool_name, secrets, config, args));
     anyhow::bail!("unknown tool '{tool_name}' for provider '{provider}'")
 }

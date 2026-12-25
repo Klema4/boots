@@ -34,11 +34,16 @@ pub(crate) enum ConnectorCategory {
     AiSearch,
     FinanceData,
     SocialMedia,
+    Business,
+    HomeSelfHosted,
+    Travel,
+    Automation,
+    Design,
     Custom,
 }
 
 impl ConnectorCategory {
-    pub(crate) const ALL: [ConnectorCategory; 13] = [
+    pub(crate) const ALL: [ConnectorCategory; 18] = [
         ConnectorCategory::All,
         ConnectorCategory::Public,
         ConnectorCategory::McpDirectory,
@@ -51,10 +56,15 @@ impl ConnectorCategory {
         ConnectorCategory::AiSearch,
         ConnectorCategory::FinanceData,
         ConnectorCategory::SocialMedia,
+        ConnectorCategory::Business,
+        ConnectorCategory::HomeSelfHosted,
+        ConnectorCategory::Travel,
+        ConnectorCategory::Automation,
+        ConnectorCategory::Design,
         ConnectorCategory::Custom,
     ];
 
-    const SECTIONS: [ConnectorCategory; 10] = [
+    const SECTIONS: [ConnectorCategory; 15] = [
         ConnectorCategory::Knowledge,
         ConnectorCategory::Developer,
         ConnectorCategory::Productivity,
@@ -64,6 +74,11 @@ impl ConnectorCategory {
         ConnectorCategory::AiSearch,
         ConnectorCategory::FinanceData,
         ConnectorCategory::SocialMedia,
+        ConnectorCategory::Business,
+        ConnectorCategory::HomeSelfHosted,
+        ConnectorCategory::Travel,
+        ConnectorCategory::Automation,
+        ConnectorCategory::Design,
         ConnectorCategory::Custom,
     ];
 
@@ -88,6 +103,11 @@ impl ConnectorCategory {
             ConnectorCategory::AiSearch => "conn-cat-ai",
             ConnectorCategory::FinanceData => "conn-cat-finance",
             ConnectorCategory::SocialMedia => "conn-cat-social",
+            ConnectorCategory::Business => "conn-cat-business",
+            ConnectorCategory::HomeSelfHosted => "conn-cat-home",
+            ConnectorCategory::Travel => "conn-cat-travel",
+            ConnectorCategory::Automation => "conn-cat-automation",
+            ConnectorCategory::Design => "conn-cat-design",
             ConnectorCategory::Custom => "conn-cat-custom",
         }
     }
@@ -106,6 +126,11 @@ impl ConnectorCategory {
             ConnectorCategory::AiSearch => "AI & Search",
             ConnectorCategory::FinanceData => "Finance & Data",
             ConnectorCategory::SocialMedia => "Social & Media",
+            ConnectorCategory::Business => "Business & CRM",
+            ConnectorCategory::HomeSelfHosted => "Home & Self-hosted",
+            ConnectorCategory::Travel => "Travel",
+            ConnectorCategory::Automation => "Automation",
+            ConnectorCategory::Design => "Design",
             ConnectorCategory::Custom => "Custom",
         }
     }
@@ -198,6 +223,11 @@ fn search_matches(query: &str, name: &str, desc: &str, category: &str, id: &str,
         || category.to_ascii_lowercase().contains(query)
         || id.to_ascii_lowercase().contains(query)
         || tags.iter().any(|t| t.to_ascii_lowercase().contains(query))
+}
+
+/// Boots registers itself with these servers, so the user only signs in.
+fn signs_in(preset: &McpPresetEntry) -> bool {
+    preset.auth_mode == "oauth"
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -453,7 +483,7 @@ fn status_pill(label: &'static str, fg: Hsla) -> impl IntoElement {
         .child(label)
 }
 
-fn open_url_in_browser(url: &str) -> std::io::Result<()> {
+pub(crate) fn open_url_in_browser(url: &str) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("/usr/bin/open")
@@ -533,7 +563,13 @@ impl BootsApp {
                             Err(e) => error = Some(format!("Could not load app catalog: {e}")),
                         }
                         match list {
-                            Ok(list) => app.connectors = list,
+                            Ok(list) => {
+                                app.connectors = list;
+                                app.discord = None;
+                                if app.connectors.iter().any(|c| c.provider == "discord") {
+                                    app.fetch_discord(cx);
+                                }
+                            }
                             Err(e) => error = Some(format!("Could not load connectors: {e}")),
                         }
                         error
@@ -576,6 +612,7 @@ impl BootsApp {
         self.connector_form_error = None;
         self.connector_form_saving = false;
         self.connector_oauth_waiting = false;
+        self.connector_oauth_manual = false;
         self.connector_confirm_delete_id = None;
         self.connector_override_google_oauth = false;
         self.connector_form_allow_write = false;
@@ -630,6 +667,7 @@ impl BootsApp {
         self.connector_form_error = None;
         self.connector_form_saving = false;
         self.connector_oauth_waiting = false;
+        self.connector_oauth_manual = false;
         self.connector_confirm_delete_id = None;
         self.connector_override_google_oauth = false;
         self.connector_form_allow_write = editing.as_ref().is_some_and(|c| c.allow_write);
@@ -739,6 +777,7 @@ impl BootsApp {
         self.connector_form_error = None;
         self.connector_form_saving = false;
         self.connector_oauth_waiting = false;
+        self.connector_oauth_manual = false;
         self.connector_override_google_oauth = false;
         self.connector_oauth_poll_seq = self.connector_oauth_poll_seq.wrapping_add(1);
         cx.notify();
@@ -923,6 +962,10 @@ impl BootsApp {
         let Some(provider) = self.connector_form_provider.clone() else {
             return;
         };
+        let is_mcp = provider == "mcp";
+        let mcp_url = self.conn_mcp_url_field.read(cx).text().trim().to_string();
+        let label = self.conn_label_field.read(cx).text().trim().to_string();
+        let preset_id = self.connector_form_preset.as_ref().map(|p| p.id.clone());
         let is_google = is_google_provider(&provider);
         let shared_ready = is_google
             && self
@@ -938,7 +981,12 @@ impl BootsApp {
             .text()
             .trim()
             .to_string();
-        if !use_shared && (client_id.is_empty() || client_secret.is_empty()) {
+        if is_mcp && mcp_url.is_empty() {
+            self.connector_form_error = Some("Enter the MCP server HTTP URL.".into());
+            cx.notify();
+            return;
+        }
+        if !is_mcp && !use_shared && (client_id.is_empty() || client_secret.is_empty()) {
             self.connector_form_error = Some("Enter both Client ID and Client Secret.".into());
             cx.notify();
             return;
@@ -956,14 +1004,17 @@ impl BootsApp {
         let prev_updated = self
             .connectors
             .iter()
-            .find(|c| c.provider == provider)
+            .find(|c| c.provider == provider && (!is_mcp || c.mcp_url.as_deref() == Some(&mcp_url)))
             .map(|c| c.updated_at);
         let refresh_google_status = is_google && !use_shared;
 
         cx.spawn(async move |this, cx| {
             let req = StartOAuthRequest {
-                client_id: (!use_shared).then_some(client_id),
-                client_secret: (!use_shared).then_some(client_secret),
+                client_id: (!use_shared && !is_mcp).then_some(client_id),
+                client_secret: (!use_shared && !is_mcp).then_some(client_secret),
+                mcp_url: is_mcp.then(|| mcp_url.clone()),
+                mcp_preset_id: preset_id,
+                label: (is_mcp && !label.is_empty()).then_some(label),
                 redirect_uri: None,
                 tenant_id: (!tenant.is_empty()).then_some(tenant),
                 allow_write,
@@ -973,7 +1024,11 @@ impl BootsApp {
                 app.connector_form_saving = false;
                 match res {
                     Ok(resp) => {
-                        app.oauth_redirect_uri = resp.redirect_uri;
+                        if !is_mcp {
+                            app.oauth_redirect_uri = resp.redirect_uri;
+                        }
+                        app.connector_oauth_manual = resp.manual_callback;
+                        app.conn_token_field.update(cx, |f, cx| f.clear(cx));
                         if refresh_google_status {
                             app.connector_override_google_oauth = false;
                             app.fetch_connectors(cx);
@@ -989,8 +1044,44 @@ impl BootsApp {
                             app.show_toast("Finish sign-in in your browser", cx);
                         }
                         app.connector_oauth_waiting = true;
-                        app.poll_oauth_completion(provider.clone(), prev_updated, cx);
+                        let mcp_url = is_mcp.then_some(mcp_url);
+                        app.poll_oauth_completion(provider.clone(), mcp_url, prev_updated, cx);
                         cx.notify();
+                    }
+                    Err(e) => {
+                        app.connector_form_error = Some(format!("{e}"));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The browser could not open the callback address. The user copies it here instead.
+    fn finish_connector_oauth(&mut self, cx: &mut Context<Self>) {
+        let url = self.conn_token_field.read(cx).text().trim().to_string();
+        if url.is_empty() {
+            self.connector_form_error = Some("Paste the address from the browser.".into());
+            cx.notify();
+            return;
+        }
+        let Ok(client) = self.client() else {
+            return;
+        };
+        self.connector_form_saving = true;
+        self.connector_form_error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = runtime::block_on(client.complete_connector_oauth(&url));
+            let _ = this.update(cx, |app, cx| {
+                app.connector_form_saving = false;
+                match res {
+                    Ok(view) => {
+                        app.connected_tab = true;
+                        app.close_connector_form(cx);
+                        app.fetch_connectors(cx);
+                        app.show_toast(format!("{} connected", view.label), cx);
                     }
                     Err(e) => {
                         app.connector_form_error = Some(format!("{e}"));
@@ -1005,6 +1096,7 @@ impl BootsApp {
     fn poll_oauth_completion(
         &mut self,
         provider: String,
+        mcp_url: Option<String>,
         prev_updated: Option<i64>,
         cx: &mut Context<Self>,
     ) {
@@ -1031,6 +1123,7 @@ impl BootsApp {
                 if let Ok(list) = runtime::block_on(client.list_connectors(bot_id.as_deref())) {
                     let completed = list.iter().find(|c| {
                         c.provider == provider
+                            && (mcp_url.is_none() || c.mcp_url == mcp_url)
                             && c.status == "connected"
                             && Some(c.updated_at) != prev_updated
                     });
@@ -1112,6 +1205,9 @@ impl BootsApp {
                     let _ = this.update(cx, |app, cx| {
                         if let Some(slot) = app.connectors.iter_mut().find(|c| c.id == updated.id) {
                             *slot = updated;
+                        }
+                        if app.discord.is_some() {
+                            app.fetch_discord(cx);
                         }
                         cx.notify();
                     });
@@ -1646,6 +1742,7 @@ impl BootsApp {
         let pill = match preset.auth_mode.as_str() {
             "none" => ("No key", theme::pr_open_green()),
             "optional_bearer" => ("Optional key", theme::pr_open_green()),
+            "oauth" => ("Sign in", Hsla::from(gpui::rgb(0x60a5fa))),
             _ => ("Remote MCP", accent),
         };
         div()
@@ -1836,6 +1933,7 @@ impl BootsApp {
         let delete_id = conn.id.clone();
         let edit = conn.clone();
         let write = conn.allow_write;
+        let discord = (conn.provider == "discord").then(|| self.render_discord(accent, cx)).flatten();
 
         div()
             .flex()
@@ -1870,6 +1968,7 @@ impl BootsApp {
                         )),
                 )
             })
+            .children(discord)
             .child(
                 div()
                     .flex()
@@ -1940,6 +2039,9 @@ impl BootsApp {
         let allow_write = self.connector_form_allow_write;
         let saving = self.connector_form_saving;
         let waiting_oauth = self.connector_oauth_waiting;
+        let waiting_manual = waiting_oauth && self.connector_oauth_manual;
+        let signs_in = preset.as_ref().is_some_and(signs_in);
+        let has_token = !self.conn_token_field.read(cx).text().trim().is_empty();
         let form_err = self.connector_form_error.clone();
         let is_editing = self.connector_form_editing_id.is_some();
         let redirect_uri = self.oauth_redirect_uri.clone();
@@ -1978,6 +2080,12 @@ impl BootsApp {
             .as_ref()
             .map(|p| p.accent_hex.as_str())
             .unwrap_or(&entry.accent_hex);
+
+        let show_save = if is_mcp {
+            !waiting_manual && (!signs_in || has_token || is_editing)
+        } else {
+            auth_mode == ConnectorAuthMode::Token
+        };
 
         div()
             .pt(px(14.))
@@ -2075,7 +2183,13 @@ impl BootsApp {
                                 )),
                         )
                     })
-                    .when(is_mcp, |el| {
+                    .when(is_mcp && waiting_manual, |el| {
+                        el.child(line_input::labeled_field(
+                            "Address from the browser",
+                            token_field.clone(),
+                        ))
+                    })
+                    .when(is_mcp && !waiting_manual, |el| {
                         el.child(line_input::labeled_field("Display name", label_field))
                             .child(line_input::labeled_field("MCP Endpoint URL", mcp_url_field))
                             .child(line_input::labeled_field(
@@ -2358,7 +2472,11 @@ impl BootsApp {
                                 .bg(accent.opacity(0.14))
                                 .text_size(px(12.5))
                                 .text_color(theme::text_primary())
-                                .child("Waiting for browser authorization…"),
+                                .child(if waiting_manual {
+                                    "Approve access in the browser. It then shows a page that cannot be opened. Copy the address of that page and paste it above."
+                                } else {
+                                    "Waiting for browser authorization…"
+                                }),
                         )
                     })
                     .when_some(form_err, |el, msg| {
@@ -2405,7 +2523,29 @@ impl BootsApp {
                                     }),
                                 ))
                             })
-                            .when(is_mcp || auth_mode == ConnectorAuthMode::Token, |el| {
+                            .when(is_mcp && !waiting_manual && !has_token, |el| {
+                                el.child(compact_button(
+                                    "conn-form-sign-in",
+                                    if saving && signs_in { "Opening…" } else { "Sign in" },
+                                    signs_in.then_some(accent),
+                                    !saving,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.start_connector_oauth_flow(cx);
+                                    }),
+                                ))
+                            })
+                            .when(waiting_manual, |el| {
+                                el.child(compact_button(
+                                    "conn-form-finish",
+                                    if saving { "Connecting…" } else { "Finish" },
+                                    Some(accent),
+                                    !saving,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.finish_connector_oauth(cx);
+                                    }),
+                                ))
+                            })
+                            .when(show_save, |el| {
                                 el.child(compact_button(
                                     "conn-form-save",
                                     if saving {

@@ -59,11 +59,10 @@ async fn get_models(
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
     let registry = state.models.read().await;
     let mut catalog = "https://openrouter.ai/models".to_string();
-    if let Some(key) = Secrets::openrouter_key(&state.config) {
-        let client = reqwest::Client::new();
-        if let Ok(ids) = openrouter::fetch_model_catalog(&client, &key).await {
-            catalog = format!("{catalog} ({} OpenRouter models reachable)", ids.len());
-        }
+    if let Some(key) = Secrets::openrouter_key(&state.config)
+        && let Ok(ids) = openrouter::model_catalog(&key).await
+    {
+        catalog = format!("{catalog} ({} OpenRouter models reachable)", ids.len());
     }
 
     Ok(Json(ModelSettingsView {

@@ -1,12 +1,14 @@
 mod app;
 mod avatars;
 mod connectors_ui;
+mod discord_ui;
 mod icons;
 mod line_input;
 mod members_ui;
 mod memory_ui;
 mod motion;
 mod overlays;
+mod phone_ui;
 mod prefs;
 mod providers;
 mod providers_ui;

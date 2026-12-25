@@ -19,7 +19,7 @@ use gpui::{
 };
 use gpui_platform::application;
 
-use crate::avatars::{Avatar, AvatarMotion, BOT_COLOR_SWATCHES, BlobShape};
+use crate::avatars::{Avatar, AvatarMotion, BlobShape};
 use crate::connectors_ui::{
     ConnectorAuthMode, ConnectorCategory, ToolActivity, connector_logo,
 };
@@ -47,9 +47,13 @@ mod computer;
 mod desktop;
 mod exchange;
 mod groups;
+mod photo;
 
 const MAX_IMAGES_PER_MESSAGE: usize = 4;
 const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+const DEFAULT_BOT_COLOR: &str = "#ff3546";
+/// Rendering a chat takes time in proportion to its length, so it is loaded in pages.
+const MESSAGE_PAGE: usize = 80;
 const PLACEHOLDER_IMAGE_TEXT: &str = "[Image]";
 
 fn detect_image_format(bytes: &[u8]) -> Option<ImageFormat> {
@@ -294,6 +298,7 @@ pub struct BootsApp {
     pub(crate) members: Vec<boots_client::Member>,
     pub(crate) sharing: crate::members_ui::SharingUi,
     pub(crate) avatar: String,
+    pub(crate) phone: Option<crate::phone_ui::PhonePairing>,
     register: bool,
     pub(crate) display_name_field: Entity<LineInput>,
     pub(crate) instructions_field: Entity<LineInput>,
@@ -347,8 +352,11 @@ pub struct BootsApp {
     pub(crate) connector_form_saving: bool,
     pub(crate) connector_form_error: Option<String>,
     pub(crate) connector_oauth_waiting: bool,
+    pub(crate) connector_oauth_manual: bool,
     pub(crate) connector_oauth_poll_seq: u64,
     pub(crate) connector_testing_id: Option<String>,
+    pub(crate) discord: Option<boots_client::Discord>,
+    pub(crate) discord_saving: bool,
     pub(crate) connector_confirm_delete_id: Option<String>,
     pub(crate) conn_search_field: Entity<LineInput>,
     pub(crate) conn_label_field: Entity<LineInput>,
@@ -378,6 +386,8 @@ pub struct BootsApp {
     pub(crate) session_id: Option<String>,
     pub(crate) continuation_token: Option<String>,
     pub(crate) messages: Vec<ChatLine>,
+    /// The chat has older messages that are not loaded.
+    has_older: bool,
     pub(crate) streaming: bool,
     pub(crate) settings_view: Option<ModelSettingsView>,
 
@@ -402,6 +412,7 @@ pub struct BootsApp {
     pub(crate) hovered_pinned_bot_id: Option<String>,
     pub(crate) resize_drag: Option<ResizeDrag>,
     exchange_view: Option<exchange::View>,
+    photo: Option<photo::Photo>,
     pub(crate) chat_scroll: ScrollHandle,
     pub(crate) settings_focus: FocusHandle,
     pub(crate) removal: Option<BotRemoval>,
@@ -468,6 +479,7 @@ impl BootsApp {
             members: vec![],
             sharing: crate::members_ui::SharingUi::new(cx),
             avatar: "👤".into(),
+            phone: None,
             register: false,
             display_name_field,
             instructions_field: cx.new(|cx| LineInput::textarea(
@@ -479,8 +491,8 @@ impl BootsApp {
             settings_sub_field: cx.new(|cx| LineInput::new("", "Use default", cx)),
             create_name_field,
             create_instructions_field,
-            create_shape: BlobShape::Drop,
-            create_color_hex: BOT_COLOR_SWATCHES[2],
+            create_shape: BlobShape::named("drop"),
+            create_color_hex: DEFAULT_BOT_COLOR,
             creating_bot: false,
             group_menu_open: false,
             group_field: cx.new(|cx| LineInput::new("", "New group name", cx)),
@@ -490,7 +502,7 @@ impl BootsApp {
             edit_instructions_field: cx.new(|cx| LineInput::new("", "Instructions", cx)),
             edit_chat_model_field: cx.new(|cx| LineInput::new("", "Use default", cx)),
             edit_sub_model_field: cx.new(|cx| LineInput::new("", "Use default", cx)),
-            edit_shape: BlobShape::Hexagon,
+            edit_shape: BlobShape::named("hexagon"),
             edit_color_hex: "#ff9310".into(),
             saving_bot: false,
             adding_prompt: false,
@@ -515,8 +527,11 @@ impl BootsApp {
             connector_form_saving: false,
             connector_form_error: None,
             connector_oauth_waiting: false,
+            connector_oauth_manual: false,
             connector_oauth_poll_seq: 0,
             connector_testing_id: None,
+            discord: None,
+            discord_saving: false,
             connector_confirm_delete_id: None,
             conn_search_field,
             conn_label_field: cx.new(|cx| LineInput::new("", "e.g. Work Jira MCP", cx)),
@@ -548,6 +563,7 @@ impl BootsApp {
             session_id: None,
             continuation_token: None,
             messages: Vec::new(),
+            has_older: false,
             streaming: false,
             settings_view: None,
             right_rail_tab: RightRailTab::Sessions,
@@ -570,6 +586,7 @@ impl BootsApp {
             hovered_pinned_bot_id: None,
             resize_drag: None,
             exchange_view: None,
+            photo: None,
             chat_scroll: ScrollHandle::new(),
             settings_focus: cx.focus_handle(),
             removal: None,
@@ -653,6 +670,8 @@ impl BootsApp {
     fn on_escape(&mut self, _: &CancelOverlay, window: &mut Window, cx: &mut Context<Self>) {
         if self.sidebar_drag.take().is_some() && cx.stop_active_drag(window) {
             cx.notify();
+        } else if self.close_photo(window, cx) {
+            // Esc closes one thing at a time.
         } else if self.removal.is_some() {
             self.dismiss_removal(window, cx);
         } else if self.bot_menu.take().is_some() {
@@ -1077,20 +1096,22 @@ impl BootsApp {
     fn apply_messages(&mut self, resp: boots_client::SessionMessagesResponse) {
         let same_chat = self.session_id.as_ref() == Some(&resp.session_id);
         self.turn_motion = None;
-        let previous = std::mem::take(&mut self.messages);
+        self.has_older = resp.has_more;
+        let mut previous: std::collections::HashMap<_, _> = std::mem::take(&mut self.messages)
+            .into_iter()
+            .filter_map(|line| Some((line.seq?, line)))
+            .collect();
         self.session_id = Some(resp.session_id);
         self.continuation_token = Some(resp.continuation_token);
         self.messages = resp
             .messages
             .into_iter()
             .filter(|m| m.role == "user" || m.role == "assistant")
-            .enumerate()
-            .map(|(index, m)| {
+            .map(|m| {
                 let role = if m.role == "user" { Role::User } else { Role::Assistant };
                 // Preserve local choices, expanded tool details and decoded images on live updates.
-                if same_chat && let Some(old) = previous.get(index)
-                    && old.seq == Some(m.seq) && old.role == role && old.text == m.content {
-                    let mut line = old.clone();
+                if same_chat && let Some(mut line) = previous.remove(&m.seq)
+                    && line.role == role && line.text == m.content {
                     line.author = m.author;
                     line.routine = m.routine;
                     line.reactions = m.reactions;
@@ -1134,6 +1155,63 @@ impl BootsApp {
         }
     }
 
+    fn message_limit(&self) -> usize {
+        // A live update must not hide messages the user has already loaded.
+        self.messages.len().max(MESSAGE_PAGE)
+    }
+
+    fn load_older_messages(&mut self, cx: &mut Context<Self>) {
+        let (Ok(client), Some(session)) = (self.client(), self.session_id.clone()) else {
+            return;
+        };
+        if self.streaming {
+            return;
+        }
+        let limit = self.messages.len() + MESSAGE_PAGE;
+        let request = self.session_request_seq;
+        let first = self.messages.first().and_then(|line| line.seq);
+        cx.spawn(async move |this, cx| {
+            let page = runtime::run(async move { client.list_messages(&session, limit).await }).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.streaming || app.session_request_seq != request {
+                    return;
+                }
+                match page {
+                    Ok(page) => {
+                        app.apply_messages(page);
+                        app.react_menu_idx = None;
+                        app.more_menu_idx = None;
+                        // Keep the message the user was reading in place.
+                        if let Some(row) = app.messages.iter().position(|line| line.seq == first) {
+                            let header = 1 + usize::from(app.has_older);
+                            app.chat_scroll.scroll_to_top_of_item(row + header);
+                        }
+                    }
+                    Err(e) => app.show_toast(format!("Failed to load messages: {e}"), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn stop_server_reply(&mut self, cx: &mut Context<Self>) {
+        let (Ok(client), Some(session)) = (self.client(), self.session_id.clone()) else {
+            return;
+        };
+        // The stream then ends normally with the text written so far.
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = runtime::run(async move { client.stop_reply(&session).await }).await {
+                let _ = this.update(cx, |app, cx| {
+                    if app.streaming {
+                        app.show_toast(format!("Could not stop the reply: {e}"), cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn open_existing_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if self.streaming {
             self.show_toast("Wait for current reply to finish", cx);
@@ -1147,7 +1225,7 @@ impl BootsApp {
         let expected_bot_id = self.selected_bot_id.clone();
         let sid = session_id.to_string();
         cx.spawn(async move |this, cx| {
-            match runtime::run(async move { client.list_messages(&sid).await }).await {
+            match runtime::run(async move { client.list_messages(&sid, MESSAGE_PAGE).await }).await {
                 Ok(resp) => {
                     let _ = this.update(cx, |app, cx| {
                         if app.streaming
@@ -1347,7 +1425,9 @@ impl BootsApp {
         self.provider_settings.picker = Default::default();
         self.prefs.save();
         self.close_desktop(cx);
+        self.photo = None;
         self.creds = None;
+        self.phone = None;
         self.routines.reset();
         self.instructions_seq += 1;
         self.instructions_state = InstructionsState::Idle;
@@ -1706,8 +1786,8 @@ impl BootsApp {
         self.create_name_field.update(cx, |f, cx| f.clear(cx));
         self.create_instructions_field
             .update(cx, |f, cx| f.clear(cx));
-        self.create_shape = BlobShape::Drop;
-        self.create_color_hex = BOT_COLOR_SWATCHES[2];
+        self.create_shape = BlobShape::named("drop");
+        self.create_color_hex = DEFAULT_BOT_COLOR;
         self.overlay = Overlay::CreateBot;
         window.focus(&self.create_name_field.read(cx).focus_handle(cx), cx);
         cx.notify();
@@ -2348,7 +2428,7 @@ impl BootsApp {
     }
 
     pub(crate) fn send_message(&mut self, cx: &mut Context<Self>) {
-        if self.streaming || self.overlay != Overlay::None {
+        if self.streaming || self.overlay != Overlay::None || self.photo.is_some() {
             return;
         }
         let raw_text = self.composer_field.read(cx).text().trim().to_string();
@@ -2824,19 +2904,19 @@ impl BootsApp {
                     .items_center()
                     .gap(px(10.))
                     .child(Avatar::new(
-                        BlobShape::Cloud,
+                        BlobShape::named("cloud"),
                         gpui::rgb(0xf4f4f5).into(),
                         42.,
                         AvatarMotion::Idle,
                     ))
                     .child(Avatar::new(
-                        BlobShape::Hexagon,
+                        BlobShape::named("hexagon"),
                         accent,
                         56.,
                         AvatarMotion::Active,
                     ))
                     .child(Avatar::new(
-                        BlobShape::RoundedSquare,
+                        BlobShape::named("rounded_square"),
                         gpui::rgb(0x2086ff).into(),
                         42.,
                         AvatarMotion::Idle,
@@ -3176,9 +3256,6 @@ impl BootsApp {
                     && messages[idx - 1].role == line.role
                     && messages[idx - 1].author == line.author;
                 let show_actions = Some(idx) == last_assistant_idx && !streaming;
-                let reply_text = line.text.clone();
-                let copy_text = line.text.clone();
-                let speak_text = line.text.clone();
                 let msg_id_str = format!(
                     "{active_sid_copy}:{}",
                     line.seq
@@ -3187,6 +3264,7 @@ impl BootsApp {
                 );
                 let view_rx = cx.entity();
                 let memory_view = cx.entity();
+                let photo_view = cx.entity();
                 let exchange = line.dialogue.as_ref().map(|d| self.exchange_link(idx, d, message_width, cx));
                 let row = chat_message_row(
                     MessageRow {
@@ -3252,12 +3330,19 @@ impl BootsApp {
                     cx.listener(move |this, _, window, cx| {
                         this.react_menu_idx = None;
                         this.more_menu_idx = None;
-                        this.reply_preview = Some(reply_text.clone());
+                        this.reply_preview = this.messages.get(idx).map(|line| line.text.clone());
                         this.sync_composer_theme(cx);
                         let focus = this.composer_field.read(cx).focus_handle(cx);
                         window.focus(&focus, cx);
                         cx.notify();
                     }),
+                    move |image, window, cx| {
+                        photo_view.update(cx, |this, cx| {
+                            if let Some(image) = this.messages.get(idx).and_then(|line| line.images.get(image)) {
+                                this.open_photo(image.preview.clone(), window, cx);
+                            }
+                        });
+                    },
                     cx.listener(move |this, _, _, cx| {
                         this.react_menu_idx = None;
                         this.more_menu_idx = if this.more_menu_idx == Some(idx) {
@@ -3269,8 +3354,10 @@ impl BootsApp {
                     }),
                     cx.listener(move |this, _, _, cx| {
                         this.more_menu_idx = None;
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
-                        this.show_toast("Message copied", cx);
+                        if let Some(line) = this.messages.get(idx) {
+                            cx.write_to_clipboard(ClipboardItem::new_string(line.text.clone()));
+                            this.show_toast("Message copied", cx);
+                        }
                     }),
                     cx.listener(move |this, _, _, cx| {
                         this.more_menu_idx = None;
@@ -3278,7 +3365,10 @@ impl BootsApp {
                         this.show_toast("Message ID copied", cx);
                     }),
                     cx.listener(move |this, _, _, cx| {
-                        this.toggle_speak_message(idx, &speak_text, cx);
+                        if let Some(line) = this.messages.get(idx) {
+                            let text = line.text.clone();
+                            this.toggle_speak_message(idx, &text, cx);
+                        }
                     }),
                 );
                 if let Some(link) = exchange {
@@ -3316,6 +3406,19 @@ impl BootsApp {
             })
             .when(!empty_chat, |el| {
                 el.child(context_divider(shape, raw_bot_accent, session_label))
+                    .when(self.has_older, |el| {
+                        el.child(
+                            div().w_full().flex_shrink_0().flex().justify_center().pb(px(8.)).child(
+                                compact_button(
+                                    "load-older",
+                                    "Load earlier messages",
+                                    None,
+                                    !streaming,
+                                    cx.listener(|this, _, _, cx| this.load_older_messages(cx)),
+                                ),
+                            ),
+                        )
+                    })
                     .children(message_rows)
                     .children(running_routines)
             });
@@ -3327,6 +3430,7 @@ impl BootsApp {
         let reply_preview = self.reply_preview.clone();
         let attachments = &self.attachments;
         let view_att = cx.entity();
+        let view_photo = cx.entity();
 
         let chat = div()
             .id("chat-pane")
@@ -3439,7 +3543,7 @@ impl BootsApp {
                         accent,
                         has_text,
                         streaming,
-                        self.desktop_turn.is_some(),
+                        streaming,
                         composer_focused,
                         plus_menu_open || prompts_open,
                         self.provider_button(cx),
@@ -3450,6 +3554,13 @@ impl BootsApp {
                             this.sync_composer_theme(cx);
                             cx.notify();
                         }),
+                        move |idx, window, cx| {
+                            view_photo.update(cx, |this, cx| {
+                                if let Some(AttachmentKind::Image { preview, .. }) = this.attachments.get(idx).map(|file| &file.kind) {
+                                    this.open_photo(preview.clone(), window, cx);
+                                }
+                            });
+                        },
                         move |idx, _, cx| {
                             view_att.update(cx, |this, cx| {
                                 if idx < this.attachments.len() {
@@ -3477,6 +3588,8 @@ impl BootsApp {
                                     this.open_existing_session(&id, cx);
                                 }
                                 cx.notify();
+                            } else if this.streaming {
+                                this.stop_server_reply(cx);
                             } else {
                                 this.send_message(cx);
                             }
@@ -4081,6 +4194,7 @@ impl BootsApp {
             .when_some(self.removal.as_ref(), |el, request| {
                 el.child(self.render_bot_removal(request, cx))
             })
+            .when_some(self.render_photo(window, cx), |el, photo| el.child(photo))
             .when_some(self.toast_message.clone(), |el, msg| {
                 if self.removal.is_none() && matches!(overlay, Overlay::Settings(_)) {
                     return el; // Rendered inside the settings content pane.
@@ -4195,13 +4309,14 @@ impl BootsApp {
                     }
                     continue;
                 }
-                let Ok((bot, sid, seq, sending, token)) = this.update(cx, |app, _| {
+                let Ok((bot, sid, seq, sending, token, limit)) = this.update(cx, |app, _| {
                     (
                         app.selected_bot_id.clone(),
                         app.session_id.clone(),
                         app.session_request_seq,
                         app.streaming,
                         app.continuation_token.clone(),
+                        app.message_limit(),
                     )
                 }) else {
                     break;
@@ -4246,7 +4361,7 @@ impl BootsApp {
                             .as_ref()
                             .is_none_or(|rows| rows.iter().any(|s| s.id == id))
                     {
-                        Some(c.list_messages(&id).await?)
+                        Some(c.list_messages(&id, limit).await?)
                     } else {
                         None
                     };

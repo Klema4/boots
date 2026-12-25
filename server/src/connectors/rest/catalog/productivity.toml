@@ -1,0 +1,464 @@
+# Tasks, time, scheduling, notes, design and forms.
+
+[[connector]]
+id = "toggl"
+name = "Toggl Track"
+category = "Productivity"
+description = "See what you are tracking, review time entries and start or stop the timer."
+accent = "#e57cd8"
+base = "https://api.track.toggl.com/api/v9"
+auth = "basic_token:api_token"
+token_label = "API token"
+hint = "Find your token at the bottom of track.toggl.com/profile."
+docs = "https://engineering.toggl.com/docs/"
+tags = ["time", "tracking", "timer"]
+verify = "/me"
+account = "/fullname"
+[[connector.tool]]
+name = "toggl_current_entry"
+description = "Get the running time entry, or null when nothing is running."
+get = "/me/time_entries/current"
+[[connector.tool]]
+name = "toggl_list_entries"
+description = "List time entries in a date range. Durations are in seconds."
+get = "/me/time_entries"
+params = ["start_date string : YYYY-MM-DD, used with end_date", "end_date string : YYYY-MM-DD, exclusive"]
+fields = ["id", "description", "start", "stop", "duration", "project_id", "workspace_id", "tags"]
+max = 60
+[[connector.tool]]
+name = "toggl_list_projects"
+description = "List projects with their IDs."
+get = "/me/projects"
+fields = ["id", "name", "workspace_id", "client_id", "active"]
+max = 80
+[[connector.tool]]
+name = "toggl_start_timer"
+description = "Start tracking time now."
+post = "/workspaces/{workspace_id}/time_entries"
+params = ["workspace_id! int@both : Workspace ID", "description string : What you are working on", "project_id int : Project ID"]
+fixed = { created_with = "Boots", duration = -1, start = "$now" }
+[[connector.tool]]
+name = "toggl_stop_timer"
+description = "Stop a running time entry."
+patch = "/workspaces/{workspace_id}/time_entries/{entry_id}/stop"
+params = ["workspace_id! path : Workspace ID", "entry_id! path : Time entry ID"]
+
+[[connector]]
+id = "clockify"
+name = "Clockify"
+category = "Productivity"
+description = "Review tracked time and projects, and log time entries."
+accent = "#03a9f4"
+base = "https://api.clockify.me/api/v1"
+auth = "header:X-Api-Key"
+token_label = "API key"
+hint = "Generate a key in Clockify → Profile settings."
+docs = "https://docs.clockify.me/"
+tags = ["time", "tracking", "timesheet"]
+verify = "/user"
+account = "/name"
+[[connector.tool]]
+name = "clockify_me"
+description = "Get your user ID and default workspace ID."
+get = "/user"
+fields = ["id", "name", "email", "activeWorkspace", "defaultWorkspace"]
+[[connector.tool]]
+name = "clockify_list_entries"
+description = "List a user's time entries in a workspace."
+get = "/workspaces/{workspace_id}/user/{user_id}/time-entries"
+params = ["workspace_id! path : Workspace ID", "user_id! path : User ID", "start string : Start in ISO 8601 UTC", "end string : End in ISO 8601 UTC", "limit int(30,1,100) =page-size : Max results"]
+fields = ["id", "description", "timeInterval", "projectId", "billable"]
+[[connector.tool]]
+name = "clockify_list_projects"
+description = "List projects in a workspace."
+get = "/workspaces/{workspace_id}/projects"
+params = ["workspace_id! path : Workspace ID"]
+fields = ["id", "name", "clientName", "archived", "duration"]
+[[connector.tool]]
+name = "clockify_add_entry"
+description = "Add a time entry. Omit end to start a timer."
+post = "/workspaces/{workspace_id}/time-entries"
+params = ["workspace_id! path : Workspace ID", "start! string : ISO 8601 UTC", "end string : ISO 8601 UTC", "description string : Description", "project_id string =projectId : Project ID", "billable bool : Billable"]
+
+[[connector]]
+id = "harvest"
+name = "Harvest"
+category = "Productivity"
+description = "Review time entries and projects and log hours in Harvest."
+accent = "#fa5d00"
+base = "https://api.harvestapp.com/v2"
+auth = "bearer"
+second = "header:Harvest-Account-Id"
+second_label = "Account ID"
+token_label = "Personal access token"
+hint = "Create a token at id.getharvest.com/developers. The account ID is shown on the same page."
+docs = "https://help.getharvest.com/api-v2/"
+tags = ["time", "tracking", "invoicing"]
+verify = "/users/me"
+account = "/email"
+[[connector.tool]]
+name = "harvest_time_entries"
+description = "List time entries."
+get = "/time_entries"
+params = ["from string : YYYY-MM-DD", "to string : YYYY-MM-DD", "limit int(30,1,100) =per_page : Max results"]
+pick = "/time_entries"
+fields = ["id", "spent_date", "hours", "notes", "project.name", "task.name", "client.name", "is_running"]
+[[connector.tool]]
+name = "harvest_projects"
+description = "List active projects assigned to you, with task IDs."
+get = "/users/me/project_assignments"
+pick = "/project_assignments"
+fields = ["project.id", "project.name", "client.name", "task_assignments"]
+[[connector.tool]]
+name = "harvest_log_time"
+description = "Log hours for a day."
+post = "/time_entries"
+params = ["project_id! int : Project ID", "task_id! int : Task ID", "spent_date! string : YYYY-MM-DD", "hours! number : Decimal hours", "notes string : Notes"]
+
+[[connector]]
+id = "calendly"
+name = "Calendly"
+category = "Productivity"
+description = "See scheduled meetings and your booking links."
+accent = "#006bff"
+base = "https://api.calendly.com"
+auth = "bearer"
+token_label = "Personal access token"
+hint = "Create a token in Calendly → Integrations → API & webhooks."
+docs = "https://developer.calendly.com/api-docs"
+tags = ["scheduling", "meetings", "calendar"]
+verify = "/users/me"
+account = "/resource/name"
+[[connector.tool]]
+name = "calendly_me"
+description = "Get your user URI, needed by other Calendly tools."
+get = "/users/me"
+pick = "/resource"
+fields = ["uri", "name", "email", "scheduling_url", "timezone", "current_organization"]
+[[connector.tool]]
+name = "calendly_events"
+description = "List scheduled meetings."
+get = "/scheduled_events"
+params = ["user! string : User URI from calendly_me", "from string =min_start_time : ISO 8601 UTC", "to string =max_start_time : ISO 8601 UTC", "limit int(15,1,50) =count : Max results"]
+fixed = { sort = "start_time:asc", status = "active" }
+pick = "/collection"
+fields = ["uri", "name", "start_time", "end_time", "location", "invitees_counter"]
+[[connector.tool]]
+name = "calendly_event_types"
+description = "List booking links."
+get = "/event_types"
+params = ["user! string : User URI from calendly_me"]
+fixed = { active = "true" }
+pick = "/collection"
+fields = ["name", "duration", "scheduling_url", "description_plain"]
+
+[[connector]]
+id = "cal_com"
+name = "Cal.com"
+category = "Productivity"
+description = "Review and cancel bookings on Cal.com."
+accent = "#292929"
+base = "https://api.cal.com/v2"
+base_url = "optional"
+base_label = "API URL (optional)"
+base_example = "https://cal.example.com/api/v2"
+auth = "bearer"
+token_label = "API key"
+token_placeholder = "cal_…"
+hint = "Create a key in Cal.com → Settings → Developer → API keys."
+docs = "https://cal.com/docs/api-reference/v2/introduction"
+tags = ["scheduling", "meetings", "calendar"]
+headers = { "cal-api-version" = "2024-08-13" }
+verify = "/me"
+account = "/data/email"
+[[connector.tool]]
+name = "calcom_bookings"
+description = "List bookings."
+get = "/bookings"
+params = ["status enum(upcoming,past,cancelled,unconfirmed) : Status filter", "limit int(15,1,50) =take : Max results"]
+pick = "/data"
+fields = ["uid", "title", "status", "start", "end", "attendees", "location"]
+[[connector.tool]]
+name = "calcom_cancel_booking"
+description = "Cancel a booking. Attendees are notified."
+post = "/bookings/{uid}/cancel"
+params = ["uid! path : Booking UID", "reason string =cancellationReason : Reason sent to attendees"]
+
+[[connector]]
+id = "raindrop"
+name = "Raindrop.io"
+category = "Productivity"
+description = "Search your bookmarks and save new links."
+accent = "#0b7ed0"
+base = "https://api.raindrop.io/rest/v1"
+auth = "bearer"
+token_label = "Test token"
+hint = "Create an app at app.raindrop.io/settings/integrations and copy its test token."
+docs = "https://developer.raindrop.io/"
+tags = ["bookmarks", "links", "read-later"]
+verify = "/user"
+account = "/user/fullName"
+[[connector.tool]]
+name = "raindrop_search"
+description = "Search bookmarks. Supports #tag and other Raindrop search operators."
+get = "/raindrops/0"
+params = ["query string =search : Search text", "limit int(15,1,50) =perpage : Max results"]
+pick = "/items"
+fields = ["_id", "title", "link", "excerpt", "note", "tags", "created"]
+[[connector.tool]]
+name = "raindrop_save"
+description = "Save a bookmark."
+post = "/raindrop"
+params = ["link! string : URL", "title string : Title", "note string : Note", "tags list : Tags"]
+fixed = { pleaseParse = {} }
+pick = "/item"
+fields = ["_id", "title", "link"]
+
+[[connector]]
+id = "readwise"
+name = "Readwise & Reader"
+category = "Productivity"
+description = "Search saved highlights, list Reader documents and save articles."
+accent = "#f5c518"
+base = "https://readwise.io/api"
+auth = "prefix:Token"
+token_label = "Access token"
+hint = "Copy your token from readwise.io/access_token."
+docs = "https://readwise.io/reader_api"
+tags = ["reading", "highlights", "books"]
+verify = "/v2/auth/"
+[[connector.tool]]
+name = "readwise_highlights"
+description = "List recent highlights."
+get = "/v2/highlights/"
+params = ["limit int(20,1,100) =page_size : Max results", "book_id int : Only this book or article"]
+pick = "/results"
+fields = ["id", "text", "note", "highlighted_at", "book_id", "url"]
+[[connector.tool]]
+name = "readwise_books"
+description = "List books and articles with highlights."
+get = "/v2/books/"
+params = ["category enum(books,articles,tweets,podcasts) : Type", "limit int(20,1,100) =page_size : Max results"]
+pick = "/results"
+fields = ["id", "title", "author", "category", "num_highlights", "last_highlight_at"]
+[[connector.tool]]
+name = "readwise_reader_list"
+description = "List documents saved in Readwise Reader."
+get = "/v3/list/"
+params = ["location enum(new,later,shortlist,archive,feed) : Location in Reader"]
+pick = "/results"
+fields = ["id", "title", "author", "source_url", "summary", "reading_progress", "saved_at"]
+max = 20
+[[connector.tool]]
+name = "readwise_reader_save"
+description = "Save a URL to Readwise Reader."
+post = "/v3/save/"
+params = ["url! string : URL", "title string : Title", "tags list : Tags"]
+
+[[connector]]
+id = "figma"
+name = "Figma"
+category = "Productivity"
+description = "Read design files, versions and comments, and reply to feedback."
+accent = "#a259ff"
+base = "https://api.figma.com/v1"
+auth = "header:X-Figma-Token"
+token_label = "Personal access token"
+token_placeholder = "figd_…"
+hint = "Create a token in Figma → Settings → Security with File content, Comments and Current user access."
+docs = "https://www.figma.com/developers/api"
+tags = ["design", "ui", "comments"]
+verify = "/me"
+account = "/handle"
+[[connector.tool]]
+name = "figma_get_file"
+description = "Get a Figma file's pages and top-level frames. The key is in the file URL after /design/."
+get = "/files/{file_key}"
+params = ["file_key! path : File key", "depth int(2,1,3) : Tree depth"]
+fields = ["name", "lastModified", "version", "document"]
+[[connector.tool]]
+name = "figma_comments"
+description = "List comments in a Figma file."
+get = "/files/{file_key}/comments"
+params = ["file_key! path : File key"]
+pick = "/comments"
+fields = ["id", "message", "user.handle", "created_at", "resolved_at", "parent_id"]
+max = 50
+[[connector.tool]]
+name = "figma_post_comment"
+description = "Post a comment or reply in a Figma file."
+post = "/files/{file_key}/comments"
+params = ["file_key! path : File key", "message! string : Comment", "comment_id string : Root comment ID to reply to"]
+
+[[connector]]
+id = "miro"
+name = "Miro"
+category = "Productivity"
+description = "List boards, read their contents and add sticky notes."
+accent = "#ffd02f"
+base = "https://api.miro.com/v2"
+auth = "bearer"
+token_label = "Access token"
+hint = "Create an app at miro.com/app/settings/user-profile/apps, install it to your team and copy the token."
+docs = "https://developers.miro.com/reference/api-reference"
+tags = ["whiteboard", "boards", "collaboration"]
+verify = "/boards?limit=1"
+[[connector.tool]]
+name = "miro_list_boards"
+description = "List or search boards."
+get = "/boards"
+params = ["query string : Search text", "limit int(20,1,50) : Max results"]
+pick = "/data"
+fields = ["id", "name", "description", "viewLink", "modifiedAt"]
+[[connector.tool]]
+name = "miro_board_items"
+description = "List items on a board."
+get = "/boards/{board_id}/items"
+params = ["board_id! path : Board ID", "type enum(sticky_note,text,card,shape,frame) : Item type", "limit int(50,10,50) : Max results"]
+pick = "/data"
+fields = ["id", "type", "data", "parent.id"]
+[[connector.tool]]
+name = "miro_add_sticky"
+description = "Add a sticky note to a board."
+post = "/boards/{board_id}/sticky_notes"
+params = ["board_id! path : Board ID", "content! string =data.content : Text", "x number =position.x : Horizontal position", "y number =position.y : Vertical position", "color enum(yellow,light_yellow,orange,light_green,green,cyan,light_pink,pink,violet,red,light_blue,blue) =style.fillColor : Color"]
+
+[[connector]]
+id = "typeform"
+name = "Typeform"
+category = "Productivity"
+description = "List forms and read their responses."
+accent = "#262627"
+base = "https://api.typeform.com"
+auth = "bearer"
+token_label = "Personal token"
+token_placeholder = "tfp_…"
+hint = "Create a token in Typeform → Settings → Personal tokens with forms, responses and accounts read access."
+docs = "https://www.typeform.com/developers/"
+tags = ["forms", "surveys", "responses"]
+verify = "/me"
+account = "/alias"
+[[connector.tool]]
+name = "typeform_list_forms"
+description = "List or search forms."
+get = "/forms"
+params = ["query string =search : Search text", "limit int(20,1,100) =page_size : Max results"]
+pick = "/items"
+fields = ["id", "title", "last_updated_at", "_links.display"]
+[[connector.tool]]
+name = "typeform_get_form"
+description = "Get a form's questions."
+get = "/forms/{form_id}"
+params = ["form_id! path : Form ID"]
+fields = ["id", "title", "fields"]
+[[connector.tool]]
+name = "typeform_responses"
+description = "Read form responses."
+get = "/forms/{form_id}/responses"
+params = ["form_id! path : Form ID", "since string : ISO 8601 UTC", "query string : Text to find in answers", "limit int(15,1,100) =page_size : Max results"]
+pick = "/items"
+fields = ["submitted_at", "answers"]
+
+[[connector]]
+id = "tally"
+name = "Tally"
+category = "Productivity"
+description = "List Tally forms and read submissions."
+accent = "#ef4f9f"
+base = "https://api.tally.so"
+auth = "bearer"
+token_label = "API key"
+token_placeholder = "tly-…"
+hint = "Create a key in Tally → Settings → API keys."
+docs = "https://developers.tally.so/"
+tags = ["forms", "surveys", "responses"]
+verify = "/users/me"
+account = "/fullName"
+[[connector.tool]]
+name = "tally_list_forms"
+description = "List forms."
+get = "/forms"
+params = ["limit int(20,1,100) : Max results"]
+pick = "/items"
+fields = ["id", "name", "status", "numberOfSubmissions", "updatedAt"]
+[[connector.tool]]
+name = "tally_submissions"
+description = "Read submissions of a form."
+get = "/forms/{form_id}/submissions"
+params = ["form_id! path : Form ID", "limit int(15,1,100) : Max results"]
+
+[[connector]]
+id = "wrike"
+name = "Wrike"
+category = "Productivity"
+description = "Search tasks and folders, and create tasks in Wrike."
+accent = "#08cf65"
+base = "https://www.wrike.com/api/v4"
+base_url = "optional"
+base_label = "API URL (optional)"
+base_example = "https://app-eu.wrike.com/api/v4"
+auth = "bearer"
+token_label = "Permanent access token"
+hint = "Create an app in Wrike → Apps & Integrations → API and generate a permanent token. EU accounts use https://app-eu.wrike.com/api/v4."
+docs = "https://developers.wrike.com/"
+tags = ["tasks", "projects", "work"]
+verify = "/contacts?me=true"
+account = "/data/0/firstName"
+[[connector.tool]]
+name = "wrike_tasks"
+description = "List tasks, newest changes first."
+get = "/tasks"
+params = ["title string : Title contains", "status enum(Active,Completed,Deferred,Cancelled) : Status", "limit int(20,1,100) : Max results"]
+fixed = { sortField = "UpdatedDate", sortOrder = "Desc" }
+pick = "/data"
+fields = ["id", "title", "status", "importance", "dates", "updatedDate", "permalink"]
+[[connector.tool]]
+name = "wrike_folders"
+description = "List folders and projects."
+get = "/folders"
+pick = "/data"
+fields = ["id", "title", "project.status"]
+max = 100
+[[connector.tool]]
+name = "wrike_create_task"
+description = "Create a task in a folder or project."
+post = "/folders/{folder_id}/tasks"
+body = "form"
+params = ["folder_id! path : Folder or project ID", "title! string : Title", "description string : Description", "importance enum(High,Normal,Low) : Importance"]
+pick = "/data"
+
+[[connector]]
+id = "smartsheet"
+name = "Smartsheet"
+category = "Productivity"
+description = "Find sheets and read their rows."
+accent = "#0073ec"
+base = "https://api.smartsheet.com/2.0"
+auth = "bearer"
+token_label = "API access token"
+hint = "Create a token in Smartsheet → Personal Settings → API Access."
+docs = "https://developers.smartsheet.com/api/smartsheet/"
+tags = ["spreadsheets", "projects", "work"]
+verify = "/users/me"
+account = "/email"
+[[connector.tool]]
+name = "smartsheet_search"
+description = "Search across all sheets."
+get = "/search"
+params = ["query! string : Search text"]
+pick = "/results"
+fields = ["text", "objectType", "objectId", "parentObjectName", "parentObjectId"]
+max = 25
+[[connector.tool]]
+name = "smartsheet_list_sheets"
+description = "List sheets."
+get = "/sheets"
+params = ["limit int(30,1,100) =pageSize : Max results"]
+pick = "/data"
+fields = ["id", "name", "permalink", "modifiedAt"]
+[[connector.tool]]
+name = "smartsheet_read_sheet"
+description = "Read the columns and rows of a sheet."
+get = "/sheets/{sheet_id}"
+params = ["sheet_id! path : Sheet ID", "limit int(50,1,200) =pageSize : Max rows"]
+fields = ["name", "totalRowCount", "columns", "rows"]

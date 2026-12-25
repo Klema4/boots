@@ -7,7 +7,7 @@ mod models;
 pub(crate) mod pairing;
 mod members;
 mod settings;
-mod sessions;
+pub(crate) mod sessions;
 pub(crate) mod runners;
 mod stream;
 
@@ -25,6 +25,7 @@ pub fn api_v1() -> Router<AppState> {
         .merge(bots::routes())
         .merge(crate::routines::routes())
         .merge(connectors::routes())
+        .merge(crate::discord::routes())
         .merge(memories::routes())
         .merge(sessions::routes())
         .merge(models::routes())
@@ -48,5 +49,7 @@ async fn info() -> Json<InfoResponse> {
         version: env!("CARGO_PKG_VERSION"),
     })
 }
+#[cfg(test)]
+mod chat_tests;
 #[cfg(test)]
 mod multiplayer;

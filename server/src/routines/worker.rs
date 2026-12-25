@@ -223,6 +223,7 @@ async fn finish(state: &AppState, job: &Job, status: &str, result: &str) -> Resu
     tx.commit().await?;
     drop(turn);
     state.chat_changed(bot, session, false).await;
+    crate::discord::deliver(state, job.owner, bot, session, job.spec.title.clone(), result.into());
     Ok(())
 }
 
@@ -261,7 +262,7 @@ async fn execute(state: &AppState, job: &Job) -> Result<(&'static str, String)> 
         local(now_unix(),&spec.schedule.timezone),spec.schedule.timezone,tools.system_note)));
     messages.push(ChatMessage::text("user", spec.prompt.clone()));
     let mut stream = openrouter::stream_chat_with_tools(
-        reqwest::Client::new(),
+        crate::connectors::http::model_client(),
         key,
         model,
         messages,
@@ -347,13 +348,14 @@ mod tests {
         Ok(tools)
     }
 
-    async fn greeting(pool: &SqlitePool) -> Result<Job> {
+    async fn greeting(state: &AppState) -> Result<Job> {
+        let pool = &state.pool;
         let tools = private_chat(pool).await?;
         let create = json!({"action":"create","spec":{
             "title":"Pozdrav","prompt":"Ahoj! 👋","reminder":true,
             "schedule":{"times":["13:00"],"timezone":"Europe/Prague","repeat":"once","start":"2099-12-01"}
         }});
-        invoke(pool, &tools, create).await?;
+        invoke(state, &tools, create).await?;
         let due = sqlx::query_scalar("SELECT next_at FROM routines")
             .fetch_one(pool)
             .await?;
@@ -366,7 +368,7 @@ mod tests {
     async fn greeting_reaches_original_chat_live_and_user_can_reply() -> Result<()> {
         use boots_client::{BootsClient, LiveEvent};
         let state = test_state().await;
-        let job = greeting(&state.pool).await?;
+        let job = greeting(&state).await?;
         let sid = job.session.unwrap().to_string();
         let bot = job.bot.to_string();
         let owner = job.owner.to_string();
@@ -403,7 +405,7 @@ mod tests {
         assert!(target.last_message_at.is_some());
         assert!(
             client
-                .list_messages(&newer.session_id)
+                .list_messages(&newer.session_id, 100)
                 .await?
                 .messages
                 .is_empty()
@@ -412,7 +414,7 @@ mod tests {
             client.get_bot(&bot).await?.last_reply_preview.as_deref(),
             Some("Ahoj! 👋")
         );
-        let chat = client.list_messages(&sid).await?;
+        let chat = client.list_messages(&sid, 100).await?;
         assert_eq!(chat.messages[0].role, "assistant");
         assert_eq!(chat.messages[0].content, "Ahoj! 👋");
         let trigger = chat.messages[0].routine.as_ref().unwrap();
@@ -421,13 +423,17 @@ mod tests {
         assert_eq!(Some(trigger.run_id), routine.run_id);
         assert!(!trigger.failed);
         client.control_routine(&routine.id, "delete").await?;
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), events.next()).await?,
+            Some(LiveEvent::Routines)
+        );
         let mut reply = client
             .post_message_stream(&sid, &chat.continuation_token, "Ahoj", vec![])
             .await?;
         while let Some(event) = reply.next().await {
             event?;
         }
-        let messages = client.list_messages(&sid).await?.messages;
+        let messages = client.list_messages(&sid, 100).await?.messages;
         assert_eq!(messages.len(), 3);
         assert_eq!(messages[0].routine.as_ref(), Some(trigger));
         assert!(messages[1].routine.is_none() && messages[2].routine.is_none());
@@ -440,7 +446,7 @@ mod tests {
     #[tokio::test]
     async fn failed_task_posts_a_visible_failure_in_the_scheduled_chat() -> Result<()> {
         let state = test_state().await;
-        let mut job = greeting(&state.pool).await?;
+        let mut job = greeting(&state).await?;
         job.spec.reminder = false;
         let session = job.session.unwrap();
         run(state.clone(), job).await; // No model key in the test server.
@@ -458,7 +464,7 @@ mod tests {
     async fn delivery_waits_for_chat_turn_and_commits_only_once() -> Result<()> {
         use futures::FutureExt;
         let state = test_state().await;
-        let job = greeting(&state.pool).await?;
+        let job = greeting(&state).await?;
         let session = job.session.unwrap();
         let turn = state.begin_turn(session).unwrap();
         let mut delivery = Box::pin(finish(&state, &job, "done", "Ahoj!"));
@@ -479,7 +485,7 @@ mod tests {
     async fn deleted_chat_falls_back_to_same_bot_and_sharing_keeps_results_private() -> Result<()> {
         let state = test_state().await;
         let pool = &state.pool;
-        let job = greeting(pool).await?;
+        let job = greeting(&state).await?;
         sqlx::query("DELETE FROM sessions").execute(pool).await?;
         let other = private_chat(pool)
             .await?
@@ -539,35 +545,44 @@ mod tests {
         };
         let mut spec = json!({"title":"Water","prompt":"Napij se","reminder":true,"schedule":{"times":["08:00"],"timezone":"Europe/Prague","repeat":"daily","start":"2025-01-01"}});
         let create = json!({"action":"create","spec":spec});
-        let (notice, view) = invoke(pool, &tools, create.clone()).await?;
+        let (notice, view) = invoke(&state, &tools, create.clone()).await?;
         assert!(notice.starts_with("Routine created · Water"));
-        assert!(invoke(pool, &tools, create).await.is_err());
+        assert!(invoke(&state, &tools, create).await.is_err());
         let id = view["id"].as_str().unwrap().to_string();
         let cmd = |action: &str| json!({"action":action,"id":id});
-        assert_eq!(invoke(pool, &tools, cmd("list")).await?.1, json!([view]));
+        assert_eq!(invoke(&state, &tools, cmd("list")).await?.1, json!([view]));
         assert!(list(pool, &bot, None).await?.is_empty());
         tools.chat.as_mut().unwrap().bot = owner.clone();
-        assert!(invoke(pool, &tools, cmd("delete")).await.is_err());
+        assert!(invoke(&state, &tools, cmd("delete")).await.is_err());
         tools.chat.as_mut().unwrap().bot = bot;
         spec["prompt"] = json!("Napij se vody");
-        invoke(pool, &tools, json!({"action":"update","id":id,"spec":spec})).await?;
+        invoke(
+            &state,
+            &tools,
+            json!({"action":"update","id":id,"spec":spec}),
+        )
+        .await?;
         spec["reminder"] = json!(false);
         spec["write_tools"] = json!(["gmail_send_message"]);
         assert!(
-            invoke(pool, &tools, json!({"action":"update","id":id,"spec":spec}))
-                .await
-                .is_err()
+            invoke(
+                &state,
+                &tools,
+                json!({"action":"update","id":id,"spec":spec})
+            )
+            .await
+            .is_err()
         );
-        invoke(pool, &tools, cmd("pause")).await?;
+        invoke(&state, &tools, cmd("pause")).await?;
         let due: i64 = sqlx::query_scalar("SELECT next_at FROM routines")
             .fetch_one(pool)
             .await?;
         assert!(claim(pool, due).await?.is_none());
-        invoke(pool, &tools, cmd("resume")).await?;
+        invoke(&state, &tools, cmd("resume")).await?;
         let late = due + 3 * 86400;
         let job = claim(pool, late).await?.unwrap();
         assert!(claim(pool, late).await?.is_none());
-        assert!(invoke(pool, &tools, cmd("run")).await.is_err());
+        assert!(invoke(&state, &tools, cmd("run")).await.is_err());
         run(state.clone(), job).await;
         assert!(claim(pool, late).await?.is_none());
         let runs = history(State(pool.clone()), auth(), Path(id.clone()))
@@ -586,18 +601,18 @@ mod tests {
         );
         assert_eq!(list(pool, &owner, None).await?[0]["unread"], true);
         control(
-            State(pool.clone()),
+            State(state.clone()),
             auth(),
             Path((id.clone(), format!("read-{}", runs[0].id))),
         )
         .await
         .unwrap();
         assert_eq!(list(pool, &owner, None).await?[0]["unread"], false);
-        invoke(pool, &tools, cmd("run")).await?;
+        invoke(&state, &tools, cmd("run")).await?;
         let _lost_job = claim(pool, late).await?.unwrap();
         assert!(claim(pool, late + 361).await?.is_none());
         assert_eq!(list(pool, &owner, None).await?[0]["status"], "failed");
-        invoke(pool, &tools, cmd("delete")).await?;
+        invoke(&state, &tools, cmd("delete")).await?;
         assert!(list(pool, &owner, None).await?.is_empty());
         Ok(())
     }

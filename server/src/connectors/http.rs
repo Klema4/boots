@@ -1,8 +1,9 @@
 use anyhow::Context;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use reqwest::{Client, RequestBuilder, Response};
+use reqwest::{Client, RequestBuilder, Response, redirect::Policy};
 use serde_json::Value;
 use std::net::IpAddr;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use url::Url;
 
@@ -10,28 +11,144 @@ use crate::connectors::{ConnectorConfig, ConnectorSecrets};
 
 pub const USER_AGENT: &str = "Boots/0.1 (self-hosted assistant; +https://github.com/Klema4/boots)";
 
-pub fn http_client() -> Client {
+/// Largest response read into memory. Tool output is cut far below this anyway.
+const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+
+fn client_builder() -> reqwest::ClientBuilder {
     Client::builder()
+        .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(20))
+        .pool_idle_timeout(Duration::from_secs(90))
+        .tcp_keepalive(Duration::from_secs(60))
         .user_agent(USER_AGENT)
-        .build()
-        .unwrap_or_else(|_| Client::new())
+}
+
+/// Shared client for connector APIs. Clones reuse one connection pool, so repeated calls
+/// skip the TCP and TLS handshakes.
+pub fn http_client() -> Client {
+    static CLIENT: LazyLock<Client> =
+        LazyLock::new(|| client_builder().build().expect("HTTP client"));
+    CLIENT.clone()
+}
+
+/// For requests carrying keys in custom headers or the query string. reqwest only removes
+/// `Authorization` on a cross-host redirect, so other hosts are not followed at all.
+pub fn same_host_client() -> &'static Client {
+    static CLIENT: LazyLock<Client> = LazyLock::new(|| {
+        client_builder()
+            .redirect(Policy::custom(|attempt| {
+                let origin = |u: &Url| (u.scheme() == "https", u.host_str().map(str::to_owned));
+                let first = attempt.previous().first().map(origin);
+                let next = origin(attempt.url());
+                let safe = first.is_some_and(|f| f.1 == next.1 && (next.0 || !f.0));
+                if attempt.previous().len() > 5 || !safe {
+                    attempt.stop()
+                } else {
+                    attempt.follow()
+                }
+            }))
+            .build()
+            .expect("HTTP client")
+    });
+    &CLIENT
+}
+
+/// For URLs chosen by a model or a remote server. Every address is checked after DNS
+/// resolution and again on each redirect, so a public name cannot point into the local network.
+pub fn public_client() -> &'static Client {
+    static CLIENT: LazyLock<Client> = LazyLock::new(|| {
+        client_builder()
+            .dns_resolver(Arc::new(PublicResolver))
+            .redirect(Policy::custom(|attempt| {
+                if attempt.previous().len() > 5 {
+                    attempt.error("too many redirects")
+                } else if validate_public_fetch_url(attempt.url().as_str()).is_err() {
+                    attempt.error("redirect to a private address")
+                } else {
+                    attempt.follow()
+                }
+            }))
+            .build()
+            .expect("HTTP client")
+    });
+    &CLIENT
+}
+
+/// Client for model providers. Replies can take minutes, so only silence is limited.
+pub fn model_client() -> Client {
+    static CLIENT: LazyLock<Client> = LazyLock::new(|| {
+        Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(300))
+            .pool_idle_timeout(Duration::from_secs(90))
+            .tcp_keepalive(Duration::from_secs(60))
+            .user_agent(USER_AGENT)
+            .build()
+            .expect("HTTP client")
+    });
+    CLIENT.clone()
+}
+
+struct PublicResolver;
+
+impl reqwest::dns::Resolve for PublicResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let found: Vec<_> = tokio::net::lookup_host((name.as_str(), 0))
+                .await?
+                .filter(|addr| !is_private_ip(addr.ip()))
+                .collect();
+            if found.is_empty() {
+                return Err("the host has no public address".into());
+            }
+            Ok(Box::new(found.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+async fn send(req: RequestBuilder, label: &str) -> anyhow::Result<Response> {
+    // The URL may contain an API key and errors reach both the log and the model.
+    let resp = req
+        .send()
+        .await
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("reach {label}"))?;
+    if !resp.status().is_success() {
+        return Err(error_text(resp, label).await);
+    }
+    Ok(resp)
+}
+
+async fn read_limited(mut resp: Response, label: &str) -> anyhow::Result<Vec<u8>> {
+    let mut body = Vec::with_capacity(
+        resp.content_length().unwrap_or(0).min(MAX_RESPONSE_BYTES as u64) as usize,
+    );
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("read {label} response"))?
+    {
+        anyhow::ensure!(
+            body.len() + chunk.len() <= MAX_RESPONSE_BYTES,
+            "{label} response is too large"
+        );
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 pub fn truncate_chars(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        text.to_string()
-    } else {
-        let mut out: String = text.chars().take(max).collect();
-        out.push('…');
-        out
+    match text.char_indices().nth(max) {
+        None => text.to_string(),
+        Some((end, _)) => format!("{}…", &text[..end]),
     }
 }
 
 pub async fn error_text(resp: Response, label: &str) -> anyhow::Error {
     let status = resp.status();
-    let body = resp.text().await.unwrap_or_default();
-    let snippet = truncate_chars(body.trim(), 240);
+    let body = read_limited(resp, label).await.unwrap_or_default();
+    let snippet = truncate_chars(String::from_utf8_lossy(&body).trim(), 240);
     if snippet.is_empty() {
         anyhow::anyhow!("{label} returned HTTP {status}")
     } else {
@@ -40,31 +157,27 @@ pub async fn error_text(resp: Response, label: &str) -> anyhow::Error {
 }
 
 pub async fn send_json(req: RequestBuilder, label: &str) -> anyhow::Result<Value> {
-    let resp = req.send().await.with_context(|| format!("reach {label}"))?;
-    if !resp.status().is_success() {
-        return Err(error_text(resp, label).await);
+    let body = read_limited(send(req, label).await?, label).await?;
+    serde_json::from_slice(&body).with_context(|| format!("decode {label} JSON response"))
+}
+
+/// JSON when the service returned JSON, otherwise its text. An empty reply means success.
+pub async fn send_value(req: RequestBuilder, label: &str) -> anyhow::Result<Value> {
+    let body = read_limited(send(req, label).await?, label).await?;
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(serde_json::json!({ "ok": true }));
     }
-    resp.json()
-        .await
-        .with_context(|| format!("decode {label} JSON response"))
+    Ok(serde_json::from_slice(&body)
+        .unwrap_or_else(|_| serde_json::json!({ "text": String::from_utf8_lossy(&body) })))
 }
 
 pub async fn send_text(req: RequestBuilder, label: &str) -> anyhow::Result<String> {
-    let resp = req.send().await.with_context(|| format!("reach {label}"))?;
-    if !resp.status().is_success() {
-        return Err(error_text(resp, label).await);
-    }
-    resp.text()
-        .await
-        .with_context(|| format!("read {label} response"))
+    let body = read_limited(send(req, label).await?, label).await?;
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 pub async fn send_empty(req: RequestBuilder, label: &str) -> anyhow::Result<()> {
-    let resp = req.send().await.with_context(|| format!("reach {label}"))?;
-    if !resp.status().is_success() {
-        return Err(error_text(resp, label).await);
-    }
-    Ok(())
+    send(req, label).await.map(|_| ())
 }
 
 // ---------------------------------------------------------------------------
@@ -186,13 +299,18 @@ pub fn validate_public_fetch_url(raw: &str) -> anyhow::Result<Url> {
 fn is_private_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
+            let [a, b, c, _] = v4.octets();
             v4.is_loopback()
+                || a == 0
+                || a >= 240
+                || (a, b, c) == (192, 0, 0)
+                || (a == 198 && (b & 0xfe) == 18)
                 || v4.is_private()
                 || v4.is_link_local()
                 || v4.is_broadcast()
                 || v4.is_unspecified()
                 || v4.is_multicast()
-                || (v4.octets()[0] == 100 && (64..=127).contains(&v4.octets()[1]))
+                || (a == 100 && (64..=127).contains(&b))
         }
         IpAddr::V6(v6) => {
             let seg0 = v6.segments()[0];
@@ -202,6 +320,11 @@ fn is_private_ip(ip: IpAddr) -> bool {
                 || (seg0 & 0xfe00) == 0xfc00
                 || (seg0 & 0xffc0) == 0xfe80
                 || v6.to_ipv4_mapped().is_some_and(|v4| is_private_ip(IpAddr::V4(v4)))
+                // NAT64 can wrap a private IPv4 address.
+                || (v6.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0]
+                    && is_private_ip(IpAddr::V4(std::net::Ipv4Addr::from(
+                        (u32::from(v6.segments()[6]) << 16) | u32::from(v6.segments()[7]),
+                    ))))
         }
     }
 }
@@ -292,7 +415,15 @@ pub fn validate_path_id(raw: &str) -> anyhow::Result<String> {
 }
 
 pub fn encode_path_segment(raw: &str) -> String {
-    url::form_urlencoded::byte_serialize(raw.trim().as_bytes()).collect()
+    let raw = raw.trim();
+    if matches!(raw, "." | "..") {
+        // URL parsers resolve even encoded dots. Encoding twice leaves a harmless name.
+        return raw.replace('.', "%252E");
+    }
+    // Form encoding writes a space as '+', which is a literal plus inside a path.
+    url::form_urlencoded::byte_serialize(raw.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20")
 }
 
 pub fn encode_rfc822_base64url(to: &str, subject: &str, body: &str) -> anyhow::Result<String> {
@@ -310,8 +441,10 @@ pub fn encode_rfc822_base64url(to: &str, subject: &str, body: &str) -> anyhow::R
 // ---------------------------------------------------------------------------
 
 pub fn decode_html_entities(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&lt;", "<")
+    if !s.contains('&') {
+        return s.to_owned();
+    }
+    s.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
@@ -319,6 +452,8 @@ pub fn decode_html_entities(s: &str) -> String {
         .replace("&nbsp;", " ")
         .replace("&#x27;", "'")
         .replace("&#x2F;", "/")
+        // Last, so "&amp;lt;" becomes "&lt;" and is not decoded twice.
+        .replace("&amp;", "&")
 }
 
 pub fn strip_html_tags(input: &str) -> String {

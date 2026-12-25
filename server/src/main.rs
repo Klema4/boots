@@ -4,6 +4,7 @@ mod config;
 mod connectors;
 mod db;
 mod desktop;
+mod discord;
 mod ids;
 mod memory;
 mod model_settings;
@@ -21,7 +22,14 @@ use axum::{Router, routing::get};
 use clap::{Parser, Subcommand};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use tower_http::trace::TraceLayer;
+use tower_http::{
+    CompressionLevel,
+    compression::{
+        CompressionLayer,
+        predicate::{DefaultPredicate, NotForContentType, Predicate},
+    },
+    trace::TraceLayer,
+};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::config::Config;
@@ -135,6 +143,7 @@ async fn serve() -> anyhow::Result<()> {
         "Run setup or set BOOTS_JWT_SECRET to a random secret of at least 32 bytes"
     );
     let listen = config.listen.clone();
+    let _lock = db::lock_data_dir(&config.data_dir)?;
     let pool = db::init_pool(&config).await?;
     db::run_migrations(&pool).await?;
 
@@ -157,13 +166,22 @@ async fn serve() -> anyhow::Result<()> {
         .merge(routes::api_v1())
         .route("/health", get(routes::health))
         .with_state(state.clone())
+        .layer(
+            CompressionLayer::new()
+                .quality(CompressionLevel::Fastest)
+                // Compressing would hold back a reply that is still being written.
+                .compress_when(
+                    DefaultPredicate::new().and(NotForContentType::const_new("application/x-ndjson")),
+                ),
+        )
         .layer(TraceLayer::new_for_http());
 
     let addr: SocketAddr = listen.parse().context("invalid listen address")?;
     tracing::info!(%addr, "boots-server listening");
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    routines::start(state);
+    routines::start(state.clone());
+    discord::start(state);
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
@@ -172,8 +190,24 @@ async fn serve() -> anyhow::Result<()> {
 }
 
 async fn shutdown_signal() {
-    tokio::signal::ctrl_c()
-        .await
-        .expect("failed to install CTRL+C handler");
+    let interrupt = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to install CTRL+C handler")
+    };
+    // Docker and systemd stop services with SIGTERM.
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("failed to install SIGTERM handler")
+            .recv()
+            .await;
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = interrupt => {}
+        () = terminate => {}
+    }
     tracing::info!("shutting down");
 }

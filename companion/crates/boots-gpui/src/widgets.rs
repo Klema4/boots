@@ -15,7 +15,7 @@ use gpui::{
     transparent_black,
 };
 
-use crate::avatars::{Avatar, AvatarMotion, BOT_COLOR_SWATCHES, BlobShape};
+use crate::avatars::{Avatar, AvatarMotion, BlobShape, Face, color_swatches};
 use crate::connectors_ui::ToolActivity;
 use crate::icons;
 use crate::line_input::LineInput;
@@ -1475,6 +1475,7 @@ pub fn chat_message_row(
     on_toggle_react_menu: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_pick_reaction: impl Fn(&'static str, &mut Window, &mut gpui::App) + 'static + Clone,
     on_reply: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    on_photo: impl Fn(usize, &mut Window, &mut gpui::App) + 'static + Clone,
     on_toggle_more: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_copy: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_copy_id: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
@@ -1573,8 +1574,12 @@ pub fn chat_message_row(
                         .flex_wrap()
                         .justify_end()
                         .gap(px(6.))
-                        .children(images.iter().map(|ci| {
+                        .children(images.iter().enumerate().map(|(n, ci)| {
+                            let open = on_photo.clone();
                             div()
+                                .id(format!("msg-{idx}-photo-{n}"))
+                                .cursor_pointer()
+                                .on_click(move |_, w, cx| open(n, w, cx))
                                 .rounded(px(14.))
                                 .overflow_hidden()
                                 .border_1()
@@ -1584,7 +1589,7 @@ pub fn chat_message_row(
                                     img(ci.preview.clone())
                                         .max_w(px(260.))
                                         .max_h(px(220.))
-                                        .object_fit(ObjectFit::Contain),
+                                        .object_fit(ObjectFit::Cover),
                                 )
                         })),
                 )
@@ -1937,6 +1942,7 @@ pub fn composer_bar(
     reply_preview: Option<String>,
     attachments: &[AttachedFile],
     on_clear_reply: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    on_open_attachment: impl Fn(usize, &mut Window, &mut gpui::App) + 'static + Clone,
     on_remove_attachment: impl Fn(usize, &mut Window, &mut gpui::App) + 'static + Clone,
     on_toggle_plus_menu: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_send: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
@@ -2078,8 +2084,12 @@ pub fn composer_bar(
                     .gap(px(8.))
                     .children(attachments.iter().enumerate().map(|(ai, file)| {
                         let cb = on_remove_attachment.clone();
+                        let open = on_open_attachment.clone();
                         match &file.kind {
                             AttachmentKind::Image { preview, .. } => div()
+                                .id(format!("att-photo-{ai}"))
+                                .cursor_pointer()
+                                .on_click(move |_, w, cx| open(ai, w, cx))
                                 .relative()
                                 .w(px(56.))
                                 .h(px(56.))
@@ -2109,7 +2119,10 @@ pub fn composer_bar(
                                         .justify_center()
                                         .cursor_pointer()
                                         .hover(|s| s.bg(rgba(0x000000e0)))
-                                        .on_click(move |_, w, cx| cb(ai, w, cx))
+                                        .on_click(move |_, w, cx| {
+                                            cx.stop_propagation();
+                                            cb(ai, w, cx)
+                                        })
                                         .child(icons::icon(
                                             icons::IconName::X,
                                             12.,
@@ -2897,7 +2910,12 @@ pub fn avatar_picker_panel(
     let preview_color =
         theme::parse_hex_color(selected_color_hex).unwrap_or_else(theme::accent_primary);
 
-    let shape_row = |shapes: &[BlobShape]| {
+    let shapes: Vec<_> = BlobShape::all()
+        .map(|shape| shape.with_face(selected_shape.face))
+        .collect();
+    let faces: Vec<_> = Face::all().map(|face| selected_shape.with_face(face)).collect();
+    let colors: Vec<_> = color_swatches().collect();
+    let shape_row = |group: &'static str, shapes: &[BlobShape]| {
         div()
             .w_full()
             .max_w(px(54. * shapes.len() as f32))
@@ -2908,7 +2926,7 @@ pub fn avatar_picker_panel(
                 let selected = shape == selected_shape;
                 let pick = on_shape.clone();
                 div()
-                    .id(format!("{prefix}-shape-{}", shape.as_slug()))
+                    .id(format!("{prefix}-{group}-{}", shape.as_slug()))
                     .size(px(44.))
                     .flex_shrink_0()
                     .flex()
@@ -2925,7 +2943,7 @@ pub fn avatar_picker_panel(
                         37.,
                         AvatarMotion::Picker,
                     ))
-                    .with_spring(format!("{prefix}-ring-{}", shape.as_slug()), motion::response(selected), |el, t| {
+                    .with_spring(format!("{prefix}-{group}-ring-{}", shape.as_slug()), motion::response(selected), |el, t| {
                         el.border_color(theme::border_focus().opacity(t.clamp(0., 1.)))
                     })
             }))
@@ -2947,8 +2965,8 @@ pub fn avatar_picker_panel(
         .flex_col()
         .items_center()
         .gap(px(12.))
-        .child(shape_row(&BlobShape::ALL[..7]))
-        .child(shape_row(&BlobShape::ALL[7..]))
+        .gap(px(10.))
+        .children(shapes.chunks(7).map(|row| shape_row("shape", row)))
         .child(
             div()
                 .w_full()
@@ -2956,32 +2974,33 @@ pub fn avatar_picker_panel(
                 .h(px(1.))
                 .bg(theme::border_card()),
         )
+        .children(faces.chunks(7).map(|row| shape_row("face", row)))
         .child(
+            div()
+                .w_full()
+                .max_w(px(378.))
+                .h(px(1.))
+                .bg(theme::border_card()),
+        )
+        .children(colors.chunks(11).map(|row| {
             div()
                 .w_full()
                 .max_w(px(378.))
                 .flex()
                 .items_center()
                 .justify_between()
-                .children(
-                    BOT_COLOR_SWATCHES
-                        .iter()
-                        .copied()
-                        .enumerate()
-                        .map(|(i, hex)| {
-                            let pick = on_color.clone();
-                            let color =
-                                theme::parse_hex_color(hex).unwrap_or_else(theme::accent_primary);
-                            color_swatch(
-                                format!("{prefix}-swatch-{i}"),
-                                color,
-                                selected_color_hex.eq_ignore_ascii_case(hex),
-                                22.,
-                                move |_, w, cx| pick(hex, w, cx),
-                            )
-                        }),
-                ),
-        )
+                .children(row.iter().copied().map(|hex| {
+                    let pick = on_color.clone();
+                    let color = theme::parse_hex_color(hex).unwrap_or_else(theme::accent_primary);
+                    color_swatch(
+                        format!("{prefix}-swatch-{hex}"),
+                        color,
+                        selected_color_hex.eq_ignore_ascii_case(hex),
+                        22.,
+                        move |_, w, cx| pick(hex, w, cx),
+                    )
+                }))
+        }))
 }
 
 pub fn color_swatch(

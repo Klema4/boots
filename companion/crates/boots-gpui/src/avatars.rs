@@ -1,121 +1,182 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::Location;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, Hsla, IntoElement, MouseMoveEvent, PathBuilder, Pixels, Point, RenderOnce, Styled,
+    App, Bounds, Hsla, IntoElement, LineCap, MouseMoveEvent, PathBuilder, PathStyle, Pixels, Point, RenderOnce, Styled,
     Task, Window, canvas, point, px, rgb,
 };
+use serde::Deserialize;
 
-mod shapes;
+/// Shapes, colors and faces shared with the mobile app.
+static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../../assets/avatars.json")).expect("valid avatars.json")
+});
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum BlobShape {
-    Circle,
-    Cloud,
-    RoundedSquare,
-    Diamond,
-    Flower,
-    Heart,
-    Scallop,
-    Drop,
-    Pill,
-    Triangle,
-    Dome,
-    Star,
-    Hexagon,
+#[derive(Deserialize)]
+struct Catalog {
+    colors: Vec<Swatch>,
+    faces: Vec<Drawing>,
+    shapes: Vec<Silhouette>,
 }
 
-impl BlobShape {
-    pub const ALL: [BlobShape; 13] = [
-        BlobShape::Circle,
-        BlobShape::Cloud,
-        BlobShape::RoundedSquare,
-        BlobShape::Diamond,
-        BlobShape::Flower,
-        BlobShape::Heart,
-        BlobShape::Scallop,
-        BlobShape::Drop,
-        BlobShape::Pill,
-        BlobShape::Triangle,
-        BlobShape::Dome,
-        BlobShape::Star,
-        BlobShape::Hexagon,
+#[derive(Deserialize)]
+struct Swatch {
+    hex: String,
+}
+
+/// A face made of data only, measured from the middle of the face.
+#[derive(Deserialize)]
+struct Drawing {
+    slug: String,
+    /// Center, width and height.
+    eyes: Vec<[f32; 4]>,
+    /// Start, bend and end of a curve.
+    lines: Vec<[f32; 6]>,
+}
+
+/// Each cubic runs from the preceding endpoint through two controls to (x, y).
+/// The last endpoint is also the starting point on this 64 × 64 artboard.
+#[derive(Deserialize)]
+struct Silhouette {
+    slug: String,
+    #[serde(default)]
+    aliases: Vec<String>,
+    /// Degrees.
+    tilt: f32,
+    /// Anchored in the fullest part of the silhouette, before rotation.
+    face: (f32, f32),
+    /// Where the eyes rest in the sidebar.
+    glance: (f32, f32),
+    /// How far the eyes may travel. Shapes with a narrow face need less.
+    gaze: f32,
+    curves: Vec<[f32; 6]>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Face {
+    #[default]
+    Classic,
+    Round,
+    Happy,
+    Wink,
+    Smile,
+    Glasses,
+    Cyclops,
+    /// One from the catalog.
+    Drawn(usize),
+}
+
+impl Face {
+    const BUILT_IN: [Face; 7] = [
+        Face::Classic,
+        Face::Round,
+        Face::Happy,
+        Face::Wink,
+        Face::Smile,
+        Face::Glasses,
+        Face::Cyclops,
     ];
+
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::BUILT_IN
+            .into_iter()
+            .chain((0..CATALOG.faces.len()).map(Self::Drawn))
+    }
 
     pub fn as_slug(self) -> &'static str {
         match self {
-            Self::Circle => "circle",
-            Self::Cloud => "cloud",
-            Self::RoundedSquare => "rounded_square",
-            Self::Diamond => "diamond",
-            Self::Flower => "flower",
-            Self::Heart => "heart",
-            Self::Scallop => "scallop",
-            Self::Drop => "drop",
-            Self::Pill => "pill",
-            Self::Triangle => "triangle",
-            Self::Dome => "dome",
-            Self::Star => "star",
-            Self::Hexagon => "hexagon",
+            Self::Classic => "classic",
+            Self::Round => "round",
+            Self::Happy => "happy",
+            Self::Wink => "wink",
+            Self::Smile => "smile",
+            Self::Glasses => "glasses",
+            Self::Cyclops => "cyclops",
+            Self::Drawn(index) => &CATALOG.faces[index].slug,
+        }
+    }
+}
+
+/// A silhouette with a face, saved as `cat` or `cat:glasses`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BlobShape {
+    index: usize,
+    pub face: Face,
+}
+
+impl BlobShape {
+    pub fn all() -> impl ExactSizeIterator<Item = Self> {
+        (0..CATALOG.shapes.len()).map(|index| Self {
+            index,
+            face: Face::Classic,
+        })
+    }
+
+    /// For slugs written in the code.
+    pub fn named(slug: &str) -> Self {
+        Self::from_slug(slug).unwrap_or(Self {
+            index: 0,
+            face: Face::Classic,
+        })
+    }
+
+    pub fn with_face(self, face: Face) -> Self {
+        Self { face, ..self }
+    }
+
+    fn silhouette(self) -> &'static Silhouette {
+        &CATALOG.shapes[self.index]
+    }
+
+    pub fn as_slug(self) -> String {
+        let shape = &self.silhouette().slug;
+        match self.face {
+            Face::Classic => shape.clone(),
+            face => format!("{shape}:{}", face.as_slug()),
         }
     }
 
     pub fn from_slug(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "circle" | "orb" => Some(Self::Circle),
-            "cloud" => Some(Self::Cloud),
-            "rounded_square" | "square" | "cushion" | "teal_cushion" => Some(Self::RoundedSquare),
-            "diamond" => Some(Self::Diamond),
-            "flower" => Some(Self::Flower),
-            "heart" => Some(Self::Heart),
-            "scallop" => Some(Self::Scallop),
-            "drop" => Some(Self::Drop),
-            "pill" => Some(Self::Pill),
-            "triangle" => Some(Self::Triangle),
-            "dome" => Some(Self::Dome),
-            "star" => Some(Self::Star),
-            "hexagon" => Some(Self::Hexagon),
-            _ => None,
-        }
+        let slug = s.trim().to_ascii_lowercase();
+        let (shape, face) = slug.split_once(':').unwrap_or((&slug, ""));
+        let index = CATALOG
+            .shapes
+            .iter()
+            .position(|s| s.slug == shape || s.aliases.iter().any(|alias| alias == shape))?;
+        // A face from a newer version falls back to the classic one.
+        let face = Face::all().find(|f| f.as_slug() == face);
+        Some(Self {
+            index,
+            face: face.unwrap_or_default(),
+        })
     }
 
     pub fn from_bot(shape_opt: Option<&str>, id: &str, fallback_index: usize) -> Self {
-        if let Some(slug) = shape_opt.and_then(Self::from_slug) {
-            return slug;
+        if let Some(shape) = shape_opt.and_then(Self::from_slug) {
+            return shape;
         }
-        const DEFAULTS: [BlobShape; 6] = [
-            BlobShape::Hexagon,
-            BlobShape::RoundedSquare,
-            BlobShape::Circle,
-            BlobShape::Flower,
-            BlobShape::Dome,
-            BlobShape::Triangle,
-        ];
-        if fallback_index < DEFAULTS.len() {
-            return DEFAULTS[fallback_index];
+        const DEFAULTS: [&str; 6] =
+            ["hexagon", "rounded_square", "circle", "flower", "dome", "triangle"];
+        if let Some(slug) = DEFAULTS.get(fallback_index) {
+            return Self::named(slug);
         }
-        let mut h: usize = 5381;
-        for b in id.bytes() {
-            h = h.wrapping_mul(33).wrapping_add(usize::from(b));
+        // Only the original shapes, so existing bots keep the one they were given.
+        const ORIGINAL: usize = 13;
+        let hash = id.bytes().fold(5381usize, |h, b| {
+            h.wrapping_mul(33).wrapping_add(usize::from(b))
+        });
+        Self {
+            index: hash % ORIGINAL,
+            face: Face::Classic,
         }
-        Self::ALL[h % Self::ALL.len()]
     }
 }
 
-pub const BOT_COLOR_SWATCHES: [&str; 11] = [
-    "#f4f4f5", // White
-    "#a17a55", // Warm bronze
-    "#ff3546", // Coral red
-    "#ff690d", // Deep orange
-    "#ff9310", // Amber
-    "#10c96f", // Emerald green
-    "#11bca6", // Teal
-    "#2086ff", // Sky blue
-    "#9353f8", // Violet
-    "#ec3589", // Pink
-    "#8e8e93", // Slate gray
-];
+pub fn color_swatches() -> impl ExactSizeIterator<Item = &'static str> {
+    CATALOG.colors.iter().map(|color| color.hex.as_str())
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum AvatarMotion {
@@ -201,13 +262,7 @@ impl Pose {
         let (x, y) = if motion != AvatarMotion::Sidebar {
             (0., 0.)
         } else {
-            match shape {
-                BlobShape::Circle => (0.82, -0.84),
-                BlobShape::Cloud | BlobShape::Scallop => (0.30, -0.18),
-                BlobShape::Pill | BlobShape::Triangle => (0.56, -0.64),
-                BlobShape::Drop | BlobShape::Heart => (0.38, -0.34),
-                _ => (0.48, -0.41),
-            }
+            shape.silhouette().glance
         };
         Self {
             x,
@@ -411,7 +466,7 @@ impl Avatar {
             };
             let last = silhouette.curves.last().unwrap();
             path.move_to(at(last[4], last[5]));
-            for &[ax, ay, bx, by, x, y] in silhouette.curves {
+            for &[ax, ay, bx, by, x, y] in &silhouette.curves {
                 path.cubic_bezier_to(at(x, y), at(ax, ay), at(bx, by));
             }
             path.close();
@@ -428,10 +483,7 @@ impl Avatar {
 
         let (cx, cy) = rotate(silhouette.face.0, silhouette.face.1);
         let sleepy = self.motion == AvatarMotion::Sleepy;
-        let gaze = match self.shape {
-            BlobShape::Diamond | BlobShape::Star | BlobShape::Triangle | BlobShape::Heart => 0.78,
-            _ => 1.,
-        };
+        let gaze = silhouette.gaze;
         let cx = cx + 10.5 * pose.x * gaze;
         let cy = cy + 8.5 * pose.y * gaze;
         let angle = if sleepy || self.motion != AvatarMotion::Sidebar {
@@ -440,27 +492,84 @@ impl Avatar {
             (-0.18 - 0.38 * pose.turn + 0.14 * silhouette.tilt.to_radians()) * (1. - pose.perk)
         };
         let (sin, cos) = angle.sin_cos();
+        let face = if sleepy { Face::Classic } else { self.shape.face };
+        let ink = rgb(if self.color.l < 0.24 { 0xf6f6f6 } else { 0x101010 });
+        if let Face::Drawn(index) = face {
+            // Blinking squeezes the whole face, as in the mobile app.
+            let open = 1. - 0.88 * pose.blink;
+            let at = |x: f32, y: f32| {
+                let y = y * open;
+                project(cx + x * cos - y * sin, cy + x * sin + y * cos)
+            };
+            let mut eyes = PathBuilder::fill();
+            let mut lines = PathBuilder::stroke(px(2.8 * scale));
+            if let PathStyle::Stroke(style) = &mut lines.style {
+                style.line_cap = LineCap::Round;
+            }
+            for &[x, y, width, height] in &CATALOG.faces[index].eyes {
+                draw_eye(&mut eyes, |dx, dy| at(x + dx, y + dy), width, height, false);
+            }
+            for &[x, y, bend_x, bend_y, end_x, end_y] in &CATALOG.faces[index].lines {
+                lines.move_to(at(x, y));
+                lines.curve_to(at(end_x, end_y), at(bend_x, bend_y));
+            }
+            for path in [eyes.build(), lines.build()].into_iter().flatten() {
+                window.paint_path(path, ink);
+            }
+            return;
+        }
+        let spread = if face == Face::Glasses { 9. } else { 6.6 };
         let mut eyes = PathBuilder::fill();
-        for side in [-1., 1.] {
+        let sides: &[f32] = if face == Face::Cyclops { &[0.] } else { &[-1., 1.] };
+        for &side in sides {
             // Foreshorten only the far eye as it rounds the side of the face.
             let far = (side * pose.x).max(0.);
-            let offset = side * (6.6 - 1.05 * pose.x.abs());
-            let at = |x: f32, y: f32| {
+            let offset = side * (spread - 1.05 * pose.x.abs());
+            let place = |x: f32, y: f32| {
                 let x = x + offset;
                 project(cx + x * cos - y * sin, cy + x * sin + y * cos)
             };
-            let width = 6.35 * (1. - 0.32 * far) + 1.55 * pose.blink;
-            let open = 14.2 * (1. - 0.10 * far) + 1.6 * pose.perk;
+            if face == Face::Happy || (face == Face::Wink && side > 0.) {
+                // A closed smiling eye is the sleeping one upside down.
+                draw_eye(&mut eyes, |x, y| place(x, -y), 8. * (1. - 0.32 * far), 3., true);
+                continue;
+            }
+            let (width, open) = match face {
+                Face::Round => (9.2, 9.6),
+                Face::Smile => (6., 10.4),
+                Face::Glasses => (5.6, 8.6),
+                Face::Cyclops => (12., 16.),
+                _ => (6.35, 14.2),
+            };
+            let up = if face == Face::Smile { 3.4 } else { 0. };
+            let width = width * (1. - 0.32 * far) + 1.55 * pose.blink;
+            let open = open * (1. - 0.10 * far) + 1.6 * pose.perk;
             let height = open + (2.9 - open) * pose.blink;
-            draw_eye(&mut eyes, at, width, height, sleepy);
+            draw_eye(&mut eyes, |x, y| place(x, y - up), width, height, sleepy);
+        }
+        let at = |x: f32, y: f32| project(cx + x * cos - y * sin, cy + x * sin + y * cos);
+        if face == Face::Smile {
+            draw_eye(&mut eyes, |x, y| at(x, y + 7.), 9., 3., true);
         }
         if let Ok(path) = eyes.build() {
-            let ink = if self.color.l < 0.24 {
-                0xf6f6f6
-            } else {
-                0x101010
-            };
-            window.paint_path(path, rgb(ink));
+            window.paint_path(path, ink);
+        }
+        if face == Face::Glasses {
+            let mut frame = PathBuilder::stroke(px(1.9 * scale));
+            for side in [-1., 1.] {
+                let (x, rx, ry) = (side * 9., 7.6, 7.8);
+                let (kx, ky) = (rx * 0.552285, ry * 0.552285);
+                frame.move_to(at(x + rx, 0.));
+                frame.cubic_bezier_to(at(x, ry), at(x + rx, ky), at(x + kx, ry));
+                frame.cubic_bezier_to(at(x - rx, 0.), at(x - kx, ry), at(x - rx, ky));
+                frame.cubic_bezier_to(at(x, -ry), at(x - rx, -ky), at(x - kx, -ry));
+                frame.cubic_bezier_to(at(x + rx, 0.), at(x + kx, -ry), at(x + rx, -ky));
+            }
+            frame.move_to(at(-1.6, -0.6));
+            frame.line_to(at(1.6, -0.6));
+            if let Ok(path) = frame.build() {
+                window.paint_path(path, ink);
+            }
         }
     }
 }
@@ -503,7 +612,7 @@ mod tests {
 
     #[test]
     fn only_workspace_rows_keep_their_side_glance() {
-        for shape in BlobShape::ALL {
+        for shape in BlobShape::all() {
             for mode in [
                 AvatarMotion::Upright,
                 AvatarMotion::Idle,
@@ -521,7 +630,7 @@ mod tests {
 
     #[test]
     fn pinned_and_preview_avatars_rest_upright_and_still_follow_the_pointer() {
-        for shape in BlobShape::ALL {
+        for shape in BlobShape::all() {
             let tilt = shape.silhouette().tilt;
             for motion in [AvatarMotion::Upright, AvatarMotion::Picker] {
                 let avatar = Avatar::new(shape, Hsla::default(), 60., motion);
@@ -540,7 +649,7 @@ mod tests {
 
     #[test]
     fn hover_tracks_the_pointer_from_center_to_corner() {
-        let row = Pose::rest(BlobShape::Circle, AvatarMotion::Sidebar);
+        let row = Pose::rest(BlobShape::named("circle"), AvatarMotion::Sidebar);
         let center = row.looking_at(0., 0., 36.);
         assert_eq!((center.x, center.y), (0., 0.));
         let near = row.looking_at(-4., 4., 36.);
@@ -548,5 +657,26 @@ mod tests {
         assert!(corner.x < near.x && near.x < 0.);
         assert_eq!(corner.y, -corner.x);
         assert!(corner.x.hypot(corner.y) <= 1.00001);
+    }
+
+    #[test]
+    fn saved_shapes_round_trip_and_unknown_ones_fall_back() {
+        assert_eq!(color_swatches().len() % 11, 0, "the picker shows rows of 11");
+        assert_eq!(BlobShape::all().len() % 7, 0, "the picker shows rows of 7");
+        assert_eq!(Face::all().count() % 7, 0, "the picker shows rows of 7");
+        for shape in BlobShape::all() {
+            for face in Face::all() {
+                let shape = shape.with_face(face);
+                let slug = shape.as_slug();
+                assert!(slug.len() <= 32, "{slug} does not fit the database column");
+                assert_eq!(BlobShape::from_slug(&slug), Some(shape));
+            }
+        }
+        assert_eq!(BlobShape::named("Teal_Cushion").as_slug(), "rounded_square");
+        assert_eq!(BlobShape::named("cat:from-the-future").as_slug(), "cat");
+        assert_eq!(BlobShape::from_slug("unknown"), None);
+        for slug in ["drop", "hexagon", "cloud", "rounded_square"] {
+            assert_eq!(BlobShape::named(slug).as_slug(), slug);
+        }
     }
 }

@@ -95,6 +95,8 @@ pub(super) async fn upgrade(
     // Subscribe before the initial snapshot so writes during reconnect aren't lost.
     let rx = state.live.subscribe();
     Ok(ws
+        // Clients send almost nothing here. The default takes 128 kB for each open app.
+        .read_buffer_size(1024)
         .max_message_size(1024)
         .max_frame_size(1024)
         .on_upgrade(move |socket| serve(socket, viewer, claims.exp, rx)))
