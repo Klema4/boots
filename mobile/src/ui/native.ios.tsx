@@ -76,6 +76,8 @@ export function NativeSwitch({ label, value, onChange, color = theme.accent, dis
       onValueChange={onChange}
       disabled={disabled}
       trackColor={{ true: color }}
+      // React Native puts it at the top of a row.
+      style={{ alignSelf: 'center' }}
     />
   );
 }

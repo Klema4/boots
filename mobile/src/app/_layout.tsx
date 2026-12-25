@@ -51,6 +51,7 @@ function Screens() {
         <Stack.Screen name="bot/[id]/edit" />
         <Stack.Screen name="bot/[id]/memories" />
         <Stack.Screen name="bot/[id]/computer" />
+        <Stack.Screen name="routine/[id]" />
         <Stack.Screen name="connectors/add" />
         <Stack.Screen name="connectors/connect" />
         <Stack.Screen name="connectors/[id]" />

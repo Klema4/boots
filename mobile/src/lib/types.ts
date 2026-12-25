@@ -83,7 +83,9 @@ export type Routine = {
   spec: {
     title: string;
     prompt: string;
+    /** The prompt is sent as it is, without AI. */
     reminder?: boolean;
+    write_tools?: string[];
     schedule: {
       timezone: string;
       start: string;

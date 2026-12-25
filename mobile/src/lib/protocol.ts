@@ -149,6 +149,12 @@ export function blocks(text: string): Block[] {
   return out;
 }
 
+/** The text without its formatting, for short previews. */
+export const plain = (text: string) =>
+  blocks(text)
+    .map((b) => (b.kind === 'code' ? b.text : (b.kind === 'item' ? `${b.marker} ` : '') + b.spans.map((s) => s.text).join('')))
+    .join('\n');
+
 /** Accepts what people type: a bare host, a pasted address with a path, or a full URL. */
 export function serverUrl(input: string): string | null {
   let text = input.trim();

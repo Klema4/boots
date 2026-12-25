@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { activity, LineReader, applyEvent, blocks, pairingLink, serverUrl, spans, toLine } from './protocol.ts';
+import { activity, LineReader, applyEvent, blocks, pairingLink, plain, serverUrl, spans, toLine } from './protocol.ts';
+import { nextRun, ranAt, repeats, routineState } from './routine.ts';
 import { shortTime } from './time.ts';
-import type { Message, StreamEvent } from './types.ts';
+import type { Message, Routine, StreamEvent } from './types.ts';
 
 test('events survive any split of the stream', () => {
   const bytes = new TextEncoder().encode(
@@ -99,4 +100,44 @@ test('short times', () => {
   assert.equal(at(2026, 11, 24, 23), 'Yesterday');
   assert.equal(at(2026, 11, 19, 23), 'Saturday');
   assert.match(at(2026, 11, 18, 23), /18/);
+});
+
+test('previews have no formatting', () => {
+  assert.equal(plain('**Hotovo**\n\n- `a` b\n2. c'), 'Hotovo\n• a b\n2. c');
+  assert.equal(plain(' \n'), '');
+});
+
+test('routine schedules', () => {
+  const now = new Date(2026, 11, 25, 4);
+  const text = (schedule: Partial<Routine['spec']['schedule']>) =>
+    repeats({ title: '', prompt: '', schedule: { timezone: 'Europe/Prague', start: '2026-12-25', times: ['08:00'], repeat: 'daily', ...schedule } }, now);
+  assert.equal(text({ times: ['08:00', '12:30', '18:00'] }), 'Every day at 08:00, 12:30 and 18:00');
+  assert.equal(text({ repeat: 'weekly', weekdays: [4, 1] }), 'Every Monday and Thursday at 08:00');
+  assert.equal(text({ repeat: 'weekly', weekdays: [1, 3, 7] }), 'Every Mon, Wed and Sun at 08:00');
+  assert.equal(text({ repeat: 'weekly', weekdays: [1, 2, 3, 4, 5] }), 'Every weekday at 08:00');
+  assert.equal(text({ repeat: 'weekly', weekdays: [] }), 'Every week at 08:00');
+  assert.equal(text({ repeat: 'monthly' }), 'Every month on the 25th at 08:00');
+  assert.equal(text({ repeat: 'monthly', start: '2026-12-22' }), 'Every month on the 22nd at 08:00');
+  assert.equal(text({ repeat: 'monthly', start: '2026-12-11' }), 'Every month on the 11th at 08:00');
+  assert.equal(text({ repeat: 'once', until: '2026-12-31' }), 'Once on 25 December at 08:00');
+  assert.equal(text({ until: '2027-01-31' }), 'Every day at 08:00, until 31 January 2027');
+});
+
+test('when a routine runs', () => {
+  const now = new Date(2026, 11, 25, 23, 30);
+  const routine = (next: string | null, rest = {}) =>
+    ({ next, paused: false, queued: false, spec: { schedule: { timezone: 'Europe/Prague' } }, ...rest }) as Routine;
+  const next = (value: string | null, zone = 'Europe/Prague') => nextRun(routine(value), now, zone);
+  assert.equal(next('2026-12-25 23:45 CET'), 'Today at 23:45');
+  assert.equal(next('2026-12-26 08:00 CET'), 'Tomorrow at 08:00');
+  assert.equal(next('2026-12-28 08:00 CET'), 'Monday at 08:00');
+  assert.equal(next('2027-01-01 08:00 CET'), '1 January 2027 at 08:00');
+  assert.equal(next('2026-12-26 08:00 CET', 'Asia/Tokyo'), 'Tomorrow at 08:00 CET');
+  assert.equal(next(null), null);
+  assert.equal(ranAt(new Date(2026, 11, 24, 8, 5).getTime() / 1000, now), 'Yesterday at 08:05');
+  assert.equal(ranAt(new Date(2026, 11, 21, 8, 0).getTime() / 1000, now), '21 December at 08:00');
+  assert.equal(routineState(routine('x', { status: 'running', paused: true })), 'running');
+  assert.equal(routineState(routine('x', { status: 'done', paused: 1 })), 'paused');
+  assert.equal(routineState(routine('x', { status: 'failed' })), 'active');
+  assert.equal(routineState(routine(null)), 'finished');
 });
