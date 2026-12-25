@@ -166,6 +166,7 @@ const TOOLBAR = 80;
 /** The space that the toolbar covers at the end of a tab. */
 export const useTabInset = () => useSafeAreaInsets().bottom + TOOLBAR + 16;
 export const HAS_FAB = true;
+export const useSideInsets = () => ({ left: 0, right: 0 });
 
 export function NativeSwitch({ label, value, onChange, color, disabled }: SwitchProps) {
   return (

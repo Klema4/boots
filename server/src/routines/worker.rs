@@ -223,6 +223,7 @@ async fn finish(state: &AppState, job: &Job, status: &str, result: &str) -> Resu
     tx.commit().await?;
     drop(turn);
     state.chat_changed(bot, session, false).await;
+    crate::discord::deliver(state, job.owner, bot, session, job.spec.title.clone(), result.into());
     Ok(())
 }
 

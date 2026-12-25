@@ -1,7 +1,7 @@
 import { fetch as streamingFetch } from 'expo/fetch';
 import { LineReader } from './protocol';
 import type {
-  Bot, Catalog, Computer, Connector, Desktop, Member, Memory, MessagePage, Picture,
+  Bot, Catalog, Computer, Connector, Desktop, Discord, Member, Memory, MessagePage, Picture,
   Routine, RoutineRun, Session, SignIn, StreamEvent,
 } from './types';
 
@@ -177,6 +177,10 @@ export class Api {
   testConnector = (id: string) => this.call<Connector>('POST', `connectors/${id}/test`, {}, 60_000);
   setBotConnector = (bot: string, id: string, enabled: boolean) =>
     this.call<null>('PUT', `bots/${bot}/connectors/${id}`, { enabled });
+  /** Nothing until the Discord connector is connected. */
+  discord = () => this.call<Discord | null>('GET', 'discord');
+  saveDiscord = (body: Partial<Discord>) =>
+    this.call<Discord>('PUT', 'discord', { ...body, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }, 60_000);
   startSignIn = (
     provider: string,
     body: { mcp_url?: string; mcp_preset_id?: string; label?: string; allow_write: boolean },

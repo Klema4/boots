@@ -198,3 +198,15 @@ export type Desktop = {
   busy: boolean;
   retry_take?: boolean;
 };
+
+/** Chatting with bots on Discord. */
+export type Discord = {
+  enabled: boolean;
+  online: boolean;
+  problem?: string | null;
+  user_name?: string | null;
+  bot_id?: string | null;
+  routines: boolean;
+  server_url?: string | null;
+  account_url?: string | null;
+};

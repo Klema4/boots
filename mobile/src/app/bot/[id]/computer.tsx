@@ -7,6 +7,7 @@ import { useApi, useResource } from '../../../lib/session';
 import { useTheme } from '../../../lib/theme';
 import type { Desktop } from '../../../lib/types';
 import { Icon } from '../../../ui/icons';
+import { useSideInsets } from '../../../ui/native';
 import { Button, Card, CardBody, Empty, Failed, Heading, Loading, Row, Screen, T, useUi } from '../../../ui/kit';
 
 const STATES: Record<string, string> = {
@@ -113,6 +114,7 @@ function DesktopView({ bot, generation, onEnd }: { bot: string; generation: stri
   const theme = useTheme();
   const api = useApi();
   const window = useWindowDimensions();
+  const sides = useSideInsets();
   const [frame, setFrame] = useState<string | null>(null);
   const [state, setState] = useState({ control: false, busy: false });
   const [ctrl, setCtrl] = useState(false);
@@ -163,7 +165,7 @@ function DesktopView({ bot, generation, onEnd }: { bot: string; generation: stri
     };
   }, [api, bot, generation, onEnd]);
 
-  const scale = Math.min(window.width / WIDTH, (window.height - (window.width > window.height ? 24 : 260)) / HEIGHT);
+  const scale = Math.min((window.width - sides.left - sides.right) / WIDTH, (window.height - (window.width > window.height ? 24 : 260)) / HEIGHT);
   const point = (x: number, y: number) => ({
     x: Math.max(0, Math.min(WIDTH - 1, Math.round(x / scale))),
     y: Math.max(0, Math.min(HEIGHT - 1, Math.round(y / scale))),
@@ -209,7 +211,7 @@ function DesktopView({ bot, generation, onEnd }: { bot: string; generation: stri
   const gesture = Gesture.Race(scroll, drag, hold, Gesture.Exclusive(twice, tap));
 
   return (
-    <Screen title="Desktop" subtitle={state.control ? 'You are in control' : state.busy ? 'Someone else is in control' : 'Watching'}>
+    <Screen full title="Desktop" subtitle={state.control ? 'You are in control' : state.busy ? 'Someone else is in control' : 'Watching'}>
       <View style={{ marginHorizontal: -16, alignItems: 'center' }}>
         <GestureDetector gesture={gesture}>
           <View collapsable={false} style={{ width: WIDTH * scale, height: HEIGHT * scale, backgroundColor: theme.card }}>

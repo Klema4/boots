@@ -113,11 +113,6 @@ fn endpoints(provider: &str, tenant_id: Option<&str>) -> Option<Endpoints> {
             "https://slack.com/api/oauth.v2.access",
             Post,
         ),
-        "discord" => (
-            "https://discord.com/api/oauth2/authorize",
-            "https://discord.com/api/oauth2/token",
-            Post,
-        ),
         "asana" => (
             "https://app.asana.com/-/oauth_authorize",
             "https://app.asana.com/-/oauth_token",

@@ -483,7 +483,7 @@ fn status_pill(label: &'static str, fg: Hsla) -> impl IntoElement {
         .child(label)
 }
 
-fn open_url_in_browser(url: &str) -> std::io::Result<()> {
+pub(crate) fn open_url_in_browser(url: &str) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("/usr/bin/open")
@@ -563,7 +563,13 @@ impl BootsApp {
                             Err(e) => error = Some(format!("Could not load app catalog: {e}")),
                         }
                         match list {
-                            Ok(list) => app.connectors = list,
+                            Ok(list) => {
+                                app.connectors = list;
+                                app.discord = None;
+                                if app.connectors.iter().any(|c| c.provider == "discord") {
+                                    app.fetch_discord(cx);
+                                }
+                            }
                             Err(e) => error = Some(format!("Could not load connectors: {e}")),
                         }
                         error
@@ -1199,6 +1205,9 @@ impl BootsApp {
                     let _ = this.update(cx, |app, cx| {
                         if let Some(slot) = app.connectors.iter_mut().find(|c| c.id == updated.id) {
                             *slot = updated;
+                        }
+                        if app.discord.is_some() {
+                            app.fetch_discord(cx);
                         }
                         cx.notify();
                     });
@@ -1924,6 +1933,7 @@ impl BootsApp {
         let delete_id = conn.id.clone();
         let edit = conn.clone();
         let write = conn.allow_write;
+        let discord = (conn.provider == "discord").then(|| self.render_discord(accent, cx)).flatten();
 
         div()
             .flex()
@@ -1958,6 +1968,7 @@ impl BootsApp {
                         )),
                 )
             })
+            .children(discord)
             .child(
                 div()
                     .flex()

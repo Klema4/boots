@@ -1,4 +1,5 @@
 use anyhow::Context;
+use crate::discord::api::{Api, Refused};
 use reqwest::Client;
 use serde_json::{Value, json};
 use url::Url;
@@ -27,13 +28,12 @@ pub fn catalog() -> Vec<ConnectorCatalogEntry> {
         },
         ConnectorCatalogEntry {
             id: "discord".into(), name: "Discord".into(), category: "Communication".into(),
-            description: "List guilds and channels, read messages, and post updates using a Discord Bot.".into(),
-            accent_hex: "#5865f2".into(), auth_methods: vec!["token".into(), "oauth".into()],
+            description: "Chat with your bots on Discord through your own Discord app. Bots can also read channels and post to them.".into(),
+            accent_hex: "#5865f2".into(), auth_methods: vec!["token".into()],
             supports_write: true, requires_token: true,
             token_label: "Bot Token".into(), token_placeholder: "Discord bot token".into(),
-            setup_hint: "Create an app at discord.com/developers, invite its bot to your server with Read Message History / Send Messages, and paste the Bot Token.".into(),
-            default_scopes: vec!["identify".into(), "guilds".into()],
-            capabilities: vec!["List servers & channels".into(), "Read messages".into()],
+            setup_hint: "Open discord.com/developers/applications and create a new application. On its Bot page choose Reset Token and paste the token here. The Client Secret cannot receive messages.".into(),
+            capabilities: vec!["Chat with your bots".into(), "List servers & channels".into(), "Read messages".into()],
             write_capabilities: vec!["Send messages".into()],
             tags: vec!["chat".into(), "bot".into(), "gaming".into()],
             ..Default::default()
@@ -256,8 +256,13 @@ pub async fn verify(
             Ok(VerificationOutcome { account_label: label, config: next_config })
         }.await,
         "discord" => async {
-            let token = require_token(secrets, "Discord")?;
-            let body = send_json(client.get("https://discord.com/api/v10/users/@me").header("Authorization", format!("Bot {token}")), "Discord").await?;
+            let api = Api::new(require_token(secrets, "Discord")?);
+            let body = api.get("/users/@me").await.map_err(|error| match error.downcast_ref::<Refused>() {
+                Some(refused) if refused.status == 401 => anyhow::anyhow!(
+                    "Discord did not accept the token. Copy the Bot Token from the Bot page of your app. The Client Secret, Client ID and Public Key do not work here."
+                ),
+                _ => error,
+            })?;
             let name = body.get("username").and_then(|v| v.as_str()).unwrap_or("discord-bot");
             Ok(VerificationOutcome { account_label: format!("@{name}"), config: next_config })
         }.await,
@@ -367,20 +372,22 @@ pub async fn execute(
             Ok(json!({ "ok": true, "channel": val.get("channel"), "ts": val.get("ts") }))
         }.await,
         "discord_list_guilds" => async {
-            send_json(client.get("https://discord.com/api/v10/users/@me/guilds").header("Authorization", format!("Bot {}", token.context("Discord token missing")?)), "Discord").await
+            Api::new(token.context("Discord token missing")?).get("/users/@me/guilds").await
         }.await,
         "discord_list_channels" => async {
             let gid = validate_path_id(str_arg(args, "guild_id")?)?;
-            send_json(client.get(format!("https://discord.com/api/v10/guilds/{gid}/channels")).header("Authorization", format!("Bot {}", token.context("Discord token missing")?)), "Discord").await
+            Api::new(token.context("Discord token missing")?).get(&format!("/guilds/{gid}/channels")).await
         }.await,
         "discord_read_messages" => async {
             let cid = validate_path_id(str_arg(args, "channel_id")?)?;
             let limit = int_arg(args, "limit", 15, 1, 50);
-            send_json(client.get(format!("https://discord.com/api/v10/channels/{cid}/messages?limit={limit}")).header("Authorization", format!("Bot {}", token.context("Discord token missing")?)), "Discord").await
+            Api::new(token.context("Discord token missing")?).get(&format!("/channels/{cid}/messages?limit={limit}")).await
         }.await,
         "discord_send_message" => async {
             let cid = validate_path_id(str_arg(args, "channel_id")?)?;
-            send_json(client.post(format!("https://discord.com/api/v10/channels/{cid}/messages")).header("Authorization", format!("Bot {}", token.context("Discord token missing")?)).json(&json!({ "content": str_arg(args, "content")? })), "Discord").await
+            let api = Api::new(token.context("Discord token missing")?);
+            let ids = api.send(&cid, str_arg(args, "content")?, None, json!([])).await?;
+            Ok(json!({ "ok": true, "message_ids": ids }))
         }.await,
         "telegram_get_updates" => async {
             let tok = token.context("Telegram token missing")?;

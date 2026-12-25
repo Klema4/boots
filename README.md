@@ -24,6 +24,29 @@ The optional [runner protocol and admin limits](server/runner-protocol.md) let a
 
 New connectors are read-only until you allow changes.
 
+### Chat with bots on Discord
+
+Bots can answer on Discord through an app that belongs to you. They answer only the Discord account that owns the app.
+
+1. Create an application at [discord.com/developers/applications](https://discord.com/developers/applications). On its **Bot** page choose **Reset Token** and copy the Bot Token. The Client Secret cannot receive messages.
+2. In Boots, connect **Discord** in **Connectors** with this token and turn on **Chat with bots** in its details.
+3. Use **Add to a server**, or **Add to my account** to have the commands in every conversation.
+
+Write to the app in private messages, mention it in a channel, or use a command:
+
+| Command | What it does |
+| --- | --- |
+| `/ask` | Writes to a bot, optionally with an image or with a reply only you see |
+| `/bot` | Chooses the bot that answers in this channel |
+| `/new` | Starts a new chat |
+| `/stop` | Stops the reply |
+| `/listen` | Answers all your messages in this channel without a mention. Needs **Message Content Intent** |
+| **Apps → Send to a bot** in the menu of a message | Hands the message to a bot |
+
+Bots can send you private messages when you ask them to, and results of routines arrive there too. The chats are also in the Boots apps. Replies on Discord use the model of the server, not the account signed in on your computer.
+
+The Boots server keeps one connection per linked app. An idle one takes about 40 kB of memory.
+
 ## Phone app
 
 [`mobile/`](mobile/README.md) is an Android and iPhone app (Expo, React Native) for chats, routines, connectors, memories and bot computers. In the desktop app, open **Settings → Account → Connect a phone** and scan the QR code.

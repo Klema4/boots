@@ -382,6 +382,28 @@ pub struct CreateConnectorRequest {
     pub allow_write: bool,
 }
 
+/// Chatting with bots on Discord.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Discord {
+    pub enabled: bool,
+    pub online: bool,
+    pub problem: Option<String>,
+    pub user_name: Option<String>,
+    pub bot_id: Option<String>,
+    pub routines: bool,
+    pub server_url: Option<String>,
+    pub account_url: Option<String>,
+}
+
+/// Only what should change.
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct SaveDiscord {
+    pub enabled: Option<bool>,
+    pub bot_id: Option<String>,
+    pub routines: Option<bool>,
+    pub timezone: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct UpdateConnectorRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -878,6 +900,23 @@ impl BootsClient {
             .await?;
         let resp = ensure_ok(resp).await?;
         resp.json().await.context("decode tested connector")
+    }
+
+    /// `None` until the Discord connector is connected.
+    pub async fn discord(&self) -> anyhow::Result<Option<Discord>> {
+        let request = self.http.get(format!("{}/v1/discord", self.base_url));
+        let resp = ensure_ok(request.bearer_auth(self.bearer()?).send().await?).await?;
+        resp.json().await.context("decode discord settings")
+    }
+
+    pub async fn save_discord(&self, change: &SaveDiscord) -> anyhow::Result<Discord> {
+        let change = SaveDiscord {
+            timezone: iana_time_zone::get_timezone().ok(),
+            ..change.clone()
+        };
+        let request = self.http.put(format!("{}/v1/discord", self.base_url));
+        let resp = request.bearer_auth(self.bearer()?).json(&change).send().await?;
+        ensure_ok(resp).await?.json().await.context("decode discord settings")
     }
 
     pub async fn set_bot_connector_enabled(

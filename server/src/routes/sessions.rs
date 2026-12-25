@@ -66,10 +66,10 @@ struct SessionSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct MessageImage {
-    name: String,
-    mime_type: String,
-    data_base64: String,
+pub(crate) struct MessageImage {
+    pub name: String,
+    pub mime_type: String,
+    pub data_base64: String,
 }
 
 #[derive(Serialize)]
@@ -147,6 +147,9 @@ pub(super) struct PostMessageBody {
     images: Vec<MessageImage>,
     #[serde(default)]
     model: Option<String>,
+    /// Tells the bot where the user is when the message does not come from a Boots app.
+    #[serde(skip)]
+    place: Option<String>,
 }
 
 fn validate_images(raw: Vec<MessageImage>) -> Result<Vec<MessageImage>, axum::http::StatusCode> {
@@ -633,14 +636,18 @@ pub(super) async fn run_turn(
                 crate::routes::runners::terminal::attach(&state, &mut tools, !local || body.computer_images).await;
             }
             crate::routines::attach(&mut tools, body.timezone.as_deref());
+            // Replies in a Discord chat are posted there anyway.
+            if body.place.is_none()
+                && let Err(error) = crate::discord::attach(&state.pool, &mut tools).await
+            {
+                tracing::warn!(%error, "could not check the discord link");
+            }
         }
         Some(tools)
     };
     let connector_names: Vec<String> = active_connectors.iter().map(|c| c.label.clone()).collect();
-    let connector_note = tool_set
-        .as_ref()
-        .map(|ts| ts.system_note.as_str())
-        .filter(|s| !s.is_empty());
+    let notes = [body.place.as_deref(), tool_set.as_ref().map(|ts| ts.system_note.as_str())];
+    let connector_note = notes.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
 
     let (memories_block, summary_block, summary_up_to_seq) = memory::load_context_for_turn(
         &state.pool,
@@ -656,7 +663,7 @@ pub(super) async fn run_turn(
         &state.pool,
         &session_bytes,
         &bot_bytes,
-        connector_note,
+        Some(&connector_note),
         memories_block.as_deref(),
         summary_block.as_deref(),
         summary_up_to_seq,
@@ -804,6 +811,75 @@ pub(super) async fn run_turn(
         new_token.to_string(),
         !local,
     ))
+}
+
+/// A message that reached the server without a Boots app.
+pub(crate) struct Ask {
+    pub text: String,
+    pub images: Vec<MessageImage>,
+    pub timezone: Option<String>,
+    pub place: String,
+}
+
+pub(crate) struct Answer {
+    pub text: String,
+    /// With the number of the message that contains it.
+    pub question: Option<(i64, boots_stream::Question)>,
+}
+
+/// Sends a message on behalf of the user and waits for the whole reply. Fails with `CONFLICT`
+/// while the bot is replying to something else in this chat.
+pub(crate) async fn ask(
+    state: AppState,
+    user: Uuid,
+    session: Uuid,
+    ask: Ask,
+) -> Result<Answer, axum::http::StatusCode> {
+    let failed = |_| axum::http::StatusCode::INTERNAL_SERVER_ERROR;
+    let token: Uuid = sqlx::query_scalar("SELECT continuation_token FROM sessions WHERE id=?")
+        .bind(session)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(failed)?
+        .ok_or(axum::http::StatusCode::NOT_FOUND)?;
+    let body = PostMessageBody {
+        computer_images: false,
+        timezone: ask.timezone,
+        continuation_token: token.to_string(),
+        message: ask.text,
+        images: ask.images,
+        model: None,
+        place: Some(ask.place),
+    };
+    let auth = AuthPrincipal { principal_id: user.to_string() };
+    let pool = state.pool.clone();
+    let response = run_turn(state, auth, session.to_string(), body, None).await?;
+    let mut lines = response.into_body().into_data_stream();
+    let mut answer = Answer { text: String::new(), question: None };
+    let mut buffer = Vec::new();
+    while let Some(Ok(bytes)) = lines.next().await {
+        buffer.extend_from_slice(&bytes);
+        while let Some(end) = buffer.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = buffer.drain(..=end).collect();
+            let event = std::str::from_utf8(&line).ok().and_then(boots_stream::parse_ndjson_line);
+            let Some(event) = event else { continue };
+            match (event.event_type.as_str(), event.text, event.question) {
+                ("text.delta", Some(text), _) => answer.text.push_str(&text),
+                ("question", _, Some(question)) => answer.question = Some((0, question)),
+                _ => {}
+            }
+        }
+    }
+    if let Some((seq, _)) = &mut answer.question {
+        *seq = sqlx::query_scalar(
+            "SELECT COALESCE(max(seq),0) FROM messages WHERE session_id=? AND question_json IS NOT NULL",
+        )
+        .bind(session)
+        .fetch_one(&pool)
+        .await
+        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    Ok(answer)
 }
 
 async fn append_user_message(

@@ -2,11 +2,14 @@ import { Stack } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { Pressable, View, useWindowDimensions } from 'react-native';
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLook } from '../lib/theme';
 import type { ChatHeaderProps } from './ChatHeader.types';
 import { Glass, InBar } from './native.ios';
 import { T } from './text';
 
+/** The bar centers the bot between this margin and the column that iPhone Duo has on the other side. */
+const MARGIN = 20;
 
 /** The space that messages under the bar and the name must leave free. */
 export function useChatInset() {
@@ -16,8 +19,11 @@ export function useChatInset() {
 }
 
 /** The bot is in the system bar and its name on glass below, as in Messages. */
-export function ChatHeader({ avatar, name, activity, onOpen, right }: ChatHeaderProps) {
+export function ChatHeader({ avatar, name, activity, onOpen, right: buttons }: ChatHeaderProps) {
   const top = useHeaderHeight();
+  const insets = useSafeAreaInsets();
+  const left = insets.left || (insets.right && MARGIN);
+  const right = insets.right || (insets.left && MARGIN);
   const { theme, springs } = useLook();
   const { stiffness, damping } = springs.fast;
   return (
@@ -34,10 +40,10 @@ export function ChatHeader({ avatar, name, activity, onOpen, right }: ChatHeader
               {avatar(46)}
             </Pressable>
           ),
-          headerRight: () => <InBar value><View style={{ flexDirection: 'row' }}>{right}</View></InBar>,
+          headerRight: () => <InBar value><View style={{ flexDirection: 'row' }}>{buttons}</View></InBar>,
         }}
       />
-      <View pointerEvents="box-none" style={{ position: 'absolute', top, left: 0, right: 0, alignItems: 'center', zIndex: 2 }}>
+      <View pointerEvents="box-none" style={{ position: 'absolute', top, left, right, alignItems: 'center', zIndex: 2 }}>
         <Animated.View layout={LinearTransition.springify().stiffness(stiffness).damping(damping).mass(1)} style={{ maxWidth: '70%' }}>
           <Pressable accessibilityRole="button" accessibilityLabel={[name, activity].filter(Boolean).join(', ')} disabled={!onOpen} onPress={onOpen}>
             <Glass style={{ borderRadius: 20, paddingHorizontal: 14, paddingVertical: 5, alignItems: 'center' }}>

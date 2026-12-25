@@ -8,7 +8,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-na
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useLook } from '../lib/theme';
-import { IconButton } from './native';
+import { IconButton, useSideInsets } from './native';
 
 const LARGEST = 6;
 /** After a double tap. */
@@ -29,6 +29,7 @@ export function PhotoViewer({ uri, onClose }: { uri: string | null; onClose: () 
 function Photo({ uri, onClose }: { uri: string; onClose: () => void }) {
   const { springs } = useLook();
   const insets = useSafeAreaInsets();
+  const sides = useSideInsets();
   const { width, height } = useWindowDimensions();
   const [size, setSize] = useState({ width: 1, height: 1 });
   const fit = Math.min(width / size.width, height / size.height);
@@ -119,7 +120,7 @@ function Photo({ uri, onClose }: { uri: string; onClose: () => void }) {
           />
         </View>
       </GestureDetector>
-      <View style={{ position: 'absolute', top: insets.top + 8, right: 12 }}>
+      <View style={{ position: 'absolute', top: insets.top + 8, right: 12 + sides.right }}>
         <IconButton icon="close" label="Close photo" color="#ffffff" background="#2c2c2e" onPress={onClose} />
       </View>
     </>

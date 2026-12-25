@@ -622,6 +622,18 @@ fn stream_turn(
                     ));
                     continue;
                 }
+                // Goes only to the user, so it may contain anything the bot has read.
+                if call.function.name == crate::discord::TOOL {
+                    let result = crate::discord::invoke(&state, ts, &args_val).await;
+                    let ok = result.is_ok();
+                    let (summary, output) = match result {
+                        Ok(()) => ("Message sent to you", serde_json::json!({"ok": true})),
+                        Err(error) => ("Message not sent", serde_json::json!({"error": format!("{error:#}")})),
+                    };
+                    yield TurnEvent::ToolCompleted {connector:"Discord".into(), tool:call.function.name, summary:summary.into(), ok};
+                    messages.push(ChatMessage::tool_result(call.id, output.to_string()));
+                    continue;
+                }
                 external_data = true;
                 let summary = summarize_tool_call(&call.function.name, &args_val);
                 let Some(bound) = ts.bindings.get(&call.function.name) else {

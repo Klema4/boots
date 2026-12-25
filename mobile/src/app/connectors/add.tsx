@@ -7,6 +7,7 @@ import { useTheme } from '../../lib/theme';
 import { Icon } from '../../ui/icons';
 import { Logo } from '../../ui/Logo';
 import { CardRow, Chip, Empty, Failed, Header, Loading, Row, SearchField, useHeaderInset } from '../../ui/kit';
+import { useSideInsets } from '../../ui/native';
 
 export default function AddConnector() {
   const api = useApi();
@@ -17,6 +18,7 @@ export default function AddConnector() {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string | null>(null);
   const list = useRef<FlatList<Service>>(null);
+  const { right } = useSideInsets();
 
   const all = services(catalog.data);
   const categories = useMemo(() => {
@@ -52,8 +54,8 @@ export default function AddConnector() {
           showsHorizontalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           // Room for the glass, which grows when touched.
-          style={{ flexGrow: 0, overflow: 'visible' }}
-          contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}
+          style={{ flexGrow: 0, marginVertical: -8, marginRight: Math.min(16, right) }}
+          contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingVertical: 8 }}
         >
           {all.length > 0 && [null, ...categories].map((name) => (
             <Chip

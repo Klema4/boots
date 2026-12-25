@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { serviceId, services, status } from '../../lib/connectors';
 import { useApi, useResource } from '../../lib/session';
 import { useTheme } from '../../lib/theme';
+import { DiscordChat } from '../../ui/DiscordChat';
 import { Abilities, ServiceHero } from '../../ui/ServiceHero';
 import { Button, Card, CardBody, Loading, Notice, Row, Screen, T, Toggle, useUi } from '../../ui/kit';
 
@@ -63,6 +64,7 @@ export default function ConnectorDetail() {
         )}
         {!!c.tools_count && <Row title="Tools" right={<T color={theme.secondary}>{String(c.tools_count)}</T>} />}
       </Card>
+      {c.provider === 'discord' && <DiscordChat />}
       <Abilities
         read={service?.app?.capabilities}
         write={c.supports_write ? service?.app?.write_capabilities : []}

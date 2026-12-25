@@ -1,11 +1,12 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { View, useWindowDimensions } from 'react-native';
 import { useApi, useResource, useSession } from '../../../lib/session';
 import { useTheme } from '../../../lib/theme';
 import { Icon } from '../../../ui/icons';
 import { Pick, Swatch } from '../../../ui/motion';
+import { FLOATING_BARS } from '../../../ui/native';
 import { Button, Card, Field, Row, Screen, T, useUi } from '../../../ui/kit';
 
 const AVATARS = ['👤', '🐱', '🐶', '🦊', '🐼', '🐸', '🐙', '🐝'];
@@ -15,6 +16,7 @@ export default function Settings() {
   const ui = useUi();
   const theme = useTheme();
   const { signOut } = useSession();
+  const wide = useWindowDimensions().width > 700 && FLOATING_BARS;
   const members = useResource('members', api.members, ['members']);
   const instructions = useResource('instructions', api.instructions);
   const me = members.data?.find((m) => m.me);
@@ -58,7 +60,7 @@ export default function Settings() {
       <Field label="Your name" value={name ?? ''} onChangeText={setName} maxLength={40} />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 10 }}>
         {AVATARS.map((emoji) => (
-          <Pick key={emoji} label={emoji} selected={emoji === avatar} size={52} onPress={() => setAvatar(emoji)} style={{ width: '25%' }}>
+          <Pick key={emoji} label={emoji} selected={emoji === avatar} size={52} onPress={() => setAvatar(emoji)} style={{ width: wide ? '12.5%' : '25%' }}>
             <Swatch color={emoji === avatar ? theme.accent : theme.recessed} selected={emoji === avatar} size={52}>
               <T size="title">{emoji}</T>
             </Swatch>

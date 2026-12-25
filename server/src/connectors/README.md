@@ -34,3 +34,6 @@ server/src/connectors/
 
 ## Adding a new public / hosted MCP preset
 Append a `PresetDef` entry to `mcp/directory.rs`. Presets connect using `provider = "mcp"`, so multiple servers can be added simultaneously and `routine_tools()` automatically excludes them from autonomous scheduled writes.
+
+## Discord
+`server/src/discord/` lets people chat with bots through the token of their Discord connector. `mod.rs` holds the settings and running connections, `gateway.rs` the WebSocket, `chat.rs` messages and commands and `api.rs` the REST client that the connector tools also use. Set `BOOTS_DISCORD_API` to use another address, for example a fake one in tests.

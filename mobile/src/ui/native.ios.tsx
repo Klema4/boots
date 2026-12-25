@@ -6,6 +6,7 @@ import {
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { createContext, use, useEffect, type ComponentProps } from 'react';
 import { ActionSheetIOS, ActivityIndicator, Alert, Pressable, Switch, View, type ViewProps } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { inkOn, useLook, useTheme } from '../lib/theme';
 import { GLYPHS } from './glyphs';
 import { Icon } from './icons';
@@ -30,7 +31,7 @@ export function Button({ label, onPress, color: own, kind = 'filled', busy, disa
   const ink = disabled ? theme.muted : filled ? inkOn(color) : kind === 'danger' ? theme.red : theme.text;
   const style = filled ? (LIQUID ? 'glassProminent' : 'borderedProminent') : LIQUID ? 'glass' : 'bordered';
   return (
-    <Host matchContents={wide ? { vertical: true } : true} style={wide ? { width: '100%' } : undefined}>
+    <Host matchContents={wide ? { vertical: true } : true} style={wide ? { width: '100%', maxWidth: 420, alignSelf: 'center' } : undefined}>
       <SwiftButton
         role={kind === 'danger' ? 'destructive' : 'default'}
         onPress={busy ? undefined : onPress}
@@ -79,6 +80,11 @@ export function Fab(_: FabProps) {
 export const HAS_FAB = false;
 /** The system makes room for its own bar. */
 export const useTabInset = () => 0;
+/** iPhone Duo keeps the clock, the back button and the tabs in a column on one side. Screens have a margin of 16 already. */
+export function useSideInsets() {
+  const { left, right } = useSafeAreaInsets();
+  return { left: Math.max(0, left - 16), right: Math.max(0, right - 16) };
+}
 export const NavToolbar = (_: NavToolbarProps) => null;
 
 export function NativeSwitch({ label, value, onChange, color, disabled }: SwitchProps) {

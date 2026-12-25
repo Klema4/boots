@@ -15,7 +15,7 @@ import { Header, type HeaderProps } from './Header';
 import { Icon, type IconName } from './icons';
 import { Morph, useEntrance } from './motion';
 import { T } from './text';
-import { Button, NativeSwitch, SheetHost, useTabInset } from './native';
+import { Button, NativeSwitch, SheetHost, useSideInsets, useTabInset } from './native';
 import type { Reaction, Sheet, SheetAction } from './native.types';
 
 export { Header, useHeaderInset } from './Header';
@@ -24,19 +24,25 @@ export { Button, Chip, Fab, HAS_FAB, IconButton, Loader as Loading, Segments, Si
 
 const ANDROID = Platform.OS === 'android';
 
+/** Forms stay in the middle of a large screen. */
+const COLUMN = { width: '100%', maxWidth: 640, alignSelf: 'center' } as const;
+
 /** A screen with a header and content that scrolls above the keyboard. */
 export function Screen({
-  children, footer, refresh, tab, ...header
+  children, footer, refresh, tab, full, ...header
 }: HeaderProps & {
   children: ReactNode;
   footer?: ReactNode;
   /** One of the main screens, with the toolbar over its end. */
   tab?: boolean;
+  /** Uses the whole width of a large screen. */
+  full?: boolean;
   refresh?: React.ComponentProps<typeof ScrollView>['refreshControl'];
 }) {
   const insets = useSafeAreaInsets();
   const tabInset = useTabInset();
   const theme = useTheme();
+  const column = !ANDROID && !tab && !full && COLUMN;
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <Header {...header} />
@@ -45,7 +51,7 @@ export function Screen({
           keyboardShouldPersistTaps="handled"
           contentInsetAdjustmentBehavior="automatic"
           refreshControl={refresh}
-          contentContainerStyle={{ flexGrow: 1, padding: 16, paddingBottom: tab && ANDROID ? tabInset : 24 + (footer ? 0 : insets.bottom), gap: 12 }}
+          contentContainerStyle={[{ flexGrow: 1, padding: 16, paddingBottom: tab && ANDROID ? tabInset : 24 + (footer ? 0 : insets.bottom), gap: 12 }, column]}
         >
           {children}
         </ScrollView>
@@ -326,6 +332,7 @@ export function useUi() {
 
 export function UiProvider({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
+  const sides = useSideInsets();
   const styles = useStyles();
   const entrance = useEntrance();
   const [text, setText] = useState<string | null>(null);
@@ -360,14 +367,11 @@ export function UiProvider({ children }: { children: ReactNode }) {
       {children}
       <SheetHost open={open} onClose={closeSheet} />
       {!!text && (
-        <Animated.View
-          {...entrance}
-          accessibilityLiveRegion="polite"
-          pointerEvents="none"
-          style={[styles.toast, { top: insets.top + 64 }]}
-        >
-          <T size="small">{text}</T>
-        </Animated.View>
+        <View pointerEvents="none" style={{ position: 'absolute', top: insets.top + 64, ...sides, alignItems: 'center' }}>
+          <Animated.View {...entrance} accessibilityLiveRegion="polite" style={styles.toast}>
+            <T size="small">{text}</T>
+          </Animated.View>
+        </View>
       )}
     </UiContext.Provider>
   );
@@ -390,7 +394,7 @@ const useStyles = makeStyles(({ theme, text }) => ({
   tag: { paddingHorizontal: 6, borderRadius: 6, overflow: 'hidden', backgroundColor: theme.raised },
   toggle: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 8, minHeight: 64 },
   toast: {
-    position: 'absolute', alignSelf: 'center', maxWidth: '90%', backgroundColor: theme.raised,
+    maxWidth: '90%', backgroundColor: theme.raised,
     paddingHorizontal: 18, paddingVertical: 12, borderRadius: 24, borderWidth: ANDROID ? 0 : 1, borderColor: theme.borderStrong,
   },
 }));

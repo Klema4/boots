@@ -17,6 +17,7 @@ pub struct AppState {
     /// Ends a running reply early. Dropped together with the turn.
     stops: Arc<std::sync::Mutex<std::collections::HashMap<uuid::Uuid, tokio::sync::oneshot::Sender<()>>>>,
     pub(crate) live: tokio::sync::broadcast::Sender<crate::routes::live::Notice>,
+    pub(crate) discord: Arc<crate::discord::Hub>,
     pub(crate) install: Arc<tokio::sync::Mutex<Option<crate::routes::runners::Install>>>,
     pub(crate) runners: Arc<Vec<crate::routes::runners::Runner>>,
     pub pool: SqlitePool,
@@ -34,6 +35,7 @@ impl AppState {
     ) -> Self {
         Self {
             live: tokio::sync::broadcast::channel(256).0,
+            discord: Default::default(),
             install: Default::default(),
             runners: Default::default(),
             turns: Default::default(),

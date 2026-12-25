@@ -4,6 +4,7 @@ mod config;
 mod connectors;
 mod db;
 mod desktop;
+mod discord;
 mod ids;
 mod memory;
 mod model_settings;
@@ -179,7 +180,8 @@ async fn serve() -> anyhow::Result<()> {
     tracing::info!(%addr, "boots-server listening");
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    routines::start(state);
+    routines::start(state.clone());
+    discord::start(state);
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;

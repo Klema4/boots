@@ -189,7 +189,7 @@ export function BubbleShape({ mine, tones, above, below, onLongPress, children }
   const point = useAnimatedStyle(() => ({ transform: [{ scale: Math.max(0, tail.value) }] }));
   const color = mine ? tones.mine : tones.bubble;
   return (
-    <Animated.View style={[{ backgroundColor: color, transformOrigin: `${mine ? '100%' : '0%'} ${START}` }, shape]}>
+    <Animated.View style={[{ backgroundColor: color, maxWidth: WIDEST, transformOrigin: `${mine ? '100%' : '0%'} ${START}` }, shape]}>
       {!ANDROID && (
         <Animated.View style={[styles.tail, mine ? { right: -TAIL } : { left: -TAIL }, { transformOrigin: mine ? '0% 100%' : '100% 100%' }, point]}>
           <Svg width={TAIL + 1} height={16} viewBox={`0 0 ${TAIL + 1} 16`}>
@@ -212,6 +212,8 @@ export function BubbleShape({ mine, tones, above, below, onLongPress, children }
   );
 }
 const TAIL = 8;
+/** Longer lines are hard to read on the inner screen of iPhone Duo. */
+const WIDEST = ANDROID ? undefined : 560;
 /** The corner of a message that its author is at. */
 const START = ANDROID ? '0%' : '100%';
 
@@ -336,11 +338,12 @@ const useStyles = makeStyles(({ theme, text, dark }) => ({
   code: { ...mono(text('chat')), backgroundColor: dark ? '#00000038' : '#0000001a' },
   codeBlock: { backgroundColor: theme.codeBg, borderRadius: 12, borderWidth: 1, borderColor: theme.border },
   codeText: { ...mono(text('small')), color: theme.code },
-  copyCode: { position: 'absolute', right: 8, top: 8, padding: 4, backgroundColor: theme.codeBg, borderRadius: 8 },
+  // It reaches the corner, so that no code shows behind it.
+  copyCode: { position: 'absolute', right: 0, top: 0, padding: 12, borderRadius: 11, backgroundColor: theme.codeBg },
   tools: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, minHeight: 30, maxWidth: '88%' },
   tool: { marginLeft: 16, paddingLeft: 12, paddingVertical: 4, borderLeftWidth: 1, borderColor: theme.borderStrong },
   exchange: {
-    width: '88%', backgroundColor: theme.recessed, borderColor: theme.border, borderWidth: 1,
+    width: '88%', maxWidth: WIDEST, backgroundColor: theme.recessed, borderColor: theme.border, borderWidth: 1,
     borderRadius: 16, padding: 10,
   },
   image: { width: 240, height: 240, borderRadius: 18, backgroundColor: theme.card },

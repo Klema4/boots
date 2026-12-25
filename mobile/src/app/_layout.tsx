@@ -11,6 +11,7 @@ import { FONTS } from '../lib/fonts';
 import { SessionProvider, useSession } from '../lib/session';
 import { useLook, useTheme } from '../lib/theme';
 import { UiProvider } from '../ui/kit';
+import { useSideInsets } from '../ui/native';
 import { EDGE } from '../ui/Swipe';
 
 SplashScreen.preventAutoHideAsync();
@@ -44,19 +45,22 @@ export default function Layout() {
 function Screens() {
   const { ready, api } = useSession();
   const theme = useTheme();
+  const { left, right } = useSideInsets();
   const [loaded, failed] = useFonts(FONTS);
   const start = ready && (loaded || !!failed);
   useEffect(() => {
     if (start) SplashScreen.hideAsync();
   }, [start]);
   if (!start) return null;
+  // These two leave the space at the sides themselves.
+  const wide = { contentStyle: { backgroundColor: theme.bg } };
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg, paddingLeft: left, paddingRight: right } }}>
       <Stack.Protected guard={!!api}>
-        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="(tabs)" options={wide} />
         {/* iOS would go back from anywhere. Here a swipe replies to a message, so going back starts at the edge.
             The finger has already moved a little when iOS checks. */}
-        <Stack.Screen name="bot/[id]/index" options={{ gestureResponseDistance: { end: EDGE * 2 } }} />
+        <Stack.Screen name="bot/[id]/index" options={{ ...wide, gestureResponseDistance: { end: EDGE * 2 } }} />
         <Stack.Screen name="bot/[id]/edit" />
         <Stack.Screen name="bot/[id]/memories" />
         <Stack.Screen name="bot/[id]/computer" />

@@ -584,6 +584,7 @@ impl Connection<'_> {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        state.discord.changed();
         Ok(id)
     }
 }
@@ -745,6 +746,7 @@ async fn update_connector(
         return api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}"));
     }
 
+    state.discord.changed();
     fetch_connector_view(&state, &principal, &conn_bytes).await
 }
 
@@ -766,7 +768,10 @@ async fn delete_connector(
         .execute(&state.pool)
         .await
     {
-        Ok(res) if res.rows_affected() > 0 => StatusCode::NO_CONTENT.into_response(),
+        Ok(res) if res.rows_affected() > 0 => {
+            state.discord.changed();
+            StatusCode::NO_CONTENT.into_response()
+        }
         Ok(_) => api_err(StatusCode::NOT_FOUND, "connector not found"),
         Err(e) => api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("db error: {e}")),
     }

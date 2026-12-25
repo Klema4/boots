@@ -19,7 +19,7 @@ import { ChatHeader, useChatInset } from '../../../ui/ChatHeader';
 import { Icon } from '../../../ui/icons';
 import { PhotoViewer } from '../../../ui/PhotoViewer';
 import { Appear, useEntrance } from '../../../ui/motion';
-import { FLOATING_BARS, Glass } from '../../../ui/native';
+import { FLOATING_BARS, Glass, useSideInsets } from '../../../ui/native';
 import { Button, Header, IconButton, Loading, Notice, useUi } from '../../../ui/kit';
 import { T } from '../../../ui/text';
 
@@ -38,6 +38,7 @@ export default function Chat() {
   const { theme, tint, tones, scheme } = useLook();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const sides = useSideInsets();
   const bottom = insets.bottom + LIFT;
   const bots = useResource('bots', api.bots, ['bots']);
   const index = bots.data?.findIndex((b) => b.id === id) ?? -1;
@@ -243,7 +244,7 @@ export default function Chat() {
         }
       />
       {/* With the keyboard open, the space for the home indicator is not needed. */}
-      <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={12 - bottom} style={[{ flex: 1, backgroundColor: t.panel }, !FLOATING_BARS && styles.panel]}>
+      <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={12 - bottom} style={[{ flex: 1, backgroundColor: t.panel, paddingLeft: sides.left, paddingRight: sides.right }, !FLOATING_BARS && styles.panel]}>
         {data ? (
           <FlatList
             ref={list}
