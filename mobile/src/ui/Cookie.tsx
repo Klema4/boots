@@ -1,9 +1,10 @@
 import { useEffect, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, {
-  Easing, cancelAnimation, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming,
+  Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withTiming,
 } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
+import { useStill } from './motion';
 
 const LOBES = 9;
 const STEP = 360 / LOBES;
@@ -17,7 +18,7 @@ const OUTLINE = `M${Array.from({ length: 180 }, (_, i) => {
 
 /** The shape behind a bot. It turns while the bot is working. */
 export function Cookie({ color, size, turning, children }: { color: string; size: number; turning?: boolean; children: ReactNode }) {
-  const still = useReducedMotion();
+  const still = useStill();
   const angle = useSharedValue(0);
   useEffect(() => {
     if (!turning || still) return;

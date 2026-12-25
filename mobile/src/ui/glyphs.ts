@@ -24,6 +24,7 @@ export const GLYPHS = {
   keyboard: { ios: 'keyboard', android: 'keyboard' },
   search: { ios: 'magnifyingglass', android: 'search' },
   link: { ios: 'link', android: 'link' },
+  palette: { ios: 'paintpalette', android: 'palette' },
 } as const;
 
 export type IconName = keyof typeof GLYPHS;

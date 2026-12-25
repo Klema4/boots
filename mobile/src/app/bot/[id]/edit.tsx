@@ -1,16 +1,17 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { serviceId } from '../../../lib/connectors';
 import { useApi, useResource } from '../../../lib/session';
-import { botColor, inkOn, theme, tones } from '../../../lib/theme';
+import { botColor, inkOn, useLook, useTheme } from '../../../lib/theme';
 import type { Bot } from '../../../lib/types';
 import { Avatar, COLORS, FACES, SHAPES, parseShape, shapeSlug, type Face } from '../../../ui/Avatar';
 import { Cookie } from '../../../ui/Cookie';
 import { Icon } from '../../../ui/icons';
 import { Logo } from '../../../ui/Logo';
+import { Pick, Swatch } from '../../../ui/motion';
 import { FLOATING_BARS } from '../../../ui/native';
-import { Button, Card, CardBody, Field, IconButton, Loading, Row, Screen, Segments, T, Toggle, useUi } from '../../../ui/kit';
+import { Button, Card, CardBody, Field, Heading, IconButton, Loading, Row, Screen, Segments, Toggle, useUi } from '../../../ui/kit';
 
 type Draft = { name: string; instructions: string; model: string; color: string; shape: string; face: Face };
 
@@ -32,6 +33,7 @@ export default function EditBot() {
   const isNew = id === 'new';
   const api = useApi();
   const ui = useUi();
+  const { tones } = useLook();
   const bots = useResource('bots', api.bots);
   const members = useResource('members', api.members, ['members', 'bots']);
   const connectors = useResource(`connectors:${id}`, () => (isNew ? Promise.resolve([]) : api.connectors(id)));
@@ -98,7 +100,7 @@ export default function EditBot() {
           </Card>
           {!!connectors.data?.length && (
             <>
-              <T size="small" color={theme.secondary}>Connectors this bot may use</T>
+              <Heading>Connectors this bot may use</Heading>
               <Card>
                 {connectors.data.map((c) => (
                   <Toggle
@@ -120,7 +122,7 @@ export default function EditBot() {
           )}
           {others.length > 0 && (
             <>
-              <T size="small" color={theme.secondary}>Share with</T>
+              <Heading>Share with</Heading>
               <Card>
                 {others.map((m) => (
                   <Toggle
@@ -154,6 +156,7 @@ export default function EditBot() {
 
 /** The bot on a stage of its color, and everything it can look like. */
 function Look({ draft, onChange }: { draft: Draft; onChange: (change: Partial<Draft>) => void }) {
+  const { tones } = useLook();
   const [tab, setTab] = useState(0);
   const t = tones(draft.color);
   const bot = <Avatar shape={shapeSlug(draft.shape, draft.face)} color={draft.color} size={118} alive />;
@@ -171,23 +174,23 @@ function Look({ draft, onChange }: { draft: Draft; onChange: (change: Partial<Dr
           <Segments options={['Shape', 'Face', 'Color']} selected={tab} onSelect={setTab} tones={t} />
           <View accessibilityRole="radiogroup" style={styles.grid}>
             {tab === 0 && SHAPES.map((shape) => (
-              <Choice key={shape} label={shape.replace('_', ' ')} color={behind} selected={shape === draft.shape} onPress={() => onChange({ shape })}>
+              <Pick style={styles.choice} key={shape} label={shape.replace('_', ' ')} color={behind} selected={shape === draft.shape} onPress={() => onChange({ shape })}>
                 {face(shape, draft.face)}
-              </Choice>
+              </Pick>
             ))}
             {tab === 1 && FACES.map((option) => (
-              <Choice key={option} label={option} color={behind} selected={option === draft.face} onPress={() => onChange({ face: option })}>
+              <Pick style={styles.choice} key={option} label={option} color={behind} selected={option === draft.face} onPress={() => onChange({ face: option })}>
                 {face(draft.shape, option)}
-              </Choice>
+              </Pick>
             ))}
             {tab === 2 && COLORS.map(({ name, hex }) => {
               const selected = hex === draft.color.toLowerCase();
               return (
-                <Choice key={hex} label={name} selected={selected} onPress={() => onChange({ color: hex })}>
-                  <View style={[styles.swatch, { backgroundColor: hex }, selected && !FLOATING_BARS && { borderRadius: 12 }]}>
+                <Pick style={styles.choice} key={hex} label={name} selected={selected} onPress={() => onChange({ color: hex })}>
+                  <Swatch color={hex} selected={selected}>
                     {selected && <Icon name="check" size={22} color={inkOn(hex)} />}
-                  </View>
-                </Choice>
+                  </Swatch>
+                </Pick>
               );
             })}
           </View>
@@ -197,31 +200,9 @@ function Look({ draft, onChange }: { draft: Draft; onChange: (change: Partial<Dr
   );
 }
 
-function Choice({
-  label, selected, color, onPress, children,
-}: {
-  label: string;
-  selected: boolean;
-  /** Behind the selected one. */
-  color?: string;
-  onPress: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="radio"
-      accessibilityLabel={label}
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={[styles.choice, selected && { backgroundColor: color }]}
-    >
-      {children}
-    </Pressable>
-  );
-}
-
 function ModelField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const api = useApi();
+  const theme = useTheme();
   const models = useResource('models', api.models);
   const [focused, setFocused] = useState(false);
   const words = value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -272,6 +253,5 @@ const styles = StyleSheet.create({
   stage: { borderRadius: 32, alignItems: 'center', paddingVertical: 20 },
   grid: { flexDirection: 'row', flexWrap: 'wrap' },
   // Seven in a row. A full seventh would not fit after rounding.
-  choice: { width: '14.28%', height: 50, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  swatch: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  choice: { width: '14.28%' },
 });

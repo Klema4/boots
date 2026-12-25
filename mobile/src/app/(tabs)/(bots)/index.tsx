@@ -1,33 +1,35 @@
 import { router } from 'expo-router';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { useApi, useResource } from '../../../lib/session';
-import { botColor, theme, tones } from '../../../lib/theme';
+import { botColor, useLook } from '../../../lib/theme';
 import { shortTime } from '../../../lib/time';
 import type { Bot } from '../../../lib/types';
 import { Avatar } from '../../../ui/Avatar';
 import { BotList, BotRow } from '../../../ui/BotRow';
 import { FLOATING_BARS } from '../../../ui/native';
-import { Empty, Fab, Failed, HAS_FAB, Header, IconButton, Loading, useUi } from '../../../ui/kit';
+import { Empty, Fab, Failed, HAS_FAB, Header, IconButton, Loading, Refresh, useTabInset, useUi } from '../../../ui/kit';
 
 export default function Bots() {
   const api = useApi();
   const ui = useUi();
+  const { theme, tones } = useLook();
+  const tabInset = useTabInset();
   const bots = useResource('bots', api.bots, ['bots', 'chat', 'members']);
 
   const add = () => router.push('/bot/new/edit');
   const more = (bot: Bot) => {
     if (!bot.owned) return;
     ui.sheet(bot.name, [
-      { label: 'Edit', icon: 'gear', onPress: () => router.push(`/bot/${bot.id}/edit`) },
-      { label: 'Memories', icon: 'brain', onPress: () => router.push(`/bot/${bot.id}/memories`) },
+      { label: 'Edit', hint: 'Name, look and instructions', icon: 'gear', onPress: () => router.push(`/bot/${bot.id}/edit`) },
+      { label: 'Memories', hint: `What ${bot.name} remembers`, icon: 'brain', onPress: () => router.push(`/bot/${bot.id}/memories`) },
       ...(bot.shared ? [] : [
-        { label: 'Computer', icon: 'computer' as const, onPress: () => router.push(`/bot/${bot.id}/computer`) },
+        { label: 'Computer', hint: `See what ${bot.name} is doing`, icon: 'computer' as const, onPress: () => router.push(`/bot/${bot.id}/computer`) },
       ]),
     ]);
   };
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <Header
         title="Boots"
         back={false}
@@ -35,10 +37,8 @@ export default function Bots() {
       />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ flexGrow: 1, padding: FLOATING_BARS ? 16 : 12, paddingTop: FLOATING_BARS ? 16 : 0 }}
-        refreshControl={
-          <RefreshControl refreshing={bots.refreshing} onRefresh={bots.refresh} tintColor={theme.muted} />
-        }
+        contentContainerStyle={{ flexGrow: 1, padding: 16, paddingTop: FLOATING_BARS ? 16 : 4, paddingBottom: 16 + tabInset }}
+        refreshControl={<Refresh from={bots} />}
       >
         {bots.data?.length ? (
           <BotList>

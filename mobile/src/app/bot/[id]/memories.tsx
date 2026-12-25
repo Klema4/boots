@@ -1,14 +1,14 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { RefreshControl } from 'react-native';
 import { useApi, useResource } from '../../../lib/session';
-import { theme } from '../../../lib/theme';
-import { Button, Card, Empty, Failed, Field, IconButton, Loading, Row, Screen, useUi } from '../../../ui/kit';
+import { useTheme } from '../../../lib/theme';
+import { Button, Card, Empty, Failed, Field, IconButton, Loading, Refresh, Row, Screen, useUi } from '../../../ui/kit';
 
 export default function Memories() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const api = useApi();
   const ui = useUi();
+  const theme = useTheme();
   const memories = useResource(`memories:${id}`, () => api.memories(id), ['chat']);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -25,7 +25,7 @@ export default function Memories() {
   return (
     <Screen
       title="Memories"
-      refresh={<RefreshControl refreshing={memories.refreshing} onRefresh={memories.refresh} tintColor={theme.muted} />}
+      refresh={<Refresh from={memories} />}
     >
       <Field
         value={text}

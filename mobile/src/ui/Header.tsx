@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { theme } from '../lib/theme';
+import { useTheme } from '../lib/theme';
 import type { HeaderProps } from './Header.types';
 import { IconButton } from './native';
 import { T } from './text';
@@ -14,9 +14,10 @@ export const useHeaderInset = () => 0;
 export function Header({
   title, subtitle, left, right, back = true,
 }: HeaderProps) {
+  const theme = useTheme();
   const insets = useSafeAreaInsets();
   return (
-    <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
+    <View style={[styles.header, { paddingTop: insets.top + 6, backgroundColor: theme.bg }]}>
       {back && (
         <IconButton
           icon="back"
@@ -27,7 +28,7 @@ export function Header({
       )}
       {left}
       <View style={{ flex: 1, marginLeft: back ? 4 : 8 }}>
-        <T bold numberOfLines={1} size={back ? 'heading' : 'title'}>{title}</T>
+        <T bold numberOfLines={1} size={back ? 'title' : 'display'}>{title}</T>
         {!!subtitle && <T size="tiny" color={theme.muted} numberOfLines={1}>{subtitle}</T>}
       </View>
       {right}
@@ -38,6 +39,6 @@ export function Header({
 const styles = StyleSheet.create({
   header: {
     flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8, paddingBottom: 8,
-    minHeight: 64, backgroundColor: theme.bg,
+    minHeight: 64,
   },
 });

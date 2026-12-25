@@ -3,16 +3,15 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { serviceId, services, status } from '../../lib/connectors';
 import { useApi, useResource } from '../../lib/session';
-import { theme } from '../../lib/theme';
+import { useTheme } from '../../lib/theme';
 import { Abilities, ServiceHero } from '../../ui/ServiceHero';
 import { Button, Card, CardBody, Loading, Notice, Row, Screen, T, Toggle, useUi } from '../../ui/kit';
-
-const TONES = { ok: theme.green, off: theme.muted, error: theme.red };
 
 export default function ConnectorDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const api = useApi();
   const ui = useUi();
+  const theme = useTheme();
   const catalog = useResource('catalog', api.catalog);
   const connectors = useResource('connectors', () => api.connectors());
   const [testing, setTesting] = useState(false);
@@ -43,7 +42,7 @@ export default function ConnectorDetail() {
     <Screen title="">
       <ServiceHero id={serviceId(c)} name={name} color={service?.color} off={tone === 'off'}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: TONES[tone] }} />
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: { ok: theme.green, off: theme.muted, error: theme.red }[tone] }} />
           <T size="small" color={theme.secondary} style={{ flexShrink: 1 }}>
             {[label, c.account_label].filter(Boolean).join(' · ')}
           </T>

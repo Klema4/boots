@@ -1,8 +1,11 @@
 import Constants from 'expo-constants';
+import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { View } from 'react-native';
 import { useApi, useResource, useSession } from '../../../lib/session';
-import { theme } from '../../../lib/theme';
+import { useTheme } from '../../../lib/theme';
+import { Icon } from '../../../ui/icons';
+import { Pick, Swatch } from '../../../ui/motion';
 import { Button, Card, Field, Row, Screen, T, useUi } from '../../../ui/kit';
 
 const AVATARS = ['👤', '🐱', '🐶', '🦊', '🐼', '🐸', '🐙', '🐝'];
@@ -10,6 +13,7 @@ const AVATARS = ['👤', '🐱', '🐶', '🦊', '🐼', '🐸', '🐙', '🐝']
 export default function Settings() {
   const api = useApi();
   const ui = useUi();
+  const theme = useTheme();
   const { signOut } = useSession();
   const members = useResource('members', api.members, ['members']);
   const instructions = useResource('instructions', api.instructions);
@@ -41,22 +45,24 @@ export default function Settings() {
   };
 
   return (
-    <Screen title="Settings" back={false}>
+    <Screen title="Settings" back={false} tab>
+      <Card>
+        <Row
+          left={<Swatch color={theme.accent} selected size={44}><Icon name="palette" size={24} color={theme.onAccent} /></Swatch>}
+          title="Appearance"
+          subtitle="Colors, text size and motion"
+          lines={2}
+          onPress={() => router.push('/appearance')}
+        />
+      </Card>
       <Field label="Your name" value={name ?? ''} onChangeText={setName} maxLength={40} />
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 10 }}>
         {AVATARS.map((emoji) => (
-          <Pressable
-            key={emoji}
-            accessibilityRole="radio"
-            accessibilityState={{ selected: emoji === avatar }}
-            onPress={() => setAvatar(emoji)}
-            style={{
-              width: 52, height: 52, borderRadius: emoji === avatar ? 18 : 26, alignItems: 'center', justifyContent: 'center',
-              backgroundColor: emoji === avatar ? theme.accent : theme.recessed,
-            }}
-          >
-            <T style={{ fontSize: 21, lineHeight: 28 }}>{emoji}</T>
-          </Pressable>
+          <Pick key={emoji} label={emoji} selected={emoji === avatar} size={52} onPress={() => setAvatar(emoji)} style={{ width: '25%' }}>
+            <Swatch color={emoji === avatar ? theme.accent : theme.recessed} selected={emoji === avatar} size={52}>
+              <T size="title">{emoji}</T>
+            </Swatch>
+          </Pick>
         ))}
       </View>
       <Field

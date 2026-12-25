@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { activity, LineReader, applyEvent, blocks, pairingLink, plain, serverUrl, spans, toLine } from './protocol.ts';
+import { LineReader, activity, applyEvent, blocks, onlyEmoji, pairingLink, plain, serverUrl, spans, toLine, together } from './protocol.ts';
 import { nextRun, ranAt, repeats, routineState } from './routine.ts';
 import { shortTime } from './time.ts';
 import type { Message, Routine, StreamEvent } from './types.ts';
@@ -140,4 +140,21 @@ test('when a routine runs', () => {
   assert.equal(routineState(routine('x', { status: 'done', paused: 1 })), 'paused');
   assert.equal(routineState(routine('x', { status: 'failed' })), 'active');
   assert.equal(routineState(routine(null)), 'finished');
+});
+
+test('messages of a group', () => {
+  const line = (rest: Partial<Line> = {}): Line =>
+    ({ key: '1', seq: 1, role: 'user', content: 'x', created_at: 1000, reactions: [], images: [], tools: [], ...rest });
+  assert.equal(together(line(), line({ created_at: 1060 })), true);
+  assert.equal(together(line(), line({ role: 'assistant' })), false);
+  assert.equal(together(line({ author: 'Petr' }), line({ author: 'Eva' })), false);
+  assert.equal(together(line(), line({ created_at: 9000 })), false);
+  assert.equal(together(line({ reactions: ['👍'] }), line()), false);
+  assert.equal(together(line(), line({ content: '🎉' })), false);
+  assert.equal(together(undefined, line()), false);
+});
+
+test('messages shown large', () => {
+  for (const text of ['🎉', '👍🏽', '👨‍👩‍👧 ❤️']) assert.equal(onlyEmoji(text), true, text);
+  for (const text of ['', 'NICE', 'OK!', '12', '🎉🎉🎉🎉', 'Super 🎉', '2026!', '->']) assert.equal(onlyEmoji(text), false, text);
 });

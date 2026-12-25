@@ -3,13 +3,14 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { FlatList, ScrollView, View } from 'react-native';
 import { search, serviceId, services, type Service } from '../../lib/connectors';
 import { useApi, useResource } from '../../lib/session';
-import { theme } from '../../lib/theme';
+import { useTheme } from '../../lib/theme';
 import { Icon } from '../../ui/icons';
 import { Logo } from '../../ui/Logo';
 import { CardRow, Chip, Empty, Failed, Header, Loading, Row, SearchField, useHeaderInset } from '../../ui/kit';
 
 export default function AddConnector() {
   const api = useApi();
+  const theme = useTheme();
   const headerInset = useHeaderInset();
   const catalog = useResource('catalog', api.catalog);
   const connectors = useResource('connectors', () => api.connectors());

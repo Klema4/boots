@@ -1,17 +1,19 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback } from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { nextRun, repeats, routineState } from '../../../lib/routine';
 import { useApi, useResource } from '../../../lib/session';
-import { botColor, theme, tones } from '../../../lib/theme';
+import { botColor, useLook } from '../../../lib/theme';
 import { Avatar } from '../../../ui/Avatar';
 import { FLOATING_BARS } from '../../../ui/native';
-import { Card, Empty, Failed, Header, Loading, Row } from '../../../ui/kit';
+import { Card, Empty, Failed, Header, Loading, Refresh, Row, useTabInset } from '../../../ui/kit';
 
 const STATES = { running: 'Running now', queued: 'Starting soon', paused: 'Paused', finished: 'Finished' };
 
 export default function Routines() {
   const api = useApi();
+  const tabInset = useTabInset();
+  const { theme, tones } = useLook();
   const bots = useResource('bots', api.bots, ['bots']);
   const routines = useResource('routines', api.routines, ['routines', 'bots']);
   useFocusEffect(useCallback(() => void routines.reload(), [routines.reload]));
@@ -33,14 +35,12 @@ export default function Routines() {
     return FLOATING_BARS ? row : <Card key={routine.id} color={tones(botColor(bot, index)).card}>{row}</Card>;
   });
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <Header title="Routines" back={false} />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ flexGrow: 1, padding: 16, gap: 12 }}
-        refreshControl={
-          <RefreshControl refreshing={routines.refreshing} onRefresh={routines.refresh} tintColor={theme.muted} />
-        }
+        contentContainerStyle={{ flexGrow: 1, padding: 16, paddingBottom: 16 + tabInset, gap: 12 }}
+        refreshControl={<Refresh from={routines} />}
       >
         {/* One list on iOS, a card in the color of the bot on Android. */}
         {FLOATING_BARS && !!cards?.length ? <Card>{cards}</Card> : cards}

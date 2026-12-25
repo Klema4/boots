@@ -1,12 +1,14 @@
 import { memo, useEffect } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet } from 'react-native';
 import Animated, {
-  Easing, cancelAnimation, useAnimatedStyle, useReducedMotion, useSharedValue,
+  Easing, cancelAnimation, useAnimatedStyle, useSharedValue,
   withDelay, withRepeat, withSequence, withTiming,
 } from 'react-native-reanimated';
 import Svg, { Ellipse, G, Path, Rect } from 'react-native-svg';
 import catalog from '../../../assets/avatars.json';
-import { inkOn } from '../lib/theme';
+import { blends } from '../lib/color';
+import { useTheme } from '../lib/theme';
+import { useStill } from './motion';
 
 export type Face = string;
 /** Drawn from the catalog. Every eye is [x, y, width, height] and every line a curve [x, y, bend x, bend y, x, y]. */
@@ -125,20 +127,24 @@ type Props = {
 };
 
 export const Avatar = memo(function Avatar({ shape, color, size, id, index, alive, busy }: Props) {
+  const theme = useTheme();
   const look = parseShape(shape, id, index);
   const outline = outlines.get(look.shape)!;
   const eyes = <Eyes face={look.face} at={outline.face} fill={ink(color)} />;
+  // A white bot would disappear on a white card, and a black one in the dark.
+  const edge = blends(color, theme.recessed) || blends(color, theme.card) ? theme.borderStrong : undefined;
+  const body = <Path d={outline.d} fill={color} stroke={edge} strokeWidth={edge && 1.5} />;
   if (!alive && !busy) {
     return (
       <Svg width={size} height={size} viewBox="0 0 64 64">
-        <Path d={outline.d} fill={color} />
+        {body}
         {eyes}
       </Svg>
     );
   }
   return (
     <Moving size={size} busy={busy} faceY={outline.face[1]} eyes={eyes}>
-      <Path d={outline.d} fill={color} />
+      {body}
     </Moving>
   );
 });
@@ -152,7 +158,7 @@ function Moving({
   eyes: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const still = useReducedMotion();
+  const still = useStill();
   const bob = useSharedValue(0);
   const open = useSharedValue(1);
   useEffect(() => {
@@ -194,4 +200,3 @@ function Moving({
   );
 }
 
-/** A colored letter for connectors, which have no pictures. */

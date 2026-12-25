@@ -1,25 +1,12 @@
-import { Platform, Text, type TextProps } from 'react-native';
-import { font } from '../lib/fonts';
-import { theme } from '../lib/theme';
+import { Text, type TextProps } from 'react-native';
+import { useLook } from '../lib/theme';
+import type { TextSize } from '../lib/type';
 
-const ANDROID = Platform.OS === 'android';
-const sizes = ANDROID
-  ? { title: 40, heading: 22, body: 16, small: 14, tiny: 12.5 }
-  // The text styles of iOS.
-  : { title: 34, heading: 20, body: 17, small: 15, tiny: 13 };
-
-export function T({
-  size = 'body', color = theme.text, bold, style, ...props
-}: TextProps & { size?: keyof typeof sizes; color?: string; bold?: boolean }) {
-  const large = size === 'title' || size === 'heading';
+/** Text in one of the sizes from lib/type. Nothing else in the app sets a font size of its own. */
+export function T({ size = 'body', color, bold, style, ...props }: TextProps & { size?: TextSize; color?: string; bold?: boolean }) {
+  const { theme, text } = useLook();
+  const large = size === 'emoji' || size === 'display' || size === 'headline';
   return (
-    <Text
-      {...props}
-      style={[
-        { color, fontSize: sizes[size], lineHeight: sizes[size] * (large ? 1.2 : 1.38) },
-        font(bold ? (large ? 'ExtraBold' : 'SemiBold') : 'Regular'),
-        style,
-      ]}
-    />
+    <Text {...props} style={[{ color: color ?? theme.text }, text(size, bold ? (large ? 'ExtraBold' : 'SemiBold') : 'Regular'), style]} />
   );
 }

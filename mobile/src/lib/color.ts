@@ -9,6 +9,12 @@ function luminance(hex: string) {
 }
 
 export const isDark = (hex: string) => luminance(hex) < 0.1;
+export const isLight = (hex: string) => luminance(hex) > 0.45;
+/** Two colors that are hard to tell apart. */
+export const blends = (a: string, b: string) => {
+  const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (high + 0.05) / (low + 0.05) < 1.3;
+};
 
 /** Readable text on a colored surface. */
 export const inkOn = (hex: string) => (luminance(hex) > 0.3 ? '#111111' : '#fafafa');
@@ -37,4 +43,17 @@ export type Tones = {
   onBubble: string;
   mine: string;
   onMine: string;
+};
+
+export type Theme = Record<
+  | 'bg' | 'sheet' | 'card' | 'cardPressed' | 'recessed' | 'raised' | 'selected' | 'onSelected' | 'border' | 'borderStrong'
+  | 'text' | 'secondary' | 'muted' | 'code' | 'codeBg' | 'accent' | 'onAccent' | 'red' | 'green' | 'blue',
+  string
+>;
+
+export type Palette = {
+  /** For Compose. Without it, Compose uses the colors of the phone too. */
+  seed: string | undefined;
+  theme: Theme;
+  tones: (botColor: string) => Tones;
 };

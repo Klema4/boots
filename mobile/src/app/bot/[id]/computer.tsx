@@ -4,10 +4,10 @@ import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'rea
 import { AppState, Image, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useApi, useResource } from '../../../lib/session';
-import { theme } from '../../../lib/theme';
+import { useTheme } from '../../../lib/theme';
 import type { Desktop } from '../../../lib/types';
 import { Icon } from '../../../ui/icons';
-import { Button, Card, CardBody, Empty, Failed, Loading, Row, Screen, T, useUi } from '../../../ui/kit';
+import { Button, Card, CardBody, Empty, Failed, Heading, Loading, Row, Screen, T, useUi } from '../../../ui/kit';
 
 const STATES: Record<string, string> = {
   running: 'Running', starting: 'Starting…', stopping: 'Turning off…', sleeping: 'Off',
@@ -18,6 +18,7 @@ export default function ComputerScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const api = useApi();
   const ui = useUi();
+  const theme = useTheme();
   const computer = useResource(`computer:${id}`, () => api.computer(id));
   const [busy, setBusy] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
@@ -56,7 +57,7 @@ export default function ComputerScreen() {
           {!!c.preview && (
             <Image
               source={{ uri: `data:image/${c.preview.startsWith('iVBOR') ? 'png' : 'jpeg'};base64,${c.preview}` }}
-              style={styles.preview}
+              style={[styles.preview, { backgroundColor: theme.card }]}
               resizeMode="contain"
             />
           )}
@@ -82,7 +83,7 @@ export default function ComputerScreen() {
           )}
           {!!c.inventory && (
             <>
-              <T size="small" color={theme.secondary}>Files</T>
+              <Heading>Files</Heading>
               <Card><CardBody><T size="small" color={theme.code} selectable>{c.inventory}</T></CardBody></Card>
             </>
           )}
@@ -109,6 +110,7 @@ const viewerId = () =>
 
 function DesktopView({ bot, generation, onEnd }: { bot: string; generation: string; onEnd: (reason?: string) => void }) {
   useKeepAwake();
+  const theme = useTheme();
   const api = useApi();
   const window = useWindowDimensions();
   const [frame, setFrame] = useState<string | null>(null);
@@ -269,6 +271,6 @@ function DesktopView({ bot, generation, onEnd }: { bot: string; generation: stri
 }
 
 const styles = StyleSheet.create({
-  preview: { width: '100%', aspectRatio: WIDTH / HEIGHT, borderRadius: 26, backgroundColor: theme.card },
+  preview: { width: '100%', aspectRatio: WIDTH / HEIGHT, borderRadius: 26 },
   keyboard: { position: 'absolute', width: 1, height: 1, opacity: 0 },
 });

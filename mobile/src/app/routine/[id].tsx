@@ -4,28 +4,30 @@ import { View } from 'react-native';
 import { plain } from '../../lib/protocol';
 import { nextRun, ranAt, repeats, routineState, type RoutineState } from '../../lib/routine';
 import { useApi, useResource } from '../../lib/session';
-import { botColor, theme, tones, type Tones } from '../../lib/theme';
+import { botColor, useLook, useTheme, type Tones } from '../../lib/theme';
 import type { Routine, RoutineRun } from '../../lib/types';
 import { Avatar } from '../../ui/Avatar';
 import { Cookie } from '../../ui/Cookie';
 import { Icon } from '../../ui/icons';
+import { Flip } from '../../ui/motion';
 import { FLOATING_BARS } from '../../ui/native';
 import {
   Button, Card, CardBody, Empty, Failed, Heading, IconButton, Loading, Row, Screen, T, Toggle, useUi,
 } from '../../ui/kit';
 
-const STATES: Record<RoutineState, [label: string, color: string]> = {
-  running: ['Running now', theme.blue],
-  queued: ['Starting…', theme.blue],
-  active: ['Active', theme.green],
-  paused: ['Paused', theme.muted],
-  finished: ['Finished', theme.muted],
+const STATES: Record<RoutineState, [label: string, color: 'blue' | 'green' | 'muted']> = {
+  running: ['Running now', 'blue'],
+  queued: ['Starting…', 'blue'],
+  active: ['Active', 'green'],
+  paused: ['Paused', 'muted'],
+  finished: ['Finished', 'muted'],
 };
 
 export default function RoutineDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const api = useApi();
   const ui = useUi();
+  const { theme, tones } = useLook();
   const bots = useResource('bots', api.bots, ['bots']);
   const routines = useResource('routines', api.routines, ['routines', 'bots']);
   const runs = useResource(`runs:${id}`, () => api.routineRuns(id), ['routines']);
@@ -86,9 +88,9 @@ export default function RoutineDetail() {
     >
       <View style={{ alignItems: 'center', gap: 10, paddingBottom: 4, paddingHorizontal: 12 }}>
         {FLOATING_BARS ? avatar(84) : <Cookie color={t.top} size={128} turning={busy}>{avatar(74)}</Cookie>}
-        <T bold accessibilityRole="header" style={{ fontSize: 26, lineHeight: 34, textAlign: 'center' }}>{spec.title}</T>
+        <T bold size="headline" accessibilityRole="header" style={{ textAlign: 'center' }}>{spec.title}</T>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot }} />
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: theme[dot] }} />
           <T size="small" color={theme.secondary}>{label}</T>
         </View>
       </View>
@@ -149,6 +151,7 @@ export default function RoutineDetail() {
 
 /** One run. A tap shows the whole result. */
 function Run({ run, tones: t }: { run: RoutineRun; tones: Tones }) {
+  const theme = useTheme();
   const [open, setOpen] = useState(false);
   const failed = run.status === 'failed';
   const running = run.status === 'running';
@@ -160,7 +163,7 @@ function Run({ run, tones: t }: { run: RoutineRun; tones: Tones }) {
       subtitle={result || (running ? 'Running now' : failed ? 'It did not finish.' : null)}
       lines={open ? 0 : 2}
       right={result ? (
-        <View style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }}><Icon name="down" size={16} color={theme.muted} /></View>
+        <Flip open={open}><Icon name="down" size={16} color={theme.muted} /></Flip>
       ) : null}
       onPress={result ? () => setOpen(!open) : undefined}
     />

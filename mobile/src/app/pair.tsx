@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import { pair } from '../lib/api';
 import { pairingLink, serverUrl } from '../lib/protocol';
 import { message, useSession } from '../lib/session';
-import { theme } from '../lib/theme';
+import { useTheme } from '../lib/theme';
 import { Avatar } from '../ui/Avatar';
 import { Button, Field, Notice, Screen, T } from '../ui/kit';
 
@@ -12,6 +12,7 @@ export default function Pair() {
   // Filled in when the phone's camera opens the QR code from the desktop app.
   const link = useLocalSearchParams<{ server?: string; code?: string }>();
   const { api, signIn } = useSession();
+  const theme = useTheme();
   const [server, setServer] = useState(link.server ?? '');
   const [code, setCode] = useState(link.code ?? '');
   const [busy, setBusy] = useState(false);
@@ -64,7 +65,7 @@ export default function Pair() {
         <Avatar shape="hexagon" color="#ff9310" size={84} alive />
         <Avatar shape="ghost:happy" color="#a4dd2c" size={58} alive />
       </View>
-      <T size="title" bold style={{ textAlign: 'center' }}>Connect to Boots</T>
+      <T size="display" bold style={{ textAlign: 'center' }}>Connect to Boots</T>
       <T color={theme.secondary} style={{ textAlign: 'center', marginBottom: 8 }}>
         In the desktop app, open Settings, Account and choose Connect a phone. Scan the QR code with
         your camera, or type the details here.

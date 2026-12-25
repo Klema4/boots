@@ -2,20 +2,21 @@ import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { FlatList, Image, Modal, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useChat } from '../../../lib/chat';
-import { font } from '../../../lib/fonts';
-import { activity, type Line } from '../../../lib/protocol';
+import { activity, together, type Line } from '../../../lib/protocol';
 import { message, useApi, useResource } from '../../../lib/session';
-import { botColor, theme, tint, tones, type Tones } from '../../../lib/theme';
+import { botColor, makeStyles, useLook, type Tones } from '../../../lib/theme';
+import { shortTime } from '../../../lib/time';
 import type { Picture, Question } from '../../../lib/types';
 import { Avatar } from '../../../ui/Avatar';
 import { Bubble } from '../../../ui/Bubble';
 import { ChatHeader, useChatInset } from '../../../ui/ChatHeader';
 import { Icon } from '../../../ui/icons';
+import { Appear } from '../../../ui/motion';
 import { FLOATING_BARS, Glass } from '../../../ui/native';
 import { Button, Header, IconButton, Loading, Notice, useUi } from '../../../ui/kit';
 
@@ -24,12 +25,15 @@ const MAX_IMAGES = 4;
 const BUTTON = FLOATING_BARS ? 44 : 48;
 /** The space between the message field and the system bar or home indicator. */
 const LIFT = FLOATING_BARS ? 6 : 16;
+const KEEP_PLACE = { minIndexForVisible: 1 };
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 export default function Chat() {
   const { id, session: wanted } = useLocalSearchParams<{ id: string; session?: string }>();
   const api = useApi();
   const ui = useUi();
+  const { theme, tint, tones, scheme } = useLook();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const bottom = insets.bottom + LIFT;
   const bots = useResource('bots', api.bots, ['bots']);
@@ -65,9 +69,22 @@ export default function Chat() {
     if (!sessions.data.length && !picked) start();
   }, [sessions.data, creating, picked, start]);
 
+  const shape = bot?.avatar_shape;
+  const writer = useMemo(() => ({ shape, color, id, index }), [shape, color, id, index]);
+
   const last = chat.lines?.[chat.lines.length - 1];
   const question = !chat.replying && last?.role === 'assistant' ? last.question : null;
   useEffect(() => setChosen([]), [last?.seq]);
+
+  // Someone reading older messages keeps their place when a new one comes. Otherwise the end stays in view.
+  const list = useRef<ComponentRef<typeof FlatList<Line>>>(null);
+  const dragged = useRef(false);
+  const [reading, setReading] = useState(false);
+  const toEnd = () => {
+    dragged.current = false;
+    setReading(false);
+    list.current?.scrollToOffset({ offset: 0, animated: true });
+  };
 
   const submit = async (answer?: string) => {
     const typed = text.trim();
@@ -79,6 +96,7 @@ export default function Chat() {
     setText('');
     setImages([]);
     setChosen([]);
+    toEnd();
     if (!(await chat.send(outgoing, attached))) {
       // Do not lose what was typed, unless something new has been written since.
       setText((current) => current || outgoing);
@@ -132,9 +150,11 @@ export default function Chat() {
 
   const history = () =>
     ui.sheet('Chats', [
-      { label: 'New chat', icon: 'plus', onPress: start },
+      { label: 'New chat', icon: 'plus', tile: true, onPress: start },
       ...(sessions.data ?? []).map((s) => ({
-        label: `${s.title || 'New chat'}${s.id === session ? '  ✓' : ''}`,
+        label: s.title || 'New chat',
+        hint: s.last_message_at ? shortTime(s.last_message_at) : 'No messages yet',
+        selected: s.id === session,
         icon: 'chat' as const,
         onPress: () => setPicked(s.id),
       })),
@@ -151,18 +171,31 @@ export default function Chat() {
     ]);
 
   const data = useMemo(() => chat.lines && [...chat.lines].reverse(), [chat.lines]);
+  // Messages above this one were loaded, the rest are new.
+  const loaded = useRef({ session, seq: Infinity });
+  if (loaded.current.session !== session || (data && loaded.current.seq === Infinity)) {
+    loaded.current = { session, seq: data ? data[0]?.seq ?? 0 : Infinity };
+  }
   const canSend = !!(text.trim() || images.length || chosen.length);
   const attachButton = (
     <IconButton
       icon="plus"
-      label="Attach a photo"
+      label="Add"
       color={t.text}
       background={FLOATING_BARS ? theme.card : undefined}
-      disabled={images.length >= MAX_IMAGES}
       onPress={() =>
         ui.sheet(undefined, [
-          { label: 'Photos', icon: 'image', onPress: () => pick(false) },
-          { label: 'Camera', icon: 'camera', onPress: () => pick(true) },
+          ...(images.length >= MAX_IMAGES ? [] : [
+            { label: 'Photos', icon: 'image' as const, tile: true, onPress: () => pick(false) },
+            { label: 'Camera', icon: 'camera' as const, tile: true, onPress: () => pick(true) },
+          ]),
+          { label: 'New chat', hint: 'Start over with a clean slate', icon: 'chat', onPress: start },
+          ...(bot?.owned ? [
+            { label: 'Memories', hint: `What ${bot.name} remembers`, icon: 'brain' as const, onPress: () => router.push(`/bot/${id}/memories`) },
+          ] : []),
+          ...(bot?.owned && !bot.shared ? [
+            { label: 'Computer', hint: `See what ${bot.name} is doing`, icon: 'computer' as const, onPress: () => router.push(`/bot/${id}/computer`) },
+          ] : []),
         ])
       }
     />
@@ -199,6 +232,7 @@ export default function Chat() {
       <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={12 - bottom} style={[{ flex: 1, backgroundColor: t.panel }, !FLOATING_BARS && styles.panel]}>
         {data ? (
           <FlatList
+            ref={list}
             inverted
             data={data}
             keyExtractor={(line) => line.key}
@@ -208,7 +242,14 @@ export default function Chat() {
             keyboardDismissMode="interactive"
             initialNumToRender={14}
             windowSize={9}
-            maintainVisibleContentPosition={{ minIndexForVisible: 1, autoscrollToTopThreshold: 60 }}
+            maintainVisibleContentPosition={reading ? KEEP_PLACE : undefined}
+            onScrollBeginDrag={() => (dragged.current = true)}
+            onScroll={({ nativeEvent }) => {
+              const away = nativeEvent.contentOffset.y > 60;
+              if (!away) dragged.current = false;
+              setReading(away && (reading || dragged.current));
+            }}
+            scrollEventThrottle={32}
             // The list is upside down, so its top is at the message field.
             style={{ marginBottom: -barHeight }}
             contentContainerStyle={{ paddingBottom: 10 + headerInset, paddingTop: 10 + barHeight }}
@@ -217,8 +258,12 @@ export default function Chat() {
               <Bubble
                 line={item}
                 tones={t}
+                writer={writer}
+                above={together(data[row + 1], item)}
+                below={together(item, data[row - 1])}
                 writing={row === 0 && chat.replying && item.role === 'assistant'}
                 showAuthor={!!bot?.shared && item.role === 'user'}
+                fresh={item.seq > loaded.current.seq}
                 onHold={hold}
                 onImage={setPreview}
               />
@@ -257,13 +302,13 @@ export default function Chat() {
               onChangeText={setText}
               placeholder={question ? 'Or type your answer' : `Message ${bot?.name ?? ''}`}
               placeholderTextColor={FLOATING_BARS ? theme.muted : t.secondary}
-              selectionColor={tint(color)}
-              keyboardAppearance="dark"
+              selectionColor={FLOATING_BARS ? tint(color) : t.text}
+              keyboardAppearance={scheme}
               style={styles.input}
             />
           </Glass>
           {/* On Android the field takes the whole width until there is something to send. */}
-          {(FLOATING_BARS || chat.replying || canSend) && (
+          <Appear on={FLOATING_BARS || chat.replying || canSend} width={FLOATING_BARS ? BUTTON : 60} gap={8}>
             <IconButton
               main
               icon={chat.replying ? 'stop' : 'send'}
@@ -273,7 +318,7 @@ export default function Chat() {
               background={chat.replying || canSend ? t.mine : theme.card}
               onPress={() => (chat.replying ? chat.stop() : submit())}
             />
-          )}
+          </Appear>
         </View>
         </View>
       </KeyboardAvoidingView>
@@ -311,6 +356,7 @@ function Choices({
   onChange: (chosen: string[]) => void;
   onAnswer: (answer: string) => void;
 }) {
+  const styles = useStyles();
   return (
     <View style={styles.choices}>
       {question.options.map((option) => {
@@ -324,6 +370,7 @@ function Choices({
             color={tones.mine}
             tones={tones}
             icon={on ? 'check' : undefined}
+            selected={on}
             onPress={() =>
               question.multiple
                 ? onChange(on ? chosen.filter((o) => o !== option) : question.options.filter((o) => o === option || chosen.includes(o)))
@@ -336,7 +383,7 @@ function Choices({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles(({ theme, text }) => ({
   fade: {
     position: 'absolute', top: 0, left: 0, right: 0,
     backgroundImage: `linear-gradient(${theme.bg} 0%, ${theme.bg}e6 60%, ${theme.bg}00 100%)`,
@@ -349,8 +396,8 @@ const styles = StyleSheet.create({
     : { flex: 1, flexDirection: 'row', alignItems: 'flex-end', borderRadius: 28, padding: 4 },
   input: {
     flex: FLOATING_BARS ? undefined : 1,
-    minHeight: BUTTON, maxHeight: 160, color: theme.text, ...font('Regular'), fontSize: 16, lineHeight: 21,
-    paddingLeft: FLOATING_BARS ? 18 : 4, paddingRight: 18, paddingVertical: (BUTTON - 22) / 2,
+    minHeight: BUTTON, maxHeight: 160, color: theme.text, ...text('body'),
+    paddingLeft: FLOATING_BARS ? 18 : 4, paddingRight: 18, paddingVertical: Math.max(8, (BUTTON - text('body').lineHeight) / 2),
   },
   attachment: { width: 72, height: 72, borderRadius: 14 },
   remove: {
@@ -358,4 +405,4 @@ const styles = StyleSheet.create({
     backgroundColor: '#000000b0', alignItems: 'center', justifyContent: 'center',
   },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 14, paddingTop: 8 },
-});
+}));

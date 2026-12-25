@@ -2,9 +2,11 @@
 
 Expo SDK 58, React Native, TypeScript. The screens are in `src/app`, the API client and chat logic in `src/lib`, shared controls in `src/ui`.
 
-Controls are native where the platform has them: Material 3 Expressive on Android (`src/ui/native.android.tsx`, Jetpack Compose through `@expo/ui`) and Liquid Glass on iOS 26 and later (`src/ui/native.ios.tsx`, `src/ui/Header.ios.tsx`). Older iOS versions get the standard system controls. Text fields, chat bubbles, lists and avatars are our own and only follow the platform's style.
+Controls are native where the platform has them: Material 3 Expressive on Android (`src/ui/native.android.tsx`, Jetpack Compose through `@expo/ui`) and Liquid Glass on iOS 26 and later (`src/ui/native.ios.tsx`, `src/ui/Header.ios.tsx`). Older iOS versions get the standard system controls. The buttons that change their shape and the floating toolbar that moves between the main screens are a small Compose module of our own in `modules/expressive`, because `@expo/ui` has no such controls. Text fields, chat bubbles, lists and avatars are our own and only follow the platform's style.
 
-The two apps look different on purpose. Android uses the colors of the wallpaper (Android 12 and later), a palette made from each bot's color for its chat and cards, and the Google Sans Flex font in `assets/fonts`. iOS keeps neutral grouped lists, large titles and the system font. A file that ends in `.ios.tsx` or `.android.ts` replaces the one without it.
+The two apps look different on purpose. Android uses the colors of the wallpaper (Android 12 and later) and the Google Sans Flex font in `assets/fonts`. iOS keeps neutral grouped lists, large titles and the system font, and each chat has the color of its bot. A file that ends in `.ios.tsx` or `.android.ts` replaces the one without it.
+
+**Settings → Appearance** changes the text size, the colors (of the phone, of each bot, or one of your own), the light or dark theme, the font, the motion and the header of a chat. The choice stays on the phone. `src/lib/appearance.ts` has the options and `src/lib/theme.ts` makes the look from them: components read it with `useLook` and `makeStyles`, so a change shows at once. All text uses the sizes in `src/lib/type.ts`.
 
 Connector logos are in `assets/connectors`, with their sources in its README. A connector without a logo shows its first letter.
 
@@ -44,7 +46,7 @@ The phone must reach the server. See [Phone app](../README.md#phone-app).
 ```bash
 npm start        # Metro, for a development build
 npm run check    # types
-npm test         # protocol tests
+npm test         # protocol, routine and appearance tests
 ```
 
 The app never talks to a model directly. The server writes the reply, so it is finished and saved even when the phone sleeps or loses its connection.

@@ -193,3 +193,24 @@ export function activity(last: Line | undefined, replying: boolean): string | nu
   if (running) return running.summary || [running.connector, running.tool.replace(/_/g, ' ')].filter(Boolean).join(' · ');
   return last.content ? 'Writing…' : 'Thinking…';
 }
+
+const GROUP_SECONDS = 10 * 60;
+
+/** Whether `next` continues what the same author wrote just before, so that the two belong together. */
+export const together = (line: Line | undefined, next: Line | undefined) =>
+  !!line && !!next && line.role === next.role && line.author === next.author
+  && !next.routine && !next.dialogue && !next.tools.length && !line.reactions.length
+  // Emoji on their own have no bubble to join.
+  && !onlyEmoji(line.content) && !onlyEmoji(next.content)
+  && next.created_at - line.created_at < GROUP_SECONDS;
+
+const EMOJI = /^[\u{1F000}-\u{1FAFF}\u{2190}-\u{21FF}\u{2300}-\u{27BF}\u{2B00}-\u{2BFF}\u{E0020}-\u{E007F}\u{FE0F}\u{200D}\s]+$/u;
+
+/** Up to three emoji and nothing else. They are shown large, without a bubble. */
+export function onlyEmoji(text: string) {
+  const said = text.trim();
+  if (!said || said.length > 30 || !EMOJI.test(said)) return false;
+  // Skin tones and joined emoji count as one.
+  const whole = said.replace(/[\u{1F3FB}-\u{1F3FF}\u{FE0F}\s]/gu, '').replace(/\u{200D}./gu, '');
+  return [...whole].length <= 3;
+}

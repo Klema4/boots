@@ -1,12 +1,12 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { popular, serviceId, services, status } from '../../../lib/connectors';
 import { useApi, useResource } from '../../../lib/session';
-import { theme } from '../../../lib/theme';
+import { useTheme } from '../../../lib/theme';
 import type { Connector } from '../../../lib/types';
 import { Logo } from '../../../ui/Logo';
-import { Button, Card, CardBody, Fab, HAS_FAB, Header, Heading, IconButton, Loading, Notice, Row, T } from '../../../ui/kit';
+import { Button, Card, CardBody, Fab, HAS_FAB, Header, Heading, IconButton, Loading, Notice, Refresh, Row, T, useTabInset } from '../../../ui/kit';
 
 function describe(c: Connector) {
   const { label, tone } = status(c);
@@ -16,6 +16,8 @@ function describe(c: Connector) {
 
 export default function Connectors() {
   const api = useApi();
+  const theme = useTheme();
+  const tabInset = useTabInset();
   const catalog = useResource('catalog', api.catalog);
   const connectors = useResource('connectors', () => api.connectors());
   // Changes made on the detail screen are not announced by the server.
@@ -25,7 +27,7 @@ export default function Connectors() {
   const added = connectors.data;
   const suggested = added ? popular(all, added, 8) : [];
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <Header
         title="Connectors"
         back={false}
@@ -33,10 +35,8 @@ export default function Connectors() {
       />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ padding: 16, paddingTop: 4, paddingBottom: 96, gap: 12 }}
-        refreshControl={
-          <RefreshControl refreshing={connectors.refreshing} onRefresh={connectors.refresh} tintColor={theme.muted} />
-        }
+        contentContainerStyle={{ padding: 16, paddingTop: 4, paddingBottom: 16 + tabInset, gap: 12 }}
+        refreshControl={<Refresh from={connectors} />}
       >
         {connectors.error && <Notice error>{connectors.error}</Notice>}
         {!added && !connectors.error && <Loading />}

@@ -299,6 +299,22 @@ const FULL = new Set<File>([
   'vapi', 'zoominfo',
 ]);
 
+/** All white. On a light tile they are drawn in a dark color. */
+const WHITE = new Set<File>([
+  'algolia', 'arxiv', 'betterstack', 'buffer', 'circleci', 'clickhouse', 'crates_io', 'deepl', 'devdotto',
+  'discogs', 'elevenlabs', 'expo', 'github', 'intercom', 'internetarchive', 'launchdarkly', 'lichess', 'linear',
+  'mapbox', 'matrix_light', 'mdnwebdocs', 'mercury', 'miniflux_light', 'model_context_protocol',
+  'modelcontextprotocol', 'newsapi', 'openai', 'openalex', 'parallel', 'pinecone', 'planetscale', 'prisma',
+  'railway', 'render', 'replicate', 'resend', 'snyk', 'square', 'tailscale_light', 'theguardian', 'typeform',
+  'unsplash', 'vercel', 'wayback', 'wolfram', 'wordpress', 'zendesk',
+]);
+
+/** Pale colors or white details. They keep a dark tile. */
+const PALE = new Set<File>([
+  'astro', 'bun', 'coingecko', 'genius', 'healthchecks_light', 'livekit', 'openrouter', 'osv', 'paddle',
+  'portainer', 'radarr', 'ramp', 'turso',
+]);
+
 /** Connectors whose mark has another name than the connector. */
 const OTHER: Record<string, File> = {
   better_stack: 'betterstack',
@@ -350,7 +366,7 @@ const OTHER: Record<string, File> = {
 };
 
 /** The mark of a catalog entry, if there is one. */
-export function logo(id: string): { source: number; full: boolean } | null {
+export function logo(id: string): { source: number; full: boolean; white: boolean; pale: boolean } | null {
   const file = OTHER[id] ?? (id.replace(/^mcp_/, '') as File);
-  return Object.hasOwn(FILES, file) ? { source: FILES[file], full: FULL.has(file) } : null;
+  return Object.hasOwn(FILES, file) ? { source: FILES[file], full: FULL.has(file), white: WHITE.has(file), pale: PALE.has(file) } : null;
 }

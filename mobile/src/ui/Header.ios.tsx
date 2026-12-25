@@ -1,7 +1,7 @@
 import { Stack } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { View } from 'react-native';
-import { theme } from '../lib/theme';
+import { useTheme } from '../lib/theme';
 import type { HeaderProps } from './Header.types';
 import { InBar } from './native.ios';
 import { T } from './text';
@@ -13,6 +13,7 @@ export const useHeaderInset = useHeaderHeight;
 
 /** The system navigation bar. The tabs give it a large title. See TabStack. */
 export function Header({ title, subtitle, left, right }: HeaderProps) {
+  const theme = useTheme();
   return (
     <Stack.Screen
       options={{

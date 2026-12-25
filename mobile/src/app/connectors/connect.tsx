@@ -5,7 +5,7 @@ import { Linking, View } from 'react-native';
 import type { NewConnector } from '../../lib/api';
 import { CUSTOM, services, type Service } from '../../lib/connectors';
 import { useApi, useResource } from '../../lib/session';
-import { theme } from '../../lib/theme';
+import { useTheme } from '../../lib/theme';
 import type { Catalog } from '../../lib/types';
 import { Abilities, ServiceHero } from '../../ui/ServiceHero';
 import { Button, Card, Field, Heading, Loading, Notice, Screen, T, Toggle, useUi } from '../../ui/kit';
@@ -27,6 +27,7 @@ export default function ConnectService() {
 function Connect({ service, google: googleSetup }: { service: Service; google: Catalog['google_oauth'] }) {
   const api = useApi();
   const ui = useUi();
+  const theme = useTheme();
   const { name, app, preset: mcp } = service;
   const entry = (app ?? mcp)!;
   // Google sign-in needs an OAuth client that is set up once on the server. Other services

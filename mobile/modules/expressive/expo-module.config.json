@@ -1,0 +1,5 @@
+{
+  "platforms": ["android"],
+  "coreFeatures": ["compose"],
+  "android": { "modules": ["app.boots.expressive.ExpressiveModule"] }
+}

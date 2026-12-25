@@ -1,27 +1,36 @@
 // SwiftUI and UIKit controls. From iOS 26 they are drawn with Liquid Glass, before that in the older system style.
-import { Button as SwiftButton, HStack, Host, Image, Picker, ProgressView, Text } from '@expo/ui/swift-ui';
+import { Button as SwiftButton, HStack, Host as SwiftHost, Image, Picker, ProgressView, Slider, Text } from '@expo/ui/swift-ui';
 import {
   buttonStyle, controlSize, disabled as disable, font, foregroundStyle, frame, pickerStyle, tag, tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
-import { createContext, use, useEffect } from 'react';
+import { createContext, use, useEffect, type ComponentProps } from 'react';
 import { ActionSheetIOS, ActivityIndicator, Alert, Pressable, Switch, View, type ViewProps } from 'react-native';
-import { inkOn, theme } from '../lib/theme';
+import { inkOn, useLook, useTheme } from '../lib/theme';
 import { GLYPHS } from './glyphs';
 import { Icon } from './icons';
 import { T } from './text';
-import type { ButtonProps, ChipProps, FabProps, IconButtonProps, SegmentsProps, SheetProps, SwitchProps } from './native.types';
+import type {
+  ButtonProps, ChipProps, FabProps, IconButtonProps, NavToolbarProps, SegmentsProps, SheetProps, SizeSliderProps, SwitchProps,
+} from './native.types';
 
 const LIQUID = isLiquidGlassAvailable();
 
+function Host(props: ComponentProps<typeof SwiftHost>) {
+  return <SwiftHost colorScheme={useLook().scheme} {...props} />;
+}
+
 export const InBar = createContext(false);
 
-export function Button({ label, onPress, color = theme.accent, kind = 'filled', busy, disabled, icon, wide = true }: ButtonProps) {
+export function Button({ label, onPress, color: own, kind = 'filled', busy, disabled, icon, wide = true }: ButtonProps) {
+  const { theme, text, appearance } = useLook();
+  const color = own ?? theme.accent;
+  const { fontSize } = text('body');
   const filled = kind === 'filled';
   const ink = disabled ? theme.muted : filled ? inkOn(color) : kind === 'danger' ? theme.red : theme.text;
   const style = filled ? (LIQUID ? 'glassProminent' : 'borderedProminent') : LIQUID ? 'glass' : 'bordered';
   return (
-    <Host colorScheme="dark" matchContents={wide ? { vertical: true } : true} style={wide ? { width: '100%' } : undefined}>
+    <Host matchContents={wide ? { vertical: true } : true} style={wide ? { width: '100%' } : undefined}>
       <SwiftButton
         role={kind === 'danger' ? 'destructive' : 'default'}
         onPress={busy ? undefined : onPress}
@@ -31,8 +40,8 @@ export function Button({ label, onPress, color = theme.accent, kind = 'filled', 
         ]}
       >
         <HStack spacing={8} modifiers={wide ? [frame({ maxWidth: Infinity })] : []}>
-          {busy ? <ProgressView /> : icon ? <Image systemName={GLYPHS[icon].ios} size={17} color={ink} /> : <></>}
-          <Text modifiers={[foregroundStyle(ink), font({ size: 17, weight: 'semibold' })]}>{label}</Text>
+          {busy ? <ProgressView /> : icon ? <Image systemName={GLYPHS[icon].ios} size={fontSize} color={ink} /> : <></>}
+          <Text modifiers={[foregroundStyle(ink), font({ size: fontSize, weight: 'semibold', design: appearance.font === 'app' ? 'rounded' : 'default' })]}>{label}</Text>
         </HStack>
       </SwiftButton>
     </Host>
@@ -40,6 +49,7 @@ export function Button({ label, onPress, color = theme.accent, kind = 'filled', 
 }
 
 export function IconButton({ icon, label, onPress, color, size = 20, background, disabled }: IconButtonProps) {
+  const theme = useTheme();
   const inBar = use(InBar);
   const Shape = inBar ? View : Glass;
   return (
@@ -67,15 +77,19 @@ export function Fab(_: FabProps) {
   return null;
 }
 export const HAS_FAB = false;
+/** The system makes room for its own bar. */
+export const useTabInset = () => 0;
+export const NavToolbar = (_: NavToolbarProps) => null;
 
-export function NativeSwitch({ label, value, onChange, color = theme.accent, disabled }: SwitchProps) {
+export function NativeSwitch({ label, value, onChange, color, disabled }: SwitchProps) {
+  const theme = useTheme();
   return (
     <Switch
       accessibilityLabel={label}
       value={value}
       onValueChange={onChange}
       disabled={disabled}
-      trackColor={{ true: color }}
+      trackColor={{ true: color ?? theme.accent }}
       // React Native puts it at the top of a row.
       style={{ alignSelf: 'center' }}
     />
@@ -83,6 +97,7 @@ export function NativeSwitch({ label, value, onChange, color = theme.accent, dis
 }
 
 export function Chip({ label, selected, onPress }: ChipProps) {
+  const theme = useTheme();
   return (
     <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} hitSlop={{ top: 4, bottom: 4 }}>
       <Glass
@@ -100,7 +115,7 @@ export function Chip({ label, selected, onPress }: ChipProps) {
 
 export function Segments({ options, selected, onSelect }: SegmentsProps) {
   return (
-    <Host colorScheme="dark" matchContents={{ vertical: true }} style={{ width: '100%' }}>
+    <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
       <Picker selection={selected} onSelectionChange={onSelect} modifiers={[pickerStyle('segmented')]}>
         {options.map((option, i) => <Text key={option} modifiers={[tag(i)]}>{option}</Text>)}
       </Picker>
@@ -108,8 +123,23 @@ export function Segments({ options, selected, onSelect }: SegmentsProps) {
   );
 }
 
-export function Loader({ color = theme.muted }: { color?: string }) {
-  return <ActivityIndicator color={color} style={{ padding: 32 }} />;
+export function SizeSlider({ steps, value, onChange }: SizeSliderProps) {
+  return (
+    <Host matchContents={{ vertical: true }} style={{ flex: 1 }}>
+      <Slider
+        value={value}
+        min={0}
+        max={steps - 1}
+        step={1}
+        onValueChange={(next) => Math.round(next) !== value && onChange(Math.round(next))}
+      />
+    </Host>
+  );
+}
+
+export function Loader({ color }: { color?: string }) {
+  const theme = useTheme();
+  return <ActivityIndicator color={color ?? theme.muted} style={{ padding: 32 }} />;
 }
 
 export function Working({ color }: { color: string; size: number }) {
@@ -117,6 +147,7 @@ export function Working({ color }: { color: string; size: number }) {
 }
 
 export function SheetHost({ open, onClose }: SheetProps) {
+  const { scheme } = useLook();
   useEffect(() => {
     if (!open) return;
     onClose();
@@ -125,30 +156,31 @@ export function SheetHost({ open, onClose }: SheetProps) {
       Alert.alert(action.label, open.title, [
         { text: 'Cancel', style: 'cancel' },
         { text: action.label, style: 'destructive', onPress: action.onPress },
-      ], { userInterfaceStyle: 'dark' });
+      ], { userInterfaceStyle: scheme });
       return;
     }
     const actions = [
-      ...(open.reactions ?? []).map((r) => ({ label: r.selected ? `${r.emoji}  ✓` : r.emoji, danger: false, onPress: r.onPress })),
+      ...(open.reactions ?? []).map((r) => ({ label: r.emoji, selected: r.selected, danger: false, onPress: r.onPress })),
       ...open.actions,
     ];
     ActionSheetIOS.showActionSheetWithOptions(
       {
         title: open.title,
-        options: [...actions.map((a) => a.label), 'Cancel'],
+        options: [...actions.map((a) => (a.selected ? `${a.label}  ✓` : a.label)), 'Cancel'],
         cancelButtonIndex: actions.length,
         destructiveButtonIndex: actions.flatMap((a, i) => (a.danger ? [i] : [])),
-        userInterfaceStyle: 'dark',
+        userInterfaceStyle: scheme,
       },
       (index) => actions[index]?.onPress(),
     );
-  }, [open, onClose]);
+  }, [open, onClose, scheme]);
   return null;
 }
 
 export function Glass({ style, tintColor, isInteractive, ...props }: ViewProps & { tintColor?: string; isInteractive?: boolean }) {
+  const { theme, scheme } = useLook();
   return LIQUID ? (
-    <GlassView {...props} colorScheme="dark" isInteractive={isInteractive} tintColor={tintColor} style={style} />
+    <GlassView {...props} colorScheme={scheme} isInteractive={isInteractive} tintColor={tintColor} style={style} />
   ) : (
     <View {...props} style={[{ backgroundColor: tintColor ?? theme.raised }, style]} />
   );
