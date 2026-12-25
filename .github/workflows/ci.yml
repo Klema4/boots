@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked -p boots-server -p boots-client -p boots-stream -p boots-pairing -p boots-credentials
+
+  desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable
+      - run: sudo apt-get update && xargs sudo apt-get install -y < scripts/linux-packages.txt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked -p boots-gpui
+
+  phone:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: shellcheck scripts/*.sh deploy/*.sh
+      # Installs the server from this commit the way a new user would.
+      - run: docker build -t boots-server:ci -f deploy/Dockerfile .
+      - run: bash scripts/install-test.sh boots-server:ci
