@@ -1174,6 +1174,31 @@ impl BootsClient {
             .error_for_status()?;
         Ok(())
     }
+    /// The server address as seen from a phone, or `None` when only this computer can reach it.
+    pub async fn phone_address(&self) -> Option<String> {
+        let mut url = reqwest::Url::parse(&self.base_url).ok()?;
+        let host = url.host_str()?.trim_matches(['[', ']']);
+        let loopback = host == "localhost"
+            || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+        if !loopback {
+            return Some(self.base_url.clone());
+        }
+        // Connecting a UDP socket only picks the outgoing interface. Nothing is sent.
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        socket.connect("192.0.2.1:9").ok()?;
+        url.set_ip_host(socket.local_addr().ok()?.ip()).ok()?;
+        let address = url.as_str().trim_end_matches('/').to_owned();
+        self.http
+            .get(format!("{address}/health"))
+            .timeout(std::time::Duration::from_secs(2))
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        Some(address)
+    }
+
     pub async fn invite(&self, device: bool) -> anyhow::Result<String> {
         #[derive(Deserialize)]
         struct Invite {

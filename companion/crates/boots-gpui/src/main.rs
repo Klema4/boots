@@ -7,6 +7,7 @@ mod members_ui;
 mod memory_ui;
 mod motion;
 mod overlays;
+mod phone_ui;
 mod prefs;
 mod providers;
 mod providers_ui;

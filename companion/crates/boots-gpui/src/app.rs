@@ -297,6 +297,7 @@ pub struct BootsApp {
     pub(crate) members: Vec<boots_client::Member>,
     pub(crate) sharing: crate::members_ui::SharingUi,
     pub(crate) avatar: String,
+    pub(crate) phone: Option<crate::phone_ui::PhonePairing>,
     register: bool,
     pub(crate) display_name_field: Entity<LineInput>,
     pub(crate) instructions_field: Entity<LineInput>,
@@ -474,6 +475,7 @@ impl BootsApp {
             members: vec![],
             sharing: crate::members_ui::SharingUi::new(cx),
             avatar: "👤".into(),
+            phone: None,
             register: false,
             display_name_field,
             instructions_field: cx.new(|cx| LineInput::textarea(
@@ -1415,6 +1417,7 @@ impl BootsApp {
         self.prefs.save();
         self.close_desktop(cx);
         self.creds = None;
+        self.phone = None;
         self.routines.reset();
         self.instructions_seq += 1;
         self.instructions_state = InstructionsState::Idle;
