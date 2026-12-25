@@ -5,6 +5,8 @@ export type ButtonProps = {
   label: string;
   onPress: () => void;
   color?: string;
+  /** Android only: a plain button in the colors of a bot. */
+  tones?: Tones;
   kind?: 'filled' | 'plain' | 'danger';
   busy?: boolean;
   disabled?: boolean;

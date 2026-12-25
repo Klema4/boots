@@ -10,7 +10,7 @@ import { useChat } from '../../../lib/chat';
 import { font } from '../../../lib/fonts';
 import { activity, type Line } from '../../../lib/protocol';
 import { message, useApi, useResource } from '../../../lib/session';
-import { botColor, theme, tint, tones } from '../../../lib/theme';
+import { botColor, theme, tint, tones, type Tones } from '../../../lib/theme';
 import type { Picture, Question } from '../../../lib/types';
 import { Avatar } from '../../../ui/Avatar';
 import { Bubble } from '../../../ui/Bubble';
@@ -229,7 +229,7 @@ export default function Chat() {
         )}
         <View onLayout={({ nativeEvent }) => FLOATING_BARS && setBarHeight(nativeEvent.layout.height)}>
         {question && (
-          <Choices question={question} chosen={chosen} color={t.mine} onChange={setChosen} onAnswer={submit} />
+          <Choices question={question} chosen={chosen} tones={t} onChange={setChosen} onAnswer={submit} />
         )}
         {images.length > 0 && (
           <ScrollView horizontal style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 14, paddingTop: 8 }}>
@@ -303,11 +303,11 @@ export default function Chat() {
 }
 
 function Choices({
-  question, chosen, color, onChange, onAnswer,
+  question, chosen, tones, onChange, onAnswer,
 }: {
   question: Question;
   chosen: string[];
-  color: string;
+  tones: Tones;
   onChange: (chosen: string[]) => void;
   onAnswer: (answer: string) => void;
 }) {
@@ -321,7 +321,8 @@ function Choices({
             wide={false}
             label={option}
             kind={on ? 'filled' : 'plain'}
-            color={color}
+            color={tones.mine}
+            tones={tones}
             icon={on ? 'check' : undefined}
             onPress={() =>
               question.multiple

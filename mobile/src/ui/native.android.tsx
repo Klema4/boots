@@ -48,12 +48,13 @@ function Glyph({ name, color, size = 24, label }: { name: IconName; color?: stri
   return <ComposeIcon source={XML[name]} size={size} tint={color} contentDescription={label} />;
 }
 
-export function Button({ label, onPress, color = theme.accent, kind = 'filled', busy, disabled, icon, wide = true }: ButtonProps) {
+export function Button({ label, onPress, color = theme.accent, kind = 'filled', busy, disabled, icon, wide = true, tones }: ButtonProps) {
   const Shape = { filled: ComposeButton, plain: FilledTonalButton, danger: OutlinedButton }[kind];
-  const ink = kind === 'filled' ? inkOn(color) : kind === 'danger' ? theme.red : undefined;
+  const ink = kind === 'filled' ? inkOn(color) : kind === 'danger' ? theme.red : tones?.onBubble;
   const colors =
     kind === 'filled' ? { containerColor: color, contentColor: ink }
     : kind === 'danger' ? { contentColor: ink }
+    : tones ? { containerColor: tones.bubble, contentColor: ink }
     : undefined;
   return (
     <Host {...scheme} matchContents={wide ? { vertical: true } : true} style={wide ? { width: '100%' } : undefined}>
