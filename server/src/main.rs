@@ -142,6 +142,7 @@ async fn serve() -> anyhow::Result<()> {
         "Run setup or set BOOTS_JWT_SECRET to a random secret of at least 32 bytes"
     );
     let listen = config.listen.clone();
+    let _lock = db::lock_data_dir(&config.data_dir)?;
     let pool = db::init_pool(&config).await?;
     db::run_migrations(&pool).await?;
 
