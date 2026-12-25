@@ -46,7 +46,7 @@ struct InfoResponse {
 async fn info() -> Json<InfoResponse> {
     Json(InfoResponse {
         name: "boots-server",
-        version: env!("CARGO_PKG_VERSION"),
+        version: crate::VERSION,
     })
 }
 #[cfg(test)]

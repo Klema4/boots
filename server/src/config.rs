@@ -37,7 +37,11 @@ impl Config {
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty());
 
-        let openrouter_api_key = std::env::var("OPENROUTER_API_KEY").ok();
+        // Docker Compose passes an empty value when the key is not set.
+        let openrouter_api_key = std::env::var("OPENROUTER_API_KEY")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
         if openrouter_api_key.is_some() {
             tracing::info!("OPENROUTER_API_KEY set — live chat enabled");
         } else {

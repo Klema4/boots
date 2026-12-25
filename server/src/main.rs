@@ -37,8 +37,14 @@ use crate::model_settings::{load_global, save_global};
 use crate::models::ModelRegistry;
 use crate::state::AppState;
 
+/// A release sets its own version. Other builds have the one of the workspace.
+pub const VERSION: &str = match option_env!("BOOTS_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 #[derive(Parser)]
-#[command(name = "boots-server", about = "Boots self-hosted API server")]
+#[command(name = "boots-server", version = VERSION, about = "Boots self-hosted API server")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
@@ -53,6 +59,8 @@ enum Commands {
         #[arg(long)]
         device_code: Option<String>,
     },
+    /// Show a one-time code, also as a QR code, that signs a device in to the admin account.
+    Pair,
     /// Interactive first-run setup (TUI)
     Setup {
         /// Path to secrets.env
@@ -121,6 +129,13 @@ async fn main() -> anyhow::Result<()> {
             }
             anyhow::ensure!(device_code.is_none(), "Unknown account");
             Ok(())
+        }
+        Commands::Pair => {
+            setup::ensure_config_loaded();
+            let config = Config::from_env()?;
+            let pool = db::init_pool(&config).await?;
+            db::run_migrations(&pool).await?;
+            setup::print_pairing(&pool, config.public_url.as_deref()).await
         }
         Commands::Serve => serve().await,
     }

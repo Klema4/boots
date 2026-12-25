@@ -68,11 +68,11 @@ pub async fn welcome(
         .ok()
         .flatten()
         .unwrap_or_else(|| Question {
-            question: format!("Ahoj, jsem {name}! S čím ti mám pomáhat?"),
+            question: format!("Hi, I’m {name}! What would you like help with?"),
             options: vec![
-                "Plánovat den".into(),
-                "Připravovat texty".into(),
-                "Hledat a shrnovat informace".into(),
+                "Planning my day".into(),
+                "Writing".into(),
+                "Finding and summarizing information".into(),
             ],
             multiple: true,
         })
