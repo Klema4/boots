@@ -137,8 +137,15 @@ pub struct Command {
     spec: Option<Spec>,
 }
 
+/// Other devices of the owner reload their routines.
+fn announce(state: &AppState, owner: &[u8]) {
+    if let Ok(owner) = uuid::Uuid::from_slice(owner) {
+        state.notify_users(vec![owner], boots_stream::LiveEvent::Routines);
+    }
+}
+
 pub async fn invoke(
-    pool: &SqlitePool,
+    state: &AppState,
     tools: &ActiveToolSet,
     args: Value,
 ) -> Result<(String, Value)> {
@@ -153,7 +160,7 @@ pub async fn invoke(
     if cmd.action == "list" {
         return Ok((
             "Routines".into(),
-            Value::Array(list(pool, &scope.owner, Some(&scope.bot)).await?),
+            Value::Array(list(&state.pool, &scope.owner, Some(&scope.bot)).await?),
         ));
     }
     if let Some(spec) = &cmd.spec {
@@ -171,7 +178,9 @@ pub async fn invoke(
             );
         }
     }
-    change(pool, &scope.owner, Some((&scope.bot, session)), cmd).await
+    let changed = change(&state.pool, &scope.owner, Some((&scope.bot, session)), cmd).await?;
+    announce(state, &scope.owner);
+    Ok(changed)
 }
 
 async fn change(
@@ -343,7 +352,7 @@ async fn history(
 }
 
 async fn control(
-    State(pool): State<SqlitePool>,
+    State(state): State<AppState>,
     auth: AuthPrincipal,
     Path((id, action)): Path<(String, String)>,
 ) -> Result<StatusCode, StatusCode> {
@@ -351,11 +360,11 @@ async fn control(
     if let Some(read) = action.strip_prefix("read-") {
         let n = read.parse::<i64>().map_err(|_| StatusCode::BAD_REQUEST)?;
         sqlx::query("UPDATE routine_runs SET unread=0 WHERE routine_id=? AND id<=? AND routine_id IN (SELECT r.id FROM routines r JOIN bots b ON r.bot_id=b.id WHERE b.owner_principal_id=?)")
-            .bind(id).bind(n).bind(owner.as_bytes().as_slice()).execute(&pool).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+            .bind(id).bind(n).bind(owner.as_bytes().as_slice()).execute(&state.pool).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     } else {
         ensure_action(&action)?;
         change(
-            &pool,
+            &state.pool,
             owner.as_bytes(),
             None,
             Command {
@@ -366,6 +375,7 @@ async fn control(
         )
         .await
         .map_err(|_| StatusCode::CONFLICT)?;
+        announce(&state, owner.as_bytes());
     }
     Ok(StatusCode::NO_CONTENT)
 }

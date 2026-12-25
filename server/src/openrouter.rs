@@ -605,7 +605,7 @@ fn stream_turn(
                     } else if saving {
                         crate::memory::save_from_chat(&state.pool, ts, args_val).await
                     } else {
-                        crate::routines::invoke(&state.pool, ts, args_val).await
+                        crate::routines::invoke(&state, ts, args_val).await
                     };
                     let (ok, summary, data) = match result {
                         Ok((summary, value)) => (true, summary, value),
