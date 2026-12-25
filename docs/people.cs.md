@@ -1,5 +1,7 @@
 # Boots pro více lidí
 
+*[English](people.md)*
+
 ## Připojení k serveru
 
 Při prvním spuštění vytvoří `boots-server setup` účet správce. Do aplikace Boots Companion zadejte adresu serveru a jednorázový kód z instalace. Platí 15 minut. V **Settings → Account** si nastavte jméno a profilovou ikonu. Ostatní uvidí i krátký identifikátor, podle kterého rozeznají lidi se stejným jménem.
@@ -45,11 +47,11 @@ Sdílení bota nezpřístupní vaše předplatné ostatním. Sdílené chaty a n
 
 Aktualizujte server i aplikaci. Boots Companion otevírá jedno spojení na `/v1/live` přes WSS pro HTTPS nebo WS pro HTTP. Změny chatů, reakcí, profilů a sdílení oznamuje server. Obsah si aplikace načítá přes API podle aktuálních práv. Při výpadku se pokusí znovu připojit po 1, 2, 4 a dalších sekundách až do intervalu 30 sekund. Po připojení obnoví seznam botů a otevřený chat.
 
-Při použití vlastního předplatného se pro každou zprávu otevírá další spojení na `/v1/sessions/{id}/desktop`. Pokud používáte vlastní reverzní proxy, povolte na obou cestách WebSocket Upgrade a předávání hlavičky Authorization. Pro konfiguraci Caddy níže stačí stávající reverse_proxy.
+Při použití vlastního předplatného se pro každou zprávu otevírá další spojení na `/v1/sessions/{id}/desktop`. Pokud používáte vlastní reverzní proxy, povolte na obou cestách WebSocket Upgrade a předávání hlavičky Authorization. Caddy z instalátoru to dělá samo.
 
 ## Nastavení registrací
 
-Ve výchozím stavu fungují jen pozvánky. Pro vlastní instalaci upravte soubor `secrets.env` používaný službou. V Docker Compose nastavte stejné proměnné v prostředí při spuštění kontejneru.
+Ve výchozím stavu fungují jen pozvánky. Přidejte tyto řádky do `~/boots/.env` a spusťte `~/boots/boots restart`. Při instalaci bez Dockeru patří do `secrets.env`.
 
 ```dotenv
 BOOTS_ALLOW_REGISTRATION=true
@@ -60,41 +62,22 @@ Heslo nahraďte náhodnou hodnotou, například výstupem `openssl rand -hex 24`
 
 Počet účtů a botů nemá pevný limit. Kapacitu ovlivňují disk, paměť, souběžné zápisy do SQLite a limity poskytovatele modelu. U serverového modelu všichni používají rozpočet stejného serveru. Před veřejnou registrací nastavte u poskytovatele limit útraty a na vstupu omezení četnosti požadavků.
 
-## Vlastní doména a HTTPS v Docker Compose
+## Vlastní doména, aktualizace a zálohy
 
-1. Na VPS s veřejnou IP nainstalujte Docker s Compose a naklonujte projekt. Příkazy níže spouštějte z kořene repozitáře.
-2. V DNS přidejte záznam A pro `bot.example.com` na veřejnou IPv4 serveru. AAAA přidejte pouze při funkčním IPv6. Ve firewallu povolte příchozí TCP 80 a 443. Doma přesměrujte stejné porty na server v místní síti. Za CGNAT budete potřebovat veřejnou adresu, tunel nebo VPS.
-3. Nahraďte obsah `deploy/Caddyfile` následujícím blokem a dosaďte vlastní doménu. Caddy běží v samostatném kontejneru, takže používá jméno služby. Port 8080 ponechte dostupný pouze lokálně.
-
-```caddyfile
-bot.example.com {
-    reverse_proxy boots-server:8080
-}
-```
-
-4. Spusťte služby. Při prvním spuštění můžete do prostředí přidat `OPENROUTER_API_KEY`. Bez něj server používá testovací odpovědi.
+Instalátor nastaví doménu i HTTPS za vás. Postup, nastavení a řešení potíží najdete v anglickém [návodu k serveru](server.md). Nejčastější příkazy na serveru:
 
 ```bash
-export BOOTS_PUBLIC_URL=https://bot.example.com
-export BOOTS_ALLOW_REGISTRATION=false
-docker compose -f deploy/docker-compose.yml up -d --build
-docker compose -f deploy/docker-compose.yml logs boots-server
-curl -fsS https://bot.example.com/health
+~/boots/boots pair      # nový kód a QR kód pro účet správce
+~/boots/boots update    # nejnovější verze, chaty zůstanou
+~/boots/boots backup    # záloha chatů a nastavení do jednoho souboru
 ```
 
-5. Počkejte na odpověď `ok` a použijte instalační kód z logu. Log obsahuje citlivé údaje. Nesdílejte ho. Při problémech zkontrolujte DNS, dostupnost portů a `docker compose -f deploy/docker-compose.yml logs caddy`. Vydání a obnovu certifikátu zajišťuje [Caddy](https://caddyserver.com/docs/automatic-https). Podrobnosti popisuje [návod k reverzní proxy](https://caddyserver.com/docs/quick-starts/reverse-proxy).
-
-Při nativní instalaci s Caddy na stejném stroji nahraďte cíl proxy hodnotou `127.0.0.1:8080`. V `secrets.env` nastavte `BOOTS_PUBLIC_URL=https://bot.example.com` a ponechte `BOOTS_LISTEN=127.0.0.1:8080`.
-
-## Aktualizace a obnova přístupu
-
-Před aktualizací zastavte službu a zálohujte datový adresář včetně SQLite a konfigurace. Zachovejte původní `BOOTS_JWT_SECRET` o délce alespoň 32 bajtů. Migrace zachová účty, boty a zprávy. Dosavadní instalační účty označené „Setup device“ získají roli správce. Staré šestimístné kódy přestanou fungovat. Již vydané tokeny platí do vypršení při zachování podpisového klíče.
-
-Pokud kód vypršel, správce stroje může vygenerovat nový. Ověřte totožnost žadatele a použijte správné ID ze seznamu. Opětovné spuštění instalace by přepsalo konfiguraci.
+Když se nikdo nemůže přihlásit k jinému účtu, správce stroje vypíše účty a vytvoří pro správný z nich kód:
 
 ```bash
-docker compose -f deploy/docker-compose.yml exec boots-server boots-server accounts
-docker compose -f deploy/docker-compose.yml exec boots-server boots-server accounts --device-code UUID_UCTU
+cd ~/boots
+docker compose exec -u boots boots-server boots-server accounts
+docker compose exec -u boots boots-server boots-server accounts --device-code UUID_UCTU
 ```
 
-Na nativním serveru použijte přímo `boots-server accounts` a `boots-server accounts --device-code UUID_UCTU` se stejným `BOOTS_ENV_FILE` jako běžící služba.
+Instalaci serveru s daty nikdy nespouštějte znovu přes `boots-server setup`, přepsala by konfiguraci.

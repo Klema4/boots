@@ -1,0 +1,86 @@
+# Features
+
+- [Connectors](#connectors)
+- [Discord](#chat-with-bots-on-discord)
+- [Routines](#routines)
+- [Asking another bot](#asking-another-bot)
+- [Answers from your subscription](#answers-from-your-subscription)
+- [Bot computers](#bot-computers)
+- [Delegating work to CLI agents](#delegating-work-to-cli-agents)
+
+## Connectors
+
+**Connectors** in the app offers over 350 services: about 220 connectors built into the server and 142 remote MCP servers. Many MCP servers support **Sign in** without copying a token. If the server runs on another machine without `BOOTS_PUBLIC_URL`, the browser ends on an address that does not open. Copy that address back into Boots to finish.
+
+New connectors are read-only until you allow changes.
+
+## Chat with bots on Discord
+
+Bots can answer on Discord through an app that belongs to you. They answer only the Discord account that owns the app.
+
+1. Create an application at [discord.com/developers/applications](https://discord.com/developers/applications). On its **Bot** page choose **Reset Token** and copy the Bot Token. The Client Secret cannot receive messages.
+2. In Boots, connect **Discord** in **Connectors** with this token and turn on **Chat with bots** in its details.
+3. Use **Add to a server**, or **Add to my account** to have the commands in every conversation.
+
+Write to the app in private messages, mention it in a channel, or use a command:
+
+| Command | What it does |
+| --- | --- |
+| `/ask` | Writes to a bot, optionally with an image or with a reply only you see |
+| `/bot` | Chooses the bot that answers in this channel |
+| `/new` | Starts a new chat |
+| `/stop` | Stops the reply |
+| `/listen` | Answers all your messages in this channel without a mention. Needs **Message Content Intent** |
+| **Apps → Send to a bot** in the menu of a message | Hands the message to a bot |
+
+Bots can send you private messages when you ask them to, and results of routines arrive there too. The chats are also in the Boots apps. Replies on Discord use the model of the server, not the account signed in on your computer.
+
+The Boots server keeps one connection per linked app. An idle one takes about 40 kB of memory.
+
+## Routines
+
+Ask a bot in chat to “Summarize my calendar every Monday and Wednesday at 08:00” or “Remind me tomorrow at 15:30 to call Alex”. Chat scheduling requires a provider that supports Boots tools. Scheduled tasks that need a model use the server’s OpenRouter key. Simple reminders run without a model.
+
+The bot posts reminders and task results in the private chat where you scheduled them. A clock marks the routine name and local start time above each reply. You can reply there. If the original chat was deleted or the routine predates chat delivery, the next run uses the same bot’s most recent chat or starts one. While the bot is shared, new results stay in the owner’s private routine history.
+
+Select a bot and open **Chats → Routines** in the right sidebar to see its schedule and last 20 results. An unread dot marks new results. Open the linked chat, run a task now, pause or resume it, edit it in chat, or delete it along with its run history. Deleting a routine keeps the messages already posted in chat.
+
+The server checks for due tasks every five seconds, even with the desktop closed. Missed occurrences coalesce into one run on restart. Interrupted runs are marked failed after six minutes and are never automatically retried. Schedules use the saved time zone and support multiple local times, one-off dates, daily, weekly and monthly repeats. Nonexistent local times and missing month days are skipped. A repeated local time runs once.
+
+Automated runs use the bot’s current built-in connectors. Writes require both an enabled write permission and the specific function listed in the routine. Custom MCP tools are excluded because they lack reliable read/write classification.
+
+## Asking another bot
+
+In a private chat, try “Ask Petra to review this title” and include the title. Click the centered row with both avatars above the answer to read the message and reply, including after reopening the chat. Press Escape or click **Close chat** to return. The exchange stays in the original conversation.
+
+You can contact one other private bot you own per turn. Try “Have a three-round debate with Petra about the title.” A simple question defaults to one pair of messages. Discussions can run for up to 12 pairs (24 messages), with a separate model call for each reply. The recipient uses its own instructions without chat history, memory or tools. OpenRouter uses the recipient’s chat model. Desktop uses the current provider and supports text-only turns for this feature.
+
+## Answers from your subscription
+
+Select a private bot and click the logo beside Send. Choose a model under a signed-in provider. The checkmark shows the current choice. Use the effort dropdown beside a model to select a supported level. Boots starts at Medium when available and remembers the chosen model and level per bot. Click a provider heading to collapse its models. The list comes from the installed CLIs. **Retry** refreshes a failed listing without sending a chat.
+
+Use **Sign in** to start the provider's own login. If the browser does not open, go to **Provider settings** (also available in **Settings → Models**), copy the login command with **Copy command**, run it in Terminal and click **Refresh**. To specify a custom model ID, select the provider row in settings and click **Apply** after editing the model field. Clearing it restores the provider default.
+
+Boots supplies the current model ID with each reply, including follow-up tool calls. For automatic selection, Codex and Claude Code can report the default ID. Antigravity does not label a default in its list. Select a specific model to make its ID available to the bot.
+
+| Provider | Sign in locally | Check the account | Input |
+|---|---|---|---|
+| [Codex](https://developers.openai.com/codex/cli/) | `codex login` | `codex login status` | Text and current images |
+| [Claude Code](https://code.claude.com/docs/en/setup) | `claude auth login` | `claude auth status` | Text and current images |
+| [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) | `agy login` | `agy login --status` | Text |
+
+Use recent official CLI builds. On macOS, Boots prefers the Codex CLI bundled with ChatGPT for both model discovery and replies. Boots also looks on PATH, in `~/.local/bin`, and in common macOS install locations, including Claude Desktop's bundled Claude Code and `~/Library/Application Support/Boots/bin`. A desktop app may require a separate CLI login. Each CLI manages its own credentials, quota, billing and history. Check which account is active and whether it uses paid credits.
+
+The choice is saved per bot on this device. **Boots server** returns to the server model. Signing out of Boots clears local choices and leaves the CLI accounts signed in. Shared bots and scheduled jobs use the server. Simple reminders still work without an OpenRouter key.
+
+For each local turn the paired server sends chat context, instructions, relevant memories and available tool descriptions over an authenticated WebSocket at `/v1/sessions/{id}/desktop`. The app passes that context and any current attachments to the selected CLI. Boots runs requested bot tools on the server and returns their results to the CLI. Keep the app open until the reply finishes. Tool activity appears as it happens, then the final text appears together. Stopping a reply cannot undo completed actions.
+
+Chat history remains on the Boots server. Switching providers can include earlier messages in the new provider’s context. Local turns skip automatic memory extraction and summarization through OpenRouter. Explicit memory saves and interactive questions remain available. A provider failure never retries via OpenRouter. If you use your own proxy, see [Reach it from outside](server.md#reach-a-server-at-home-from-outside).
+
+## Bot computers
+
+In **Settings → Computers**, admins can connect a **Linux server** over SSH or pair an independent Linux helper using HTTPS. Docker runs containers on Linux. For virtual machines with a separate kernel, use QEMU/KVM on an x86_64 Linux host. The optional local Lima VM runs Docker. Private bots can run short terminal commands and Python scripts in their own guest. Choose **Headless**, **On demand** (default) or **Desktop** for the next wake. In either graphical mode, use **Wake → Open desktop** for a live Xfce session. On request, vision-capable bots can inspect their desktop, click, type, use shortcuts, scroll and drag. **Take control** pauses new bot actions. For Docker, admins can enable **Web access → Public HTTPS** for all private bots while their computers are stopped. See [host setup and limits](../server/runner-protocol.md#in-app-setup).
+
+## Delegating work to CLI agents
+
+The optional [runner protocol and admin limits](../server/runner-protocol.md) let a private chat queue a task for a local computer or a remote sandbox, check its result and request cancellation. This requires a separate runner. The server keeps this tool disabled until configured. See the [Worker setup guide (in Czech)](../vm-runner/worker/SETUP.md) for Docker and QEMU/KVM prerequisites.
