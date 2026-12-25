@@ -1,0 +1,34 @@
+[package]
+name = "boots-gpui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "boots-companion"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+boots-client = { path = "../boots-client" }
+boots-credentials = { path = "../boots-credentials" }
+boots-pairing = { path = "../boots-pairing" }
+futures = "0.3"
+gpui = "0.3"
+# Compile Metal shaders at app startup instead of in gpui_platform_apple's build.rs.
+# Avoids Xcode 16.3+ build failures when `xcrun metal` works in the shell but Cargo's
+# SDKROOT makes the build script hit the stub toolchain inside Xcode.app.
+gpui_platform = { version = "0.3", features = ["runtime_shaders", "font-kit"] }
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "process", "io-util", "time"] }
+unicode-segmentation = "1"
+url = "2"
+tempfile = "3"
+which = "8"
+tabler-gpui = { git = "https://github.com/Klema4/tabler-gpui", branch = "main", version = "0.1.0" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSWorkspace"] }

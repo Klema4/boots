@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+# Derived from Moby's container profile, Copyright The Moby Authors.
+# Applied only to Boots guests, never to the daemon or other containers.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile boots-worker-v1 flags=(attach_disconnected,mediate_deleted) {
+  network unix,
+  network inet stream,
+  network inet dgram,
+  network inet6 stream,
+  network inet6 dgram,
+  network netlink,
+  # The outer capability set and bounding set are empty. These checks
+  # are needed inside Chromium's newly-created, unprivileged user namespace.
+  capability sys_chroot,
+  capability sys_admin,
+  deny capability sys_ptrace,
+  /** mrwkl,
+  /** ix,
+  signal (receive) peer=unconfined,
+  signal (receive) peer=runc,
+  signal (receive) peer=crun,
+  signal (receive) peer=dockerd,
+  signal (send, receive) peer=boots-worker-v1,
+  ptrace (read, readby) peer=boots-worker-v1,
+
+  deny mount,
+  deny umount,
+  deny /proc/* w,
+  deny /proc/sys/** w,
+  deny /proc/sysrq-trigger rwklx,
+  deny /proc/kcore rwklx,
+  deny /proc/{[^1-9/],[^1-9/][^0-9/],[^1-9/][^0-9/][^0-9/],[^1-9/][^0-9/][^0-9/][^0-9/]*}/** w,
+  deny /sys/** wklx,
+  deny /sys/firmware/** r,
+  deny /sys/devices/virtual/powercap/** r,
+  deny /sys/kernel/security/** r,
+  userns create,
+}

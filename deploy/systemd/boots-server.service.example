@@ -1,0 +1,12 @@
+[Unit]
+Description=Boots API server
+After=network.target
+
+[Service]
+User=boots
+EnvironmentFile=-/etc/boots/secrets.env
+ExecStart=/usr/local/bin/boots-server serve
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

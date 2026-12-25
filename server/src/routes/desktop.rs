@@ -1,0 +1,508 @@
+use crate::{auth::AuthPrincipal, desktop::Desktop, state::AppState};
+use axum::{
+    extract::{
+        Path, State, WebSocketUpgrade,
+        ws::{Message, WebSocket},
+    },
+    response::Response,
+};
+use futures::StreamExt;
+use serde_json::json;
+use std::time::Duration;
+use tokio::time::timeout;
+
+pub(super) async fn upgrade(
+    State(state): State<AppState>,
+    auth: AuthPrincipal,
+    Path(session_id): Path<String>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    ws.max_message_size(super::sessions::MAX_MESSAGE_BODY_BYTES)
+        .max_frame_size(super::sessions::MAX_MESSAGE_BODY_BYTES)
+        .on_upgrade(move |mut ws| async move {
+            if let Err(error) = serve(&mut ws, state, auth, session_id).await {
+                let frame = json!({"type":"error","message":error.to_string()});
+                let _ = timeout(
+                    Duration::from_secs(5),
+                    ws.send(Message::Text(frame.to_string().into())),
+                )
+                .await;
+            }
+        })
+}
+
+async fn read(ws: &mut WebSocket) -> anyhow::Result<String> {
+    loop {
+        match ws.recv().await.transpose()? {
+            Some(Message::Text(text)) => return Ok(text.to_string()),
+            Some(Message::Ping(_) | Message::Pong(_)) => continue,
+            _ => anyhow::bail!("Desktop disconnected"),
+        }
+    }
+}
+
+async fn serve(
+    ws: &mut WebSocket,
+    state: AppState,
+    auth: AuthPrincipal,
+    session_id: String,
+) -> anyhow::Result<()> {
+    let first = timeout(Duration::from_secs(15), read(ws)).await??;
+    let body = serde_json::from_str(&first)?;
+    let (desktop, mut requests) = Desktop::channel();
+    let pool = state.pool.clone();
+    let owner = crate::ids::parse_entity_id(&auth.principal_id)?;
+    let session = crate::ids::parse_entity_id(&session_id)?;
+    let response = super::sessions::run_turn(state, auth, session_id, body, Some(desktop))
+        .await
+        .map_err(|status| anyhow::anyhow!("Chat unavailable ({status})"))?;
+    let mut events = response.into_body().into_data_stream();
+    // Polling the reply stream drives the same tool loop and persistence
+    // handoff as HTTP. A closed socket drops the loop and the session lock.
+    loop {
+        let frame = tokio::select! {
+            event = events.next() => match event {
+                Some(event) => String::from_utf8(event?.to_vec())?,
+                None => return Ok(()),
+            },
+            Some(request) = requests.recv() => {
+                ensure_private(&pool, session, owner).await?;
+                let data = json!({"type":"provider.generate","text":request.prompt,"computer_jpeg":request.screen});
+                timeout(Duration::from_secs(15), ws.send(Message::Text(data.to_string().into()))).await??;
+                let reply = timeout(Duration::from_secs(200), read(ws)).await??;
+                anyhow::ensure!(reply.len() <= 1024 * 1024, "Reply too large");
+                // Sharing or archiving a bot while the CLI runs invalidates the turn.
+                ensure_private(&pool, session, owner).await?;
+                let _ = request.answer.send(reply);
+                continue;
+            }
+        };
+        timeout(
+            Duration::from_secs(15),
+            ws.send(Message::Text(frame.into())),
+        )
+        .await??;
+    }
+}
+
+async fn ensure_private(
+    pool: &sqlx::SqlitePool,
+    session: uuid::Uuid,
+    owner: uuid::Uuid,
+) -> anyhow::Result<()> {
+    let allowed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sessions JOIN bot_scope ON bot=bot_id
+         WHERE id=? AND owner=? AND NOT shared)",
+    )
+    .bind(session)
+    .bind(owner)
+    .fetch_one(pool)
+    .await?;
+    anyhow::ensure!(allowed, "Desktop providers require a private bot");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{auth::issue_device_token, ids::new_entity_id};
+    use boots_client::{BootsClient, CreateBotRequest, StreamItem};
+    use futures::TryStreamExt;
+
+    async fn test_server() -> anyhow::Result<(
+        AppState,
+        String,
+        uuid::Uuid,
+        uuid::Uuid,
+        tokio::task::JoinHandle<()>,
+    )> {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await?;
+        crate::db::run_migrations(&pool).await?;
+        let mut config = crate::config::Config::from_env()?;
+        config.openrouter_api_key = None;
+        let state = AppState::new(
+            pool.clone(),
+            config,
+            crate::models::ModelRegistry::load(None)?,
+            Default::default(),
+        );
+        let owner = new_entity_id();
+        let other = new_entity_id();
+        for user in [owner, other] {
+            sqlx::query("INSERT INTO principals(id, created_at) VALUES (?,1)")
+                .bind(user)
+                .execute(&pool)
+                .await?;
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}", listener.local_addr()?);
+        let app = crate::routes::api_v1().with_state(state.clone());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Ok((state, base, owner, other, server))
+    }
+
+    #[tokio::test]
+    async fn longer_dialogue_streams_in_order_and_stops_at_the_limit() -> anyhow::Result<()> {
+        let (state, base, owner, _, server) = test_server().await?;
+        let api =
+            BootsClient::new(&base).with_token(issue_device_token(&state, &owner.to_string())?);
+        let mut bots = Vec::new();
+        for name in ["Anna", "Petr"] {
+            bots.push(
+                api.create_bot(&CreateBotRequest {
+                    name: name.into(),
+                    instructions: Some(format!("Private {name}")),
+                    ..Default::default()
+                })
+                .await?,
+            );
+        }
+        let peer = uuid::Uuid::parse_str(&bots[1].id)?;
+        for (rounds, expected) in [(3, 6), (12, 24), (99, 24)] {
+            let chat = api.create_session(&bots[0].id).await?;
+            let mut step = 0;
+            let stream = api
+                .post_desktop_message(
+                    &chat.session_id,
+                    &chat.continuation_token,
+                    "Discuss tea with Petr. Private context.",
+                    vec![],
+                    move |prompt| {
+                        let i = step;
+                        step += 1;
+                        async move {
+                            if i == 0 {
+                                assert!(prompt.contains("rounds"));
+                                let marker = prompt
+                                    .split_once(r#""boots_call":""#)
+                                    .unwrap()
+                                    .1
+                                    .split('"')
+                                    .next()
+                                    .unwrap();
+                                return Ok(json!({"boots_call":marker, "name":"message_bot",
+                                "arguments":{"bot_id":peer,"message":"Tea 0","rounds":rounds}})
+                                .to_string());
+                            }
+                            assert!(!prompt.contains("Available functions"));
+                            for previous in 0..i {
+                                assert!(prompt.contains(&format!("Tea {previous}")));
+                            }
+                            if i == expected {
+                                assert!(prompt.contains("Private context"));
+                                return Ok("Summary".into());
+                            }
+                            assert!(i < expected);
+                            assert_eq!(prompt.contains("Private Anna"), i % 2 == 0);
+                            assert_eq!(prompt.contains("Private Petr"), i % 2 == 1);
+                            assert!(!prompt.contains("Private context"));
+                            Ok(format!("Tea {i}"))
+                        }
+                    },
+                )
+                .await?;
+            let events: Vec<_> = timeout(Duration::from_secs(8), stream.try_collect()).await??;
+            let lengths: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    StreamItem::DialogueUpdated(d) => Some(d.messages().count()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(lengths, (2..expected).collect::<Vec<_>>());
+            let saved = api.list_messages(&chat.session_id).await?;
+            assert_eq!(saved.messages.len(), 2);
+            assert_eq!(saved.messages[1].content, "Summary");
+            let exchange = saved.messages[1].bot_exchange.as_ref().unwrap();
+            assert!(exchange.ok);
+            assert_eq!(
+                exchange
+                    .dialogue
+                    .as_ref()
+                    .unwrap()
+                    .messages()
+                    .collect::<Vec<_>>(),
+                (0..expected)
+                    .map(|i| format!("Tea {i}"))
+                    .collect::<Vec<_>>()
+            );
+        }
+        server.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn bot_message_is_isolated_and_persisted() -> anyhow::Result<()> {
+        let (state, base, owner, other, server) = test_server().await?;
+        let pool = state.pool.clone();
+        let client = |id: uuid::Uuid| {
+            BootsClient::new(&base).with_token(issue_device_token(&state, &id.to_string()).unwrap())
+        };
+        let api = client(owner);
+        let bot = api
+            .create_bot(&CreateBotRequest {
+                name: "Anna".into(),
+                instructions: Some("Private instructions".into()),
+                ..Default::default()
+            })
+            .await?;
+        let chat = api.create_session(&bot.id).await?;
+        let peer = api
+            .create_bot(&CreateBotRequest {
+                name: "Petr".into(),
+                instructions: Some("Tea expert".into()),
+                ..Default::default()
+            })
+            .await?;
+        client(other)
+            .create_bot(&CreateBotRequest {
+                name: "Hidden".into(),
+                ..Default::default()
+            })
+            .await?;
+        let recipient = uuid::Uuid::parse_str(&peer.id)?;
+        let mut round = 0;
+        let stream = api.post_desktop_message(&chat.session_id, &chat.continuation_token,
+            "Zeptej se Petra na čaj.", vec![], move |prompt| {
+                round += 1;
+                let id = peer.id.clone();
+                async move {
+                    match round {
+                        1 => {
+                            assert!(prompt.contains("message_bot") && prompt.contains(&id));
+                            assert!(!prompt.contains("Hidden") && !prompt.contains("Tea expert"));
+                            let marker = prompt.split_once(r#""boots_call":""#).unwrap().1.split('"').next().unwrap();
+                            Ok(json!({"boots_call":marker,"name":"message_bot","arguments":{"bot_id":id,"message":"Jaký čaj?"}}).to_string())
+                        }
+                        2 => {
+                            assert!(prompt.contains("Tea expert") && prompt.contains("Jaký čaj?"));
+                            assert!(!prompt.contains("Private instructions") && !prompt.contains("Zeptej") && !prompt.contains("Available functions"));
+                            Ok("Zelený.".into())
+                        }
+                        3 => {
+                            assert!(prompt.contains("Zelený.") && !prompt.contains("Available functions"));
+                            Ok("Petr doporučuje zelený čaj.".into())
+                        }
+                        _ => panic!("unexpected round")
+                    }
+                }
+            }).await?;
+        let events: Vec<_> = timeout(Duration::from_secs(8), stream.try_collect()).await??;
+        assert!(events.iter().any(
+            |e| matches!(e, StreamItem::ToolStarted {connector, ..} if connector == "Anna → Petr")
+        ));
+        let saved = api.list_messages(&chat.session_id).await?;
+        let answer = &saved.messages[1];
+        assert_eq!(answer.content, "Petr doporučuje zelený čaj.");
+        let exchange = answer.bot_exchange.as_ref().unwrap();
+        assert_eq!(exchange.route, "Anna → Petr");
+        let d = exchange.dialogue.as_ref().unwrap();
+        assert_eq!(d.recipient_id, recipient.to_string());
+        assert_eq!(d.message, "Jaký čaj?");
+        assert_eq!(d.reply.as_deref(), Some("Zelený."));
+        assert!(events.iter().any(|e| matches!(e, StreamItem::ToolStarted { dialogue: Some(live), .. }
+            if live.reply.is_none() && live.sent_at == d.sent_at && live.recipient_id == d.recipient_id)));
+        assert!(events.iter().any(
+            |e| matches!(e, StreamItem::ToolCompleted { dialogue: Some(live), .. }
+            if live.reply == d.reply && live.sent_at == d.sent_at)
+        ));
+        assert!(
+            exchange.ok
+                && exchange.summary.contains("Jaký čaj?")
+                && exchange.summary.contains("Zelený.")
+        );
+        assert!(events.iter().any(|e| matches!(e, StreamItem::ToolCompleted {summary, ok:true, ..} if summary == &exchange.summary)));
+        // A recipient shared after discovery must no longer receive the message.
+        let mut dispatched = false;
+        let denied = api.post_desktop_message(&chat.session_id, &saved.continuation_token,
+            "Zeptej se Petra znovu.", vec![], move |prompt| {
+                let db = pool.clone();
+                let first = !dispatched;
+                dispatched = true;
+                async move {
+                    if first {
+                        assert!(prompt.contains(&recipient.to_string()));
+                        sqlx::query("INSERT INTO bot_members(bot_id,member) VALUES (?,?)")
+                            .bind(recipient).bind(other).execute(&db).await?;
+                        let marker = prompt.split_once(r#""boots_call":""#).unwrap().1.split('"').next().unwrap();
+                        Ok(json!({"boots_call":marker,"name":"message_bot","arguments":{"bot_id":recipient,"message":"Again"}}).to_string())
+                    } else {
+                        assert!(prompt.contains("No message sent") && !prompt.contains("Tea expert"));
+                        Ok("Nedostupný.".into())
+                    }
+                }
+            }).await?;
+        let events: Vec<_> = denied.try_collect().await?;
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, StreamItem::ToolCompleted { ok: false, .. }))
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, StreamItem::ToolStarted { .. }))
+        );
+        server.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn private_desktop_turn_preserves_tools_and_history_without_openrouter()
+    -> anyhow::Result<()> {
+        let (state, base, owner, other, server) = test_server().await?;
+        let pool = state.pool.clone();
+        let client = |id: uuid::Uuid| {
+            BootsClient::new(&base).with_token(issue_device_token(&state, &id.to_string()).unwrap())
+        };
+        let api = client(owner);
+        let bot = api
+            .create_bot(&CreateBotRequest {
+                name: "Anna".into(),
+                instructions: Some("Private instructions".into()),
+                ..Default::default()
+            })
+            .await?;
+        let chat = api.create_session(&bot.id).await?;
+        let sid = &chat.session_id;
+        let token = &chat.continuation_token;
+        let mut round = 0;
+        let stream = api.post_desktop_message(sid, token, "Pamatuj si, že mám rád čaj.", vec![], move |prompt| {
+            round += 1;
+            async move {
+                assert!(prompt.contains("Private instructions") && prompt.contains("mám rád čaj"));
+                let marker = prompt.split_once(r#""boots_call":""#).unwrap().1.split('"').next().unwrap();
+                match round {
+                    1 => Ok(json!({"boots_call": marker, "name":"save_memory","arguments":{"content":"Uživatel má rád čaj."}}).to_string()),
+                    2 => {
+                        assert!(prompt.contains("saved"));
+                        Ok(json!({"boots_call":marker, "name":"save_memory","arguments":{"content":"x".repeat(2000)}}).to_string())
+                    }
+                    3 => {
+                        Ok(json!({"boots_call":marker, "name":"ask_user","arguments":{"question":"Jaký čaj?", "options":["Zelený","Černý"],"multiple":false}}).to_string())
+                    }
+                    _ => panic!("unexpected round")
+                }
+            }
+        }).await?;
+        let events: Vec<_> = timeout(Duration::from_secs(8), stream.try_collect()).await??;
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, StreamItem::ToolCompleted { ok: true, .. }))
+        );
+        assert!(events.iter().any(|e| matches!(e, StreamItem::Question(_))));
+        let saved = client(owner).list_messages(sid).await?;
+        assert_eq!(saved.messages.len(), 2);
+        assert!(saved.messages[0].tool_results.is_empty());
+        let results = &saved.messages[1].tool_results;
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].tool, "save_memory");
+        assert_eq!(results[0].summary, "Memory saved");
+        assert!(results[0].ok);
+        assert_eq!(results[1].summary, "Memory not saved");
+        assert!(!results[1].ok);
+        assert_eq!(
+            saved.messages[1].question.as_ref().unwrap().question,
+            "Jaký čaj?"
+        );
+        assert!(
+            matches!(events.last(), Some(StreamItem::TurnCompleted{continuation_token}) if *continuation_token == saved.continuation_token)
+        );
+        let reject = |_| async { panic!("should not expose the prompt") };
+        let stale = api
+            .post_desktop_message(sid, token, "stale", vec![], reject)
+            .await?;
+        assert!(
+            stale
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("409")
+        );
+        let next = api
+            .post_desktop_message(
+                sid,
+                &saved.continuation_token,
+                "Zelený",
+                vec![],
+                |prompt| async move {
+                    assert!(prompt.contains("Jaký čaj?") && prompt.contains("Zelený / Černý"));
+                    Ok("Výborně.".to_owned())
+                },
+            )
+            .await?;
+        let _: Vec<_> = next.try_collect().await?;
+        let saved = api.list_messages(sid).await?;
+        assert_eq!(saved.messages[3].content, "Výborně.");
+        let interrupted = api.create_session(&bot.id).await?;
+        let failed = api
+            .post_desktop_message(
+                &interrupted.session_id,
+                &interrupted.continuation_token,
+                "Incomplete",
+                vec![],
+                |_| async { anyhow::bail!("Stopped") },
+            )
+            .await?;
+        assert!(failed.try_collect::<Vec<_>>().await.is_err());
+        let interrupted_id = uuid::Uuid::parse_str(&interrupted.session_id)?;
+        let lock = timeout(
+            Duration::from_secs(3),
+            state.turn_lock(interrupted_id).lock_owned(),
+        )
+        .await?;
+        let abandoned = api.list_messages(&interrupted.session_id).await?;
+        assert_eq!(abandoned.continuation_token, interrupted.continuation_token);
+        assert_eq!(abandoned.messages.len(), 1);
+        assert_eq!(abandoned.messages[0].role, "user");
+        drop(lock);
+
+        let bots = pool.clone();
+        let bot_id = uuid::Uuid::parse_str(&bot.id)?;
+        let changed = api
+            .post_desktop_message(
+                &interrupted.session_id,
+                &abandoned.continuation_token,
+                "Share during reply",
+                vec![],
+                move |_| {
+                    let db = bots.clone();
+                    async move {
+                        sqlx::query("INSERT INTO bot_members(bot_id,member) VALUES (?,?)")
+                            .bind(bot_id)
+                            .bind(other)
+                            .execute(&db)
+                            .await?;
+                        Ok("Private response".into())
+                    }
+                },
+            )
+            .await?;
+        assert!(changed.try_collect::<Vec<_>>().await.is_err());
+        assert!(
+            api.list_messages(&interrupted.session_id)
+                .await?
+                .messages
+                .iter()
+                .all(|m| m.role == "user")
+        );
+        for user in [owner, other] {
+            let denied = client(user)
+                .post_desktop_message(sid, &saved.continuation_token, "blocked", vec![], reject)
+                .await?;
+            assert!(
+                denied
+                    .try_collect::<Vec<_>>()
+                    .await
+                    .unwrap_err()
+                    .to_string()
+                    .contains("403")
+            );
+        }
+        assert_eq!(api.list_messages(sid).await?.messages.len(), 4);
+        server.abort();
+        Ok(())
+    }
+}

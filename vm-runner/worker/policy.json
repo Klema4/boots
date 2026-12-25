@@ -1,0 +1,12 @@
+{
+  "cpu_milli": 1000,
+  "ram_mib": 768,
+  "work_mib": 32,
+  "idle_s": 120,
+  "job_s": 20,
+  "max_running": 2,
+  "budget_milli": 2000,
+  "budget_mib": 1536,
+  "reserve_mib": 512,
+  "allowed_hosts": ["example.com"]
+}
