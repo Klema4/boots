@@ -7,19 +7,23 @@ import { FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, TextInput, V
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useChat } from '../../../lib/chat';
-import type { Line } from '../../../lib/protocol';
+import { font } from '../../../lib/fonts';
+import { activity, type Line } from '../../../lib/protocol';
 import { message, useApi, useResource } from '../../../lib/session';
-import { botColor, inkOn, theme, tint } from '../../../lib/theme';
+import { botColor, theme, tint, tones } from '../../../lib/theme';
 import type { Picture, Question } from '../../../lib/types';
 import { Avatar } from '../../../ui/Avatar';
 import { Bubble } from '../../../ui/Bubble';
+import { ChatHeader, useChatInset } from '../../../ui/ChatHeader';
 import { Icon } from '../../../ui/icons';
 import { FLOATING_BARS, Glass } from '../../../ui/native';
-import { Button, Header, IconButton, Loading, Notice, useHeaderInset, useUi } from '../../../ui/kit';
+import { Button, Header, IconButton, Loading, Notice, useUi } from '../../../ui/kit';
 
 const REACTIONS = ['👍', '❤️', '👎', '😂', '🎉'];
 const MAX_IMAGES = 4;
 const BUTTON = FLOATING_BARS ? 44 : 48;
+/** The space between the message field and the system bar or home indicator. */
+const LIFT = FLOATING_BARS ? 6 : 16;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 export default function Chat() {
@@ -27,6 +31,7 @@ export default function Chat() {
   const api = useApi();
   const ui = useUi();
   const insets = useSafeAreaInsets();
+  const bottom = insets.bottom + LIFT;
   const bots = useResource('bots', api.bots, ['bots']);
   const index = bots.data?.findIndex((b) => b.id === id) ?? -1;
   const bot = bots.data?.[index];
@@ -34,10 +39,11 @@ export default function Chat() {
   const sessions = useResource(`sessions:${id}`, () => api.sessions(id), ['chat']);
   const [picked, setPicked] = useState<string | undefined>(wanted);
   const [creating, setCreating] = useState(false);
+  const t = tones(color);
   const session = picked ?? sessions.data?.[0]?.id;
   const chat = useChat(session, ui.toast);
   const [text, setText] = useState('');
-  const headerInset = useHeaderInset();
+  const headerInset = useChatInset();
   const [barHeight, setBarHeight] = useState(0);
   const [images, setImages] = useState<Picture[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
@@ -103,6 +109,8 @@ export default function Chat() {
     setImages((current) => [...current, ...added].slice(0, MAX_IMAGES));
   };
 
+  const pick = (camera: boolean) => attach(camera).catch((e) => ui.toast(message(e)));
+
   const hold = useCallback(
     (line: Line) => {
       Haptics.selectionAsync().catch(() => {});
@@ -143,8 +151,22 @@ export default function Chat() {
     ]);
 
   const data = useMemo(() => chat.lines && [...chat.lines].reverse(), [chat.lines]);
-  const title = sessions.data?.find((s) => s.id === session)?.title;
   const canSend = !!(text.trim() || images.length || chosen.length);
+  const attachButton = (
+    <IconButton
+      icon="plus"
+      label="Attach a photo"
+      color={t.text}
+      background={FLOATING_BARS ? theme.card : undefined}
+      disabled={images.length >= MAX_IMAGES}
+      onPress={() =>
+        ui.sheet(undefined, [
+          { label: 'Photos', icon: 'image', onPress: () => pick(false) },
+          { label: 'Camera', icon: 'camera', onPress: () => pick(true) },
+        ])
+      }
+    />
+  );
 
   if (bots.data && !bot) {
     return (
@@ -155,31 +177,26 @@ export default function Chat() {
     );
   }
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <Header
-        title={bot?.name ?? ''}
-        subtitle={title ?? undefined}
-        left={
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Bot settings"
-            disabled={!bot?.owned}
-            onPress={() => router.push(`/bot/${id}/edit`)}
-          >
-            <Avatar shape={bot?.avatar_shape} color={color} id={id} index={index} size={38} alive busy={chat.replying} />
-          </Pressable>
-        }
+    <View style={{ flex: 1, backgroundColor: t.top }}>
+      <ChatHeader
+        tones={t}
+        name={bot?.name ?? ''}
+        activity={activity(last, chat.replying)}
+        avatar={(size) => (
+          <Avatar shape={bot?.avatar_shape} color={color} id={id} index={index} size={size} alive busy={chat.replying} />
+        )}
+        onOpen={bot?.owned ? () => router.push(`/bot/${id}/edit`) : undefined}
         right={
           <>
             {bot?.owned && !bot.shared && (
-              <IconButton icon="computer" label="Computer" onPress={() => router.push(`/bot/${id}/computer`)} />
+              <IconButton icon="computer" label="Computer" color={t.text} background={FLOATING_BARS ? undefined : t.deep} onPress={() => router.push(`/bot/${id}/computer`)} />
             )}
-            <IconButton icon="history" label="Chats" onPress={history} />
+            <IconButton icon="history" label="Chats" color={t.text} background={FLOATING_BARS ? undefined : t.deep} onPress={history} />
           </>
         }
       />
       {/* With the keyboard open, the space for the home indicator is not needed. */}
-      <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={10 - Math.max(insets.bottom, 10)} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={12 - bottom} style={[{ flex: 1, backgroundColor: t.panel }, !FLOATING_BARS && styles.panel]}>
         {data ? (
           <FlatList
             inverted
@@ -195,11 +212,11 @@ export default function Chat() {
             // The list is upside down, so its top is at the message field.
             style={{ marginBottom: -barHeight }}
             contentContainerStyle={{ paddingBottom: 10 + headerInset, paddingTop: 10 + barHeight }}
-            ListFooterComponent={chat.hasMore ? <Loading /> : undefined}
+            ListFooterComponent={chat.hasMore ? <Loading color={t.mine} /> : undefined}
             renderItem={({ item, index: row }) => (
               <Bubble
                 line={item}
-                accent={color}
+                tones={t}
                 writing={row === 0 && chat.replying && item.role === 'assistant'}
                 showAuthor={!!bot?.shared && item.role === 'user'}
                 onHold={hold}
@@ -208,12 +225,11 @@ export default function Chat() {
             )}
           />
         ) : (
-          <View style={{ flex: 1, paddingTop: headerInset }}><Loading /></View>
+          <View style={{ flex: 1, paddingTop: headerInset }}><Loading color={t.mine} /></View>
         )}
         <View onLayout={({ nativeEvent }) => FLOATING_BARS && setBarHeight(nativeEvent.layout.height)}>
-        {chat.replying && last?.role === 'user' && <Notice>Writing a reply…</Notice>}
         {question && (
-          <Choices question={question} chosen={chosen} color={color} onChange={setChosen} onAnswer={submit} />
+          <Choices question={question} chosen={chosen} color={t.mine} onChange={setChosen} onAnswer={submit} />
         )}
         {images.length > 0 && (
           <ScrollView horizontal style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 14, paddingTop: 8 }}>
@@ -230,40 +246,34 @@ export default function Chat() {
             ))}
           </ScrollView>
         )}
-        <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, 10) }]}>
-          <IconButton
-            icon="plus"
-            label="Attach a photo"
-            background={theme.card}
-            disabled={images.length >= MAX_IMAGES}
-            onPress={() =>
-              ui.sheet(undefined, [
-                { label: 'Photos', icon: 'image', onPress: () => attach(false).catch((e) => ui.toast(message(e))) },
-                { label: 'Camera', icon: 'camera', onPress: () => attach(true).catch((e) => ui.toast(message(e))) },
-              ])
-            }
-          />
-          <Glass style={styles.field}>
-          <TextInput
-            accessibilityLabel="Message"
-            multiline
-            value={text}
-            onChangeText={setText}
-            placeholder={question ? 'Or type your answer' : `Message ${bot?.name ?? ''}`}
-            placeholderTextColor={theme.muted}
-            selectionColor={tint(color)}
-            keyboardAppearance="dark"
-            style={styles.input}
-          />
+        <View style={[styles.composer, { paddingBottom: bottom }]}>
+          {FLOATING_BARS && attachButton}
+          <Glass style={[styles.field, !FLOATING_BARS && { backgroundColor: t.top }]}>
+            {!FLOATING_BARS && attachButton}
+            <TextInput
+              accessibilityLabel="Message"
+              multiline
+              value={text}
+              onChangeText={setText}
+              placeholder={question ? 'Or type your answer' : `Message ${bot?.name ?? ''}`}
+              placeholderTextColor={FLOATING_BARS ? theme.muted : t.secondary}
+              selectionColor={tint(color)}
+              keyboardAppearance="dark"
+              style={styles.input}
+            />
           </Glass>
-          <IconButton
-            icon={chat.replying ? 'stop' : 'send'}
-            label={chat.replying ? 'Stop' : 'Send'}
-            disabled={!chat.replying && (!canSend || !session)}
-            color={chat.replying || canSend ? inkOn(color) : theme.secondary}
-            background={chat.replying || canSend ? color : theme.card}
-            onPress={() => (chat.replying ? chat.stop() : submit())}
-          />
+          {/* On Android the field takes the whole width until there is something to send. */}
+          {(FLOATING_BARS || chat.replying || canSend) && (
+            <IconButton
+              main
+              icon={chat.replying ? 'stop' : 'send'}
+              label={chat.replying ? 'Stop' : 'Send'}
+              disabled={!chat.replying && (!canSend || !session)}
+              color={chat.replying || canSend ? t.onMine : theme.secondary}
+              background={chat.replying || canSend ? t.mine : theme.card}
+              onPress={() => (chat.replying ? chat.stop() : submit())}
+            />
+          )}
         </View>
         </View>
       </KeyboardAvoidingView>
@@ -330,12 +340,16 @@ const styles = StyleSheet.create({
     position: 'absolute', top: 0, left: 0, right: 0,
     backgroundImage: `linear-gradient(${theme.bg} 0%, ${theme.bg}e6 60%, ${theme.bg}00 100%)`,
   },
-  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 10, paddingTop: 8 },
+  panel: { borderTopLeftRadius: 32, borderTopRightRadius: 32, overflow: 'hidden' },
+  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: FLOATING_BARS ? 10 : 12, paddingTop: 8 },
   // The height of the buttons beside it.
-  field: { flex: 1, borderRadius: 24, ...(FLOATING_BARS ? {} : { backgroundColor: theme.card }) },
+  field: FLOATING_BARS
+    ? { flex: 1, borderRadius: 26 }
+    : { flex: 1, flexDirection: 'row', alignItems: 'flex-end', borderRadius: 28, padding: 4 },
   input: {
-    minHeight: BUTTON, maxHeight: 160, color: theme.text, fontSize: 16, lineHeight: 21,
-    paddingHorizontal: 18, paddingVertical: (BUTTON - 22) / 2,
+    flex: FLOATING_BARS ? undefined : 1,
+    minHeight: BUTTON, maxHeight: 160, color: theme.text, ...font('Regular'), fontSize: 16, lineHeight: 21,
+    paddingLeft: FLOATING_BARS ? 18 : 4, paddingRight: 18, paddingVertical: (BUTTON - 22) / 2,
   },
   attachment: { width: 72, height: 72, borderRadius: 14 },
   remove: {

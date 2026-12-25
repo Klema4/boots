@@ -2,18 +2,20 @@ import * as Clipboard from 'expo-clipboard';
 import { memo, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { blocks, type Activity, type Line, type Span } from '../lib/protocol';
-import { inkOn, theme, tint } from '../lib/theme';
+import { font } from '../lib/fonts';
+import { theme, tint, type Tones } from '../lib/theme';
 import type { Dialogue } from '../lib/types';
 import { Icon } from './icons';
 import { T } from './kit';
+import { Working } from './native';
 
 function Spans({ spans, color, link }: { spans: Span[]; color: string; link: string }) {
   return (
-    <Text style={{ color, fontSize: 16, lineHeight: 23 }}>
+    <Text style={{ color, ...font('Regular'), fontSize: 16, lineHeight: 23 }}>
       {spans.map((span, i) => {
         switch (span.kind) {
           case 'bold':
-            return <Text key={i} style={{ fontWeight: '700' }}>{span.text}</Text>;
+            return <Text key={i} style={font('ExtraBold')}>{span.text}</Text>;
           case 'code':
             return <Text key={i} style={styles.code}>{span.text}</Text>;
           case 'link':
@@ -57,7 +59,7 @@ function Content({ text, color, link }: { text: string; color: string; link: str
           </View>
         ) : block.kind === 'item' ? (
           <View key={i} style={{ flexDirection: 'row', gap: 8 }}>
-            <Text style={{ color, fontSize: 16, lineHeight: 23, minWidth: 10 }}>{block.marker}</Text>
+            <Text style={{ color, ...font('Regular'), fontSize: 16, lineHeight: 23, minWidth: 10 }}>{block.marker}</Text>
             <View style={{ flexShrink: 1 }}><Spans spans={block.spans} color={color} link={link} /></View>
           </View>
         ) : (
@@ -137,16 +139,16 @@ function Exchange({ dialogue }: { dialogue: Dialogue }) {
 
 type Props = {
   line: Line;
-  accent: string;
+  tones: Tones;
   writing: boolean;
   showAuthor: boolean;
   onHold: (line: Line) => void;
   onImage: (uri: string) => void;
 };
 
-export const Bubble = memo(function Bubble({ line, accent, writing, showAuthor, onHold, onImage }: Props) {
+export const Bubble = memo(function Bubble({ line, tones, writing, showAuthor, onHold, onImage }: Props) {
   const mine = line.role === 'user';
-  const color = mine ? inkOn(accent) : theme.text;
+  const color = mine ? tones.onMine : tones.onBubble;
   const text = line.content === '[Image]' && line.images.length ? '' : line.content;
   const waiting = writing && !text && !line.tools.some((t) => !t.done);
   return (
@@ -180,18 +182,20 @@ export const Bubble = memo(function Bubble({ line, accent, writing, showAuthor, 
           accessibilityHint="Hold for more actions"
           style={[
             styles.bubble,
-            mine ? { backgroundColor: accent, borderBottomRightRadius: 6 } : styles.assistant,
+            mine
+              ? { backgroundColor: tones.mine, borderBottomRightRadius: 6 }
+              : { backgroundColor: tones.bubble, borderBottomLeftRadius: 6 },
           ]}
         >
           {waiting ? (
-            <T color={theme.secondary}>Thinking…</T>
+            <View accessibilityLabel="Thinking"><Working color={tones.mine} size={36} /></View>
           ) : (
             <Content text={text} color={color} link={mine ? color : tint(theme.blue)} />
           )}
         </Pressable>
       )}
       {line.reactions.length > 0 && (
-        <View style={styles.reactions}><Text style={{ fontSize: 14 }}>{line.reactions.join(' ')}</Text></View>
+        <View style={[styles.reactions, { borderColor: tones.panel }]}><Text style={{ fontSize: 14 }}>{line.reactions.join(' ')}</Text></View>
       )}
     </View>
   );
@@ -201,8 +205,7 @@ const MONO = Platform.select({ ios: 'Menlo', default: 'monospace' });
 
 const styles = StyleSheet.create({
   line: { paddingHorizontal: 12, paddingVertical: 4, gap: 5, width: '100%' },
-  bubble: { maxWidth: '88%', borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10 },
-  assistant: { backgroundColor: theme.card, borderBottomLeftRadius: 6 },
+  bubble: { maxWidth: '88%', borderRadius: 24, paddingHorizontal: 16, paddingVertical: 10 },
   code: { fontFamily: MONO, fontSize: 14, backgroundColor: '#00000038' },
   codeBlock: { backgroundColor: theme.codeBg, borderRadius: 12, borderWidth: 1, borderColor: theme.border },
   codeText: { fontFamily: MONO, fontSize: 13, lineHeight: 19, color: theme.code },
@@ -217,6 +220,6 @@ const styles = StyleSheet.create({
   smallImage: { width: 116, height: 116, borderRadius: 14, backgroundColor: theme.card },
   reactions: {
     marginTop: -10, marginHorizontal: 10, backgroundColor: theme.raised, borderRadius: 12,
-    paddingHorizontal: 7, paddingVertical: 2, borderWidth: 2, borderColor: theme.bg,
+    paddingHorizontal: 7, paddingVertical: 2, borderWidth: 2,
   },
 });

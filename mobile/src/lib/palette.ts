@@ -1,3 +1,5 @@
+import { inkOn, isGray, mix, type Tones } from './color';
+
 export const SEED: string | undefined = undefined;
 
 export const palette = {
@@ -19,3 +21,19 @@ export const palette = {
   onAccent: '#111111',
   red: '#ff6961',
 };
+
+/** iOS keeps neutral surfaces, so that the glass stands out. Only the messages are colored. */
+export function makeTones(color: string): Tones {
+  return {
+    top: palette.bg,
+    deep: isGray(color) ? palette.selected : mix(palette.card, color, 0.36),
+    panel: palette.bg,
+    card: palette.card,
+    text: palette.text,
+    secondary: palette.secondary,
+    bubble: palette.card,
+    onBubble: palette.text,
+    mine: color,
+    onMine: inkOn(color),
+  };
+}

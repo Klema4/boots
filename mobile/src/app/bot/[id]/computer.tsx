@@ -6,7 +6,8 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useApi, useResource } from '../../../lib/session';
 import { theme } from '../../../lib/theme';
 import type { Desktop } from '../../../lib/types';
-import { Button, Card, CardBody, Loading, Notice, Row, Screen, T, useUi } from '../../../ui/kit';
+import { Icon } from '../../../ui/icons';
+import { Button, Card, CardBody, Empty, Failed, Loading, Row, Screen, T, useUi } from '../../../ui/kit';
 
 const STATES: Record<string, string> = {
   running: 'Running', starting: 'Starting…', stopping: 'Turning off…', sleeping: 'Off',
@@ -41,8 +42,15 @@ export default function ComputerScreen() {
   if (viewing) return <DesktopView bot={id} generation={viewing} onEnd={end} />;
   return (
     <Screen title="Computer">
-      {!c ? (computer.error ? <Notice error>{computer.error}</Notice> : <Loading />) : !c.configured ? (
-        <Notice>No computer is set up yet. Connect a host in the desktop app under Settings, Computers.</Notice>
+      {!c ? (computer.error ? <Failed from={computer} /> : <Loading />) : !c.configured ? (
+        <Empty
+          icon="computer"
+          title="No computer yet"
+          action={{ label: 'Check again', busy: computer.refreshing, onPress: computer.refresh }}
+        >
+          Bots can browse the web, run programs and keep files on a computer of their own. Add one in the desktop app
+          under Settings, Computers.
+        </Empty>
       ) : (
         <>
           {!!c.preview && (
@@ -52,7 +60,13 @@ export default function ComputerScreen() {
               resizeMode="contain"
             />
           )}
-          <Card><Row title={STATES[c.state] ?? c.state} subtitle={c.runtime} /></Card>
+          <Card>
+            <Row
+              left={<Icon name="computer" size={26} color={c.state === 'running' ? theme.green : c.state === 'error' ? theme.red : theme.muted} />}
+              title={STATES[c.state] ?? c.state}
+              subtitle={c.runtime}
+            />
+          </Card>
           {c.desktop && !!c.generation && (
             <Button label="Open desktop" icon="computer" onPress={() => setViewing(c.generation!)} />
           )}
@@ -255,6 +269,6 @@ function DesktopView({ bot, generation, onEnd }: { bot: string; generation: stri
 }
 
 const styles = StyleSheet.create({
-  preview: { width: '100%', aspectRatio: WIDTH / HEIGHT, borderRadius: 16, backgroundColor: theme.card },
+  preview: { width: '100%', aspectRatio: WIDTH / HEIGHT, borderRadius: 26, backgroundColor: theme.card },
   keyboard: { position: 'absolute', width: 1, height: 1, opacity: 0 },
 });

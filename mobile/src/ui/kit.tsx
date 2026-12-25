@@ -1,5 +1,5 @@
 import {
-  createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode,
+  type ComponentRef, Children, Fragment, createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode,
 } from 'react';
 import {
   Platform, Pressable, ScrollView, StyleSheet, TextInput, View,
@@ -8,17 +8,19 @@ import {
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { font } from '../lib/fonts';
 import { theme } from '../lib/theme';
 import { message } from '../lib/session';
+import { Cookie } from './Cookie';
 import { Header, type HeaderProps } from './Header';
-import { Icon } from './icons';
+import { Icon, type IconName } from './icons';
 import { T } from './text';
-import { NativeSwitch, SheetHost } from './native';
+import { Button, NativeSwitch, SheetHost } from './native';
 import type { Reaction, Sheet, SheetAction } from './native.types';
 
 export { Header, useHeaderInset } from './Header';
 export { T } from './text';
-export { Button, Fab, HAS_FAB, IconButton, Loader as Loading } from './native';
+export { Button, Chip, Fab, HAS_FAB, IconButton, Loader as Loading, Segments } from './native';
 
 const ANDROID = Platform.OS === 'android';
 
@@ -39,7 +41,7 @@ export function Screen({
           keyboardShouldPersistTaps="handled"
           contentInsetAdjustmentBehavior="automatic"
           refreshControl={refresh}
-          contentContainerStyle={{ padding: 16, paddingBottom: 24 + (footer ? 0 : insets.bottom), gap: 12 }}
+          contentContainerStyle={{ flexGrow: 1, padding: 16, paddingBottom: 24 + (footer ? 0 : insets.bottom), gap: 12 }}
         >
           {children}
         </ScrollView>
@@ -70,17 +72,92 @@ export function Field({
   );
 }
 
-/** Free content inside a card. */
-export function CardBody({ children }: { children: ReactNode }) {
-  return <View style={[styles.segment, { padding: 16, gap: 12 }]}>{children}</View>;
+export function SearchField({ value, onChangeText, label }: { value: string; onChangeText: (text: string) => void; label: string }) {
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const clear = () => {
+    onChangeText('');
+    input.current?.focus();
+  };
+  return (
+    <View style={styles.search}>
+      <Icon name="search" size={20} color={theme.muted} />
+      <TextInput
+        ref={input}
+        accessibilityLabel={label}
+        placeholder={label}
+        placeholderTextColor={theme.muted}
+        selectionColor={theme.accent}
+        keyboardAppearance="dark"
+        autoCorrect={false}
+        autoCapitalize="none"
+        returnKeyType="search"
+        value={value}
+        onChangeText={onChangeText}
+        style={{ flex: 1, color: theme.text, ...font('Regular'), fontSize: 16, paddingVertical: 12 }}
+      />
+      {!!value && (
+        <Pressable accessibilityRole="button" accessibilityLabel="Clear" hitSlop={14} onPress={clear}>
+          <Icon name="close" size={18} color={theme.muted} />
+        </Pressable>
+      )}
+    </View>
+  );
 }
 
-export function Card({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
-  return <View style={[styles.card, style]}>{children}</View>;
+/** Free content inside a card. */
+export function CardBody({ children }: { children: ReactNode }) {
+  return <View style={[useSegment(), { padding: 16, gap: 12 }]}>{children}</View>;
+}
+
+/** Rows inside take the color of the card, if it has one. */
+const CardColor = createContext<string | undefined>(undefined);
+
+export function Card({ children, style, color }: { children: ReactNode; style?: StyleProp<ViewStyle>; color?: string }) {
+  return (
+    <CardColor value={color}>
+    <View style={[styles.card, !ANDROID && !!color && { backgroundColor: color }, style]}>
+      {ANDROID ? children : Children.toArray(children).map((child, i) => (
+        <Fragment key={i}>{i > 0 && <View style={styles.separator} />}{child}</Fragment>
+      ))}
+    </View>
+    </CardColor>
+  );
+}
+
+function useSegment() {
+  const color = useContext(CardColor);
+  return ANDROID && color ? [styles.segment, { backgroundColor: color }] : styles.segment;
+}
+
+/** A card in a long list, where every row is drawn on its own. */
+export function CardRow({ first, last, children }: { first: boolean; last: boolean; children: ReactNode }) {
+  const top = first ? styles.card.borderRadius : 0;
+  const bottom = last ? styles.card.borderRadius : 0;
+  return (
+    <View
+      style={{
+        marginHorizontal: 16, marginBottom: ANDROID && !last ? 3 : 0, overflow: 'hidden',
+        backgroundColor: ANDROID ? undefined : theme.recessed,
+        borderTopLeftRadius: top, borderTopRightRadius: top, borderBottomLeftRadius: bottom, borderBottomRightRadius: bottom,
+      }}
+    >
+      {!ANDROID && !first && <View style={styles.separator} />}
+      {children}
+    </View>
+  );
+}
+
+/** The name of a group above a card. */
+export function Heading({ children }: { children: string }) {
+  return (
+    <T accessibilityRole="header" size="small" bold color={theme.secondary} style={{ marginTop: 12, marginBottom: -4, marginLeft: 4 }}>
+      {children}
+    </T>
+  );
 }
 
 export function Row({
-  title, subtitle, left, right, onPress, onLongPress, lines = 1,
+  title, subtitle, left, right, onPress, onLongPress, lines = 1, tag, note, tone = theme.secondary,
 }: {
   title: string;
   subtitle?: string | null;
@@ -89,7 +166,14 @@ export function Row({
   onPress?: () => void;
   onLongPress?: () => void;
   lines?: number;
+  /** A short note after the title. */
+  tag?: string;
+  /** On the right of the title, for example a time. */
+  note?: string;
+  /** The color of the subtitle. */
+  tone?: string;
 }) {
+  const segment = useSegment();
   return (
     <Pressable
       accessibilityRole={onPress ? 'button' : undefined}
@@ -97,22 +181,27 @@ export function Row({
       onPress={onPress}
       onLongPress={onLongPress}
       android_ripple={{ color: `${theme.text}1f` }}
-      style={({ pressed }) => [styles.row, styles.segment, !ANDROID && pressed && { backgroundColor: theme.cardPressed }]}
+      style={({ pressed }) => [styles.row, segment, !ANDROID && pressed && { backgroundColor: theme.cardPressed }]}
     >
       {left}
       <View style={{ flex: 1, gap: 1 }}>
-        <T bold numberOfLines={1}>{title}</T>
-        {!!subtitle && <T size="small" color={theme.secondary} numberOfLines={lines}>{subtitle}</T>}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <T bold numberOfLines={1} style={{ flexShrink: 1 }}>{title}</T>
+          {!!tag && <T bold size="tiny" color={theme.secondary} style={styles.tag}>{tag}</T>}
+          {!!note && <T size="small" color={theme.muted} style={{ marginLeft: 'auto' }}>{note}</T>}
+        </View>
+        {!!subtitle && <T size="small" color={tone} numberOfLines={lines}>{subtitle}</T>}
       </View>
-      {right !== undefined ? right : (onPress && <Icon name="next" size={18} color={theme.muted} />)}
+      {right !== undefined ? right : (onPress && <Icon name="next" size={ANDROID ? 18 : 13} color={theme.muted} />)}
     </Pressable>
   );
 }
 
 export function Toggle({
-  label, hint, value, onChange, color, disabled,
+  label, hint, value, onChange, color, disabled, left,
 }: {
   label: string;
+  left?: ReactNode;
   hint?: string;
   value: boolean;
   onChange: (value: boolean) => void;
@@ -120,13 +209,48 @@ export function Toggle({
   disabled?: boolean;
 }) {
   return (
-    <View style={[styles.toggle, styles.segment]}>
+    <View style={[styles.toggle, useSegment()]}>
+      {left}
       <View style={{ flex: 1 }}>
         <T>{label}</T>
         {!!hint && <T size="tiny" color={theme.muted}>{hint}</T>}
       </View>
       <NativeSwitch label={label} value={value} onChange={onChange} color={color} disabled={disabled} />
     </View>
+  );
+}
+
+/** Fills an empty screen: what belongs here, and what to do about it. */
+export function Empty({
+  icon, title, children, action,
+}: {
+  icon: IconName;
+  title: string;
+  children?: ReactNode;
+  action?: { label: string; busy?: boolean; onPress: () => void };
+}) {
+  return (
+    <View style={styles.empty}>
+      {ANDROID
+        ? <Cookie color={theme.selected} size={132}><Icon name={icon} size={52} color={theme.accent} /></Cookie>
+        : <Icon name={icon} size={52} color={theme.muted} />}
+      <T bold size="heading" style={{ textAlign: 'center', marginTop: 12 }}>{title}</T>
+      {!!children && <T size="small" color={theme.secondary} style={{ textAlign: 'center' }}>{children}</T>}
+      {action && (
+        <View style={{ marginTop: 12 }}>
+          <Button wide={false} kind="plain" label={action.label} busy={action.busy} onPress={action.onPress} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** For a screen that could not be loaded. */
+export function Failed({ from }: { from: { error: string | null; refreshing: boolean; refresh: () => unknown } }) {
+  return (
+    <Empty icon="link" title="Could not load this" action={{ label: 'Try again', busy: from.refreshing, onPress: from.refresh }}>
+      {from.error}
+    </Empty>
   );
 }
 
@@ -206,14 +330,22 @@ export function UiProvider({ children }: { children: ReactNode }) {
 const styles = StyleSheet.create({
   field: {
     backgroundColor: ANDROID ? theme.raised : theme.card, color: theme.text, borderRadius: 16,
-    paddingHorizontal: 16, paddingVertical: 14, fontSize: 16, minHeight: 56,
+    paddingHorizontal: 16, paddingVertical: 14, ...font('Regular'), fontSize: 16, minHeight: 56,
+  },
+  search: {
+    flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: ANDROID ? 56 : 46, borderRadius: 28,
+    paddingHorizontal: 18, backgroundColor: ANDROID ? theme.raised : theme.card,
   },
   // Expressive lists are separate segments, iOS lists are one surface.
+  // A little above the middle looks centered.
+  empty: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 32, paddingTop: 24, paddingBottom: 96 },
   card: ANDROID
-    ? { borderRadius: 24, gap: 2, overflow: 'hidden' }
+    ? { borderRadius: 28, gap: 3, overflow: 'hidden' }
     : { borderRadius: 26, overflow: 'hidden', backgroundColor: theme.recessed },
+  separator: { height: StyleSheet.hairlineWidth, backgroundColor: theme.borderStrong, marginLeft: 16, opacity: 0.6 },
   segment: ANDROID ? { backgroundColor: theme.recessed, borderRadius: 6 } : {},
   row: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, minHeight: 64 },
+  tag: { fontSize: 11, lineHeight: 16, paddingHorizontal: 6, borderRadius: 6, overflow: 'hidden', backgroundColor: theme.raised },
   toggle: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 8, minHeight: 64 },
   toast: {
     position: 'absolute', alignSelf: 'center', maxWidth: '90%', backgroundColor: theme.raised,

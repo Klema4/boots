@@ -21,11 +21,12 @@ export function Header({
         <IconButton
           icon="back"
           label="Back"
+          background={theme.card}
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
         />
       )}
       {left}
-      <View style={{ flex: 1, marginLeft: back ? 0 : 8 }}>
+      <View style={{ flex: 1, marginLeft: back ? 4 : 8 }}>
         <T bold numberOfLines={1} size={back ? 'heading' : 'title'}>{title}</T>
         {!!subtitle && <T size="tiny" color={theme.muted} numberOfLines={1}>{subtitle}</T>}
       </View>

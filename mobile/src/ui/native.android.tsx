@@ -1,8 +1,9 @@
 // Material 3 Expressive, drawn by Jetpack Compose. Every Host applies MaterialExpressiveTheme.
 import {
   AlertDialog, Button as ComposeButton, Column, ExtendedFloatingActionButton, FilledIconButton, FilledTonalButton,
+  FilterChip,
   Host, Icon as ComposeIcon, IconButton as ComposeIconButton, ListItem, LoadingIndicator, ModalBottomSheet, OutlinedButton, Row,
-  Spacer, Switch, Text, TextButton, type ModalBottomSheetRef,
+  SegmentedButton, Shape as ComposeShape, SingleChoiceSegmentedButtonRow, Spacer, Switch, Text, TextButton, type ModalBottomSheetRef,
 } from '@expo/ui/jetpack-compose';
 import {
   clickable, fillMaxWidth, height, padding, semantics, size as sized, verticalScroll, width,
@@ -33,9 +34,10 @@ import search from '@expo/material-symbols/search.xml';
 import link from '@expo/material-symbols/link.xml';
 import { useRef } from 'react';
 import { View } from 'react-native';
+import { font } from '../lib/fonts';
 import { inkOn, SEED, theme } from '../lib/theme';
 import type { IconName } from './glyphs';
-import type { ButtonProps, FabProps, IconButtonProps, SheetProps, SwitchProps } from './native.types';
+import type { ButtonProps, ChipProps, FabProps, IconButtonProps, SegmentsProps, SheetProps, SwitchProps } from './native.types';
 
 const XML: Record<IconName, number> = {
   back, next, down, plus, close, send, stop, check, chat, clock, plug, gear, history, image, camera, computer, brain, trash, copy, play, pause, keyboard, search, link,
@@ -65,7 +67,7 @@ export function Button({ label, onPress, color = theme.accent, kind = 'filled', 
           <>
             {icon && <Glyph name={icon} color={disabled ? undefined : ink} size={20} />}
             {icon && <Spacer modifiers={[width(8)]} />}
-            <Text maxLines={1} overflow="ellipsis" style={{ typography: wide ? 'titleMedium' : 'labelLarge' }}>{label}</Text>
+            <Text maxLines={1} overflow="ellipsis" style={{ typography: wide ? 'titleMedium' : 'labelLarge', ...font('SemiBold') }}>{label}</Text>
           </>
         )}
       </Shape>
@@ -73,7 +75,9 @@ export function Button({ label, onPress, color = theme.accent, kind = 'filled', 
   );
 }
 
-export function IconButton({ icon, label, onPress, color, size = 24, background, disabled }: IconButtonProps) {
+const squircle = ComposeShape.RoundedCorner({ cornerRadii: { topStart: 18, topEnd: 18, bottomStart: 18, bottomEnd: 18 } });
+
+export function IconButton({ icon, label, onPress, color, size = 24, background, disabled, main }: IconButtonProps) {
   const Shape = background ? FilledIconButton : ComposeIconButton;
   return (
     <Host {...scheme} matchContents>
@@ -81,7 +85,8 @@ export function IconButton({ icon, label, onPress, color, size = 24, background,
         onClick={onPress}
         enabled={!disabled}
         colors={{ containerColor: background, contentColor: color ?? theme.text }}
-        modifiers={[sized(48, 48), semantics({ contentDescription: label })]}
+        shape={main ? squircle : undefined}
+        modifiers={[sized(main ? 60 : 48, main ? 56 : 48), semantics({ contentDescription: label })]}
       >
         <Glyph name={icon} size={size} color={disabled ? undefined : (color ?? theme.text)} />
       </Shape>
@@ -95,9 +100,9 @@ export function Fab({ icon, label, onPress }: FabProps) {
     <View style={{ position: 'absolute', right: 16, bottom: 16 }}>
       <Host {...scheme} matchContents>
         {/* Compose hides the text of this button from screen readers, so the icon carries the label. */}
-        <ExtendedFloatingActionButton expanded onClick={onPress}>
-          <ExtendedFloatingActionButton.Icon><Glyph name={icon} label={label} /></ExtendedFloatingActionButton.Icon>
-          <ExtendedFloatingActionButton.Text><Text>{label}</Text></ExtendedFloatingActionButton.Text>
+        <ExtendedFloatingActionButton expanded onClick={onPress} containerColor={theme.accent} modifiers={[height(72)]}>
+          <ExtendedFloatingActionButton.Icon><Glyph name={icon} label={label} color={theme.onAccent} size={28} /></ExtendedFloatingActionButton.Icon>
+          <ExtendedFloatingActionButton.Text><Text color={theme.onAccent} style={{ ...font('SemiBold'), fontSize: 18 }}>{label}</Text></ExtendedFloatingActionButton.Text>
         </ExtendedFloatingActionButton>
       </Host>
     </View>
@@ -121,12 +126,46 @@ export function NativeSwitch({ label, value, onChange, color, disabled }: Switch
   );
 }
 
-export function Loader() {
+export function Chip({ label, selected, onPress }: ChipProps) {
+  return (
+    <Host {...scheme} matchContents>
+      <FilterChip selected={selected} onClick={onPress}>
+        <FilterChip.Label><Text style={font('SemiBold')}>{label}</Text></FilterChip.Label>
+        {selected ? <FilterChip.LeadingIcon><Glyph name="check" size={18} /></FilterChip.LeadingIcon> : null}
+      </FilterChip>
+    </Host>
+  );
+}
+
+export function Segments({ options, selected, onSelect, tones }: SegmentsProps) {
+  const colors = {
+    activeContainerColor: tones.mine, activeContentColor: tones.onMine, activeBorderColor: tones.mine,
+    inactiveContainerColor: '#00000000',
+  };
+  return (
+    <Host {...scheme} matchContents={{ vertical: true }} style={{ width: '100%' }}>
+      <SingleChoiceSegmentedButtonRow modifiers={[fillMaxWidth()]}>
+        {options.map((option, i) => (
+          <SegmentedButton key={option} selected={i === selected} onClick={() => onSelect(i)} colors={colors}>
+            <SegmentedButton.Label><Text style={font('SemiBold')}>{option}</Text></SegmentedButton.Label>
+          </SegmentedButton>
+        ))}
+      </SingleChoiceSegmentedButtonRow>
+    </Host>
+  );
+}
+
+export function Loader({ color = theme.accent }: { color?: string }) {
   return (
     <View accessibilityLabel="Loading" style={{ padding: 24, alignItems: 'center' }}>
-      <Host {...scheme} matchContents><LoadingIndicator color={theme.accent} modifiers={[sized(56, 56)]} /></Host>
+      <Working color={color} size={56} />
     </View>
   );
+}
+
+/** A shape that keeps changing while something is being prepared. */
+export function Working({ color, size }: { color: string; size: number }) {
+  return <Host {...scheme} matchContents><LoadingIndicator color={color} modifiers={[sized(size, size)]} /></Host>;
 }
 
 export function SheetHost({ open, onClose }: SheetProps) {
@@ -168,7 +207,7 @@ export function SheetHost({ open, onClose }: SheetProps) {
       <ModalBottomSheet ref={sheet} onDismissRequest={onClose}>
         <Column modifiers={[fillMaxWidth(), verticalScroll(), padding(8, 0, 8, 16)]}>
           {open.title && (
-            <Text style={{ typography: 'titleLarge' }} modifiers={[padding(16, 0, 16, 12)]}>{open.title}</Text>
+            <Text style={{ typography: 'headlineSmall', ...font('ExtraBold') }} modifiers={[padding(16, 0, 16, 12)]}>{open.title}</Text>
           )}
           {open.reactions && (
             <Row horizontalArrangement="spaceEvenly" modifiers={[fillMaxWidth(), padding(0, 0, 0, 8)]}>
@@ -192,7 +231,7 @@ export function SheetHost({ open, onClose }: SheetProps) {
                 colors={{ containerColor: '#00000000', contentColor: ink, leadingContentColor: ink }}
                 modifiers={[clickable(() => run(action.onPress))]}
               >
-                <ListItem.HeadlineContent><Text maxLines={2}>{action.label}</Text></ListItem.HeadlineContent>
+                <ListItem.HeadlineContent><Text maxLines={2} style={font('SemiBold')}>{action.label}</Text></ListItem.HeadlineContent>
                 {action.icon && <ListItem.LeadingContent><Glyph name={action.icon} color={ink} /></ListItem.LeadingContent>}
               </ListItem>
             );

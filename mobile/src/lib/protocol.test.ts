@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LineReader, applyEvent, blocks, pairingLink, serverUrl, spans, toLine } from './protocol.ts';
+import { activity, LineReader, applyEvent, blocks, pairingLink, serverUrl, spans, toLine } from './protocol.ts';
+import { shortTime } from './time.ts';
 import type { Message, StreamEvent } from './types.ts';
 
 test('events survive any split of the stream', () => {
@@ -76,4 +77,26 @@ test('pairing links', () => {
   });
   assert.equal(pairingLink('boots://pair?server=&code=A'), null);
   assert.equal(pairingLink('https://example.com/pair?server=a.cz&code=A'), null);
+});
+
+test('what the bot is doing', () => {
+  const tool = (type: string, summary: string) => ({ type, connector: 'Google Calendar', tool: 'list_events', summary, ok: true });
+  let line = toLine(empty);
+  assert.equal(activity(line, false), null);
+  assert.equal(activity(toLine({ ...empty, role: 'user' }), true), 'Thinking…');
+  assert.equal(activity(line, true), 'Thinking…');
+  line = applyEvent(line, tool('tool.started', 'Reading the calendar'));
+  assert.equal(activity(line, true), 'Reading the calendar');
+  assert.equal(activity(applyEvent(toLine(empty), tool('tool.started', '')), true), 'Google Calendar · list events');
+  line = applyEvent(applyEvent(line, tool('tool.completed', '3 events')), { type: 'text.delta', text: 'A' });
+  assert.equal(activity(line, true), 'Writing…');
+});
+
+test('short times', () => {
+  const now = new Date(2026, 11, 25, 0, 30);
+  const at = (...date: [number, number, number, number]) => shortTime(new Date(...date).getTime() / 1000, now);
+  assert.match(at(2026, 11, 25, 0), /12:00|0:00/);
+  assert.equal(at(2026, 11, 24, 23), 'Yesterday');
+  assert.equal(at(2026, 11, 19, 23), 'Saturday');
+  assert.match(at(2026, 11, 18, 23), /18/);
 });

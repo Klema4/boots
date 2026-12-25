@@ -1,11 +1,16 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { serviceId } from '../../../lib/connectors';
 import { useApi, useResource } from '../../../lib/session';
-import { botColor, theme } from '../../../lib/theme';
+import { botColor, inkOn, theme, tones } from '../../../lib/theme';
 import type { Bot } from '../../../lib/types';
 import { Avatar, COLORS, FACES, SHAPES, parseShape, shapeSlug, type Face } from '../../../ui/Avatar';
-import { Button, Card, Field, IconButton, Loading, Row, Screen, T, Toggle, useUi } from '../../../ui/kit';
+import { Cookie } from '../../../ui/Cookie';
+import { Icon } from '../../../ui/icons';
+import { Logo } from '../../../ui/Logo';
+import { FLOATING_BARS } from '../../../ui/native';
+import { Button, Card, CardBody, Field, IconButton, Loading, Row, Screen, Segments, T, Toggle, useUi } from '../../../ui/kit';
 
 type Draft = { name: string; instructions: string; model: string; color: string; shape: string; face: Face };
 
@@ -66,37 +71,14 @@ export default function EditBot() {
       footer={
         <Button
           label={isNew ? 'Create bot' : 'Save'}
-          color={draft.color}
+          color={tones(draft.color).mine}
           busy={busy}
           disabled={!draft.name.trim()}
           onPress={save}
         />
       }
     >
-      <View style={{ alignItems: 'center', paddingVertical: 14 }}>
-        <Avatar shape={slug} color={draft.color} size={128} alive />
-      </View>
-      <Picker label="Shape" selected={SHAPES.indexOf(draft.shape)}>
-        {SHAPES.map((shape) => (
-          <Choice key={shape} label={shape.replace('_', ' ')} selected={shape === draft.shape} onPress={() => set({ shape })}>
-            <Avatar shape={shapeSlug(shape, draft.face)} color={draft.color} size={44} />
-          </Choice>
-        ))}
-      </Picker>
-      <Picker label="Face" selected={FACES.indexOf(draft.face)}>
-        {FACES.map((face) => (
-          <Choice key={face} label={face} selected={face === draft.face} onPress={() => set({ face })}>
-            <Avatar shape={shapeSlug(draft.shape, face)} color={draft.color} size={44} />
-          </Choice>
-        ))}
-      </Picker>
-      <Picker label="Color" selected={COLORS.findIndex((c) => c.hex === draft.color.toLowerCase())}>
-        {COLORS.map(({ name, hex }) => (
-          <Choice key={hex} label={name} selected={hex === draft.color.toLowerCase()} onPress={() => set({ color: hex })}>
-            <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: hex }} />
-          </Choice>
-        ))}
-      </Picker>
+      <Look draft={draft} onChange={set} />
       <Field label="Name" value={draft.name} onChangeText={(name) => set({ name })} maxLength={128} placeholder="Petra" />
       <Field
         label="Instructions"
@@ -121,9 +103,10 @@ export default function EditBot() {
                 {connectors.data.map((c) => (
                   <Toggle
                     key={c.id}
+                    left={<Logo id={serviceId(c)} name={c.label} size={36} off={!c.enabled} />}
                     label={c.label}
                     hint={c.account_label ?? undefined}
-                    color={draft.color}
+                    color={tones(draft.color).mine}
                     value={c.enabled && c.enabled_for_bot !== false}
                     disabled={!c.enabled}
                     onChange={(enabled) => ui.attempt(async () => {
@@ -143,7 +126,7 @@ export default function EditBot() {
                   <Toggle
                     key={m.id}
                     label={`${m.avatar}  ${m.name}`}
-                    color={draft.color}
+                    color={tones(draft.color).mine}
                     value={m.shares.includes(id)}
                     onChange={(on) => ui.attempt(async () => {
                       await api.setAccess(id, m.id, on);
@@ -169,32 +152,58 @@ export default function EditBot() {
   );
 }
 
-function Picker({ label, selected, children }: { label: string; selected: number; children: React.ReactNode }) {
-  const list = useRef<ComponentRef<typeof ScrollView>>(null);
-  const start = useRef(selected);
+/** The bot on a stage of its color, and everything it can look like. */
+function Look({ draft, onChange }: { draft: Draft; onChange: (change: Partial<Draft>) => void }) {
+  const [tab, setTab] = useState(0);
+  const t = tones(draft.color);
+  const bot = <Avatar shape={shapeSlug(draft.shape, draft.face)} color={draft.color} size={118} alive />;
+  const behind = FLOATING_BARS ? t.deep : t.top;
+  const face = (shape: string, face: Face) => <Avatar shape={shapeSlug(shape, face)} color={draft.color} size={37} />;
   return (
-    <View style={{ gap: 6 }}>
-      <T size="small" color={theme.secondary}>{label}</T>
-      <ScrollView
-        ref={list}
-        // Shows the current choice, with two others before it. Choices are 60 wide.
-        onLayout={() => list.current?.scrollTo({ x: Math.max(0, (start.current - 2) * 60), animated: false })}
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={{ marginHorizontal: -16 }}
-        contentContainerStyle={{ paddingHorizontal: 12, gap: 4 }}
-      >
-        {children}
-      </ScrollView>
-    </View>
+    <>
+      {FLOATING_BARS ? (
+        <View style={{ alignItems: 'center', paddingVertical: 8 }}>{bot}</View>
+      ) : (
+        <View style={[styles.stage, { backgroundColor: t.top }]}><Cookie color={t.deep} size={196}>{bot}</Cookie></View>
+      )}
+      <Card>
+        <CardBody>
+          <Segments options={['Shape', 'Face', 'Color']} selected={tab} onSelect={setTab} tones={t} />
+          <View accessibilityRole="radiogroup" style={styles.grid}>
+            {tab === 0 && SHAPES.map((shape) => (
+              <Choice key={shape} label={shape.replace('_', ' ')} color={behind} selected={shape === draft.shape} onPress={() => onChange({ shape })}>
+                {face(shape, draft.face)}
+              </Choice>
+            ))}
+            {tab === 1 && FACES.map((option) => (
+              <Choice key={option} label={option} color={behind} selected={option === draft.face} onPress={() => onChange({ face: option })}>
+                {face(draft.shape, option)}
+              </Choice>
+            ))}
+            {tab === 2 && COLORS.map(({ name, hex }) => {
+              const selected = hex === draft.color.toLowerCase();
+              return (
+                <Choice key={hex} label={name} selected={selected} onPress={() => onChange({ color: hex })}>
+                  <View style={[styles.swatch, { backgroundColor: hex }, selected && !FLOATING_BARS && { borderRadius: 12 }]}>
+                    {selected && <Icon name="check" size={22} color={inkOn(hex)} />}
+                  </View>
+                </Choice>
+              );
+            })}
+          </View>
+        </CardBody>
+      </Card>
+    </>
   );
 }
 
 function Choice({
-  label, selected, onPress, children,
+  label, selected, color, onPress, children,
 }: {
   label: string;
   selected: boolean;
+  /** Behind the selected one. */
+  color?: string;
   onPress: () => void;
   children: React.ReactNode;
 }) {
@@ -204,7 +213,7 @@ function Choice({
       accessibilityLabel={label}
       accessibilityState={{ selected }}
       onPress={onPress}
-      style={[styles.choice, selected && { borderColor: theme.text }]}
+      style={[styles.choice, selected && { backgroundColor: color }]}
     >
       {children}
     </Pressable>
@@ -260,8 +269,9 @@ function ModelField({ value, onChange }: { value: string; onChange: (value: stri
 }
 
 const styles = StyleSheet.create({
-  choice: {
-    width: 56, height: 56, borderRadius: 28, borderWidth: 2, borderColor: 'transparent',
-    alignItems: 'center', justifyContent: 'center',
-  },
+  stage: { borderRadius: 32, alignItems: 'center', paddingVertical: 20 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap' },
+  // Seven in a row. A full seventh would not fit after rounding.
+  choice: { width: '14.28%', height: 50, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  swatch: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
 });

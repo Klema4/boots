@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { RefreshControl } from 'react-native';
 import { useApi, useResource } from '../../../lib/session';
 import { theme } from '../../../lib/theme';
-import { Button, Card, Field, IconButton, Loading, Notice, Row, Screen, useUi } from '../../../ui/kit';
+import { Button, Card, Empty, Failed, Field, IconButton, Loading, Row, Screen, useUi } from '../../../ui/kit';
 
 export default function Memories() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -60,8 +60,8 @@ export default function Memories() {
             />
           ))}
         </Card>
-      ) : memories.error ? <Notice error>{memories.error}</Notice>
-        : memories.data ? <Notice>Nothing yet. The bot also saves facts from your chats.</Notice>
+      ) : memories.error ? <Failed from={memories} />
+        : memories.data ? <Empty icon="brain" title="Nothing yet">The bot also saves facts from your chats.</Empty>
         : <Loading />}
     </Screen>
   );

@@ -1,7 +1,8 @@
-import { palette, SEED } from './palette';
+import { inkOn, isDark, type Tones } from './color';
+import { makeTones, palette, SEED } from './palette';
 import type { Bot } from './types';
 
-export { SEED };
+export { inkOn, SEED, type Tones };
 
 export const theme = { ...palette, green: '#34d399', blue: '#6eafff' };
 
@@ -13,20 +14,14 @@ export function botColor(bot: Pick<Bot, 'accent_color'> | undefined, index = 0) 
   return own && /^#[0-9a-f]{6}$/i.test(own) ? own : PALETTE[Math.max(index, 0) % PALETTE.length];
 }
 
-function luminance(hex: string) {
-  const [r, g, b] = [1, 3, 5].map((i) => {
-    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
+const made = new Map<string, Tones>();
 
-/** Readable text on a colored surface. */
-export function inkOn(hex: string) {
-  return luminance(hex) > 0.3 ? '#111111' : '#fafafa';
+/** The palette of one bot. The result is kept, so it can be compared by reference. */
+export function tones(color: string): Tones {
+  let found = made.get(color);
+  if (!found) made.set(color, (found = makeTones(color)));
+  return found;
 }
 
 /** The bot's color when used for text and icons on the dark background. */
-export function tint(hex: string) {
-  return luminance(hex) < 0.1 ? theme.secondary : hex;
-}
+export const tint = (hex: string) => (isDark(hex) ? theme.secondary : hex);

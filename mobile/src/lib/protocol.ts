@@ -178,3 +178,12 @@ export function pairingLink(link: string): { server: string; code: string } | nu
   const code = query.get('code')?.trim();
   return server && code ? { server, code } : null;
 }
+
+/** What the bot is doing right now, in a few words. */
+export function activity(last: Line | undefined, replying: boolean): string | null {
+  if (!replying) return null;
+  if (last?.role !== 'assistant') return 'Thinking…';
+  const running = last.tools.findLast((t) => !t.done);
+  if (running) return running.summary || [running.connector, running.tool.replace(/_/g, ' ')].filter(Boolean).join(' · ');
+  return last.content ? 'Writing…' : 'Thinking…';
+}

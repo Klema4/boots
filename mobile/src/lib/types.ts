@@ -6,6 +6,7 @@ export type Bot = {
   shared: boolean;
   is_global: boolean;
   last_reply_preview?: string | null;
+  last_reply_at?: number | null;
   chat_model?: string | null;
   accent_color?: string | null;
   avatar_shape?: string | null;
@@ -130,6 +131,8 @@ export type CatalogEntry = {
   secondary_secret_placeholder?: string | null;
   setup_hint: string;
   capabilities?: string[];
+  write_capabilities?: string[];
+  allow_multiple?: boolean;
   tags?: string[];
   docs_url?: string | null;
 };

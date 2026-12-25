@@ -1,18 +1,33 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
+import { View } from 'react-native';
+import { serviceId, services, status } from '../../lib/connectors';
 import { useApi, useResource } from '../../lib/session';
-import { Button, Card, Loading, Notice, Row, Screen, Toggle, useUi } from '../../ui/kit';
+import { theme } from '../../lib/theme';
+import { Abilities, ServiceHero } from '../../ui/ServiceHero';
+import { Button, Card, CardBody, Loading, Notice, Row, Screen, T, Toggle, useUi } from '../../ui/kit';
+
+const TONES = { ok: theme.green, off: theme.muted, error: theme.red };
 
 export default function ConnectorDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const api = useApi();
   const ui = useUi();
+  const catalog = useResource('catalog', api.catalog);
   const connectors = useResource('connectors', () => api.connectors());
   const [testing, setTesting] = useState(false);
   const c = connectors.data?.find((x) => x.id === id);
   if (!c) {
-    return <Screen title="Connector">{connectors.data ? <Notice>This connector was removed.</Notice> : <Loading />}</Screen>;
+    return (
+      <Screen title="Connector">
+        {connectors.error ? <Notice error>{connectors.error}</Notice>
+          : connectors.data ? <Notice>This connector was removed.</Notice> : <Loading />}
+      </Screen>
+    );
   }
+  const service = services(catalog.data).find((s) => s.id === serviceId(c));
+  const name = c.label.replace(/ MCP$/, '');
+  const { label, tone } = status(c);
   const change = (body: { enabled?: boolean; allow_write?: boolean }) =>
     ui.attempt(async () => {
       await api.updateConnector(id, body);
@@ -25,7 +40,18 @@ export default function ConnectorDetail() {
     setTesting(false);
   };
   return (
-    <Screen title={c.label} subtitle={c.account_label ?? c.category}>
+    <Screen title="">
+      <ServiceHero id={serviceId(c)} name={name} color={service?.color} off={tone === 'off'}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: TONES[tone] }} />
+          <T size="small" color={theme.secondary} style={{ flexShrink: 1 }}>
+            {[label, c.account_label].filter(Boolean).join(' · ')}
+          </T>
+        </View>
+      </ServiceHero>
+      {!!c.last_error && (
+        <Card><CardBody><T size="small" color={theme.red} selectable>{c.last_error}</T></CardBody></Card>
+      )}
       <Card>
         <Toggle label="Available to bots" value={c.enabled} onChange={(enabled) => change({ enabled })} />
         {c.supports_write && (
@@ -36,14 +62,18 @@ export default function ConnectorDetail() {
             onChange={(allow_write) => change({ allow_write })}
           />
         )}
-        {!!c.tools_count && <Row title="Tools" subtitle={String(c.tools_count)} />}
+        {!!c.tools_count && <Row title="Tools" right={<T color={theme.secondary}>{String(c.tools_count)}</T>} />}
       </Card>
-      {!!c.last_error && <Notice error>{c.last_error}</Notice>}
+      <Abilities
+        read={service?.app?.capabilities}
+        write={c.supports_write ? service?.app?.write_capabilities : []}
+        allowed={c.allow_write}
+      />
       <Button label="Test the connection" kind="plain" busy={testing} onPress={test} />
       <Button
         label="Remove connector"
         kind="danger"
-        onPress={() => ui.confirm(`Remove ${c.label}? The saved access is deleted from the server.`, 'Remove', () =>
+        onPress={() => ui.confirm(`Remove ${name}? The saved access is deleted from the server.`, 'Remove', () =>
           ui.attempt(async () => {
             await api.deleteConnector(id);
             router.back();

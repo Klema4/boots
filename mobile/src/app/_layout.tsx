@@ -1,10 +1,12 @@
 import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
+import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { FONTS } from '../lib/fonts';
 import { SessionProvider, useSession } from '../lib/session';
 import { theme } from '../lib/theme';
 import { UiProvider } from '../ui/kit';
@@ -35,10 +37,12 @@ export default function Layout() {
 
 function Screens() {
   const { ready, api } = useSession();
+  const [loaded, failed] = useFonts(FONTS);
+  const start = ready && (loaded || !!failed);
   useEffect(() => {
-    if (ready) SplashScreen.hideAsync();
-  }, [ready]);
-  if (!ready) return null;
+    if (start) SplashScreen.hideAsync();
+  }, [start]);
+  if (!start) return null;
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
       <Stack.Protected guard={!!api}>
@@ -48,6 +52,7 @@ function Screens() {
         <Stack.Screen name="bot/[id]/memories" />
         <Stack.Screen name="bot/[id]/computer" />
         <Stack.Screen name="connectors/add" />
+        <Stack.Screen name="connectors/connect" />
         <Stack.Screen name="connectors/[id]" />
       </Stack.Protected>
       <Stack.Screen name="pair" />

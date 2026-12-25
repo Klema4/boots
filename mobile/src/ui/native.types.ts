@@ -1,3 +1,4 @@
+import type { Tones } from '../lib/theme';
 import type { IconName } from './glyphs';
 
 export type ButtonProps = {
@@ -19,10 +20,17 @@ export type IconButtonProps = {
   color?: string;
   size?: number;
   background?: string;
+  /** The most important button of a bar. */
+  main?: boolean;
   disabled?: boolean;
 };
 
 export type FabProps = { icon: IconName; label: string; onPress: () => void };
+
+/** One of a few choices, side by side. */
+export type SegmentsProps = { options: string[]; selected: number; onSelect: (index: number) => void; tones: Tones };
+
+export type ChipProps = { label: string; selected: boolean; onPress: () => void };
 
 export type SwitchProps = {
   label: string;

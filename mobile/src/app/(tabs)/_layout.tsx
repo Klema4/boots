@@ -5,7 +5,7 @@ import { theme } from '../../lib/theme';
 import { GLYPHS, type IconName } from '../../ui/glyphs';
 
 const TABS: [string, string, IconName][] = [
-  ['index', 'Bots', 'chat'],
+  ['(bots)', 'Bots', 'chat'],
   ['routines', 'Routines', 'clock'],
   ['connectors', 'Connectors', 'plug'],
   ['settings', 'Settings', 'gear'],
