@@ -1,0 +1,42 @@
+import { router } from 'expo-router';
+import { StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { theme } from '../lib/theme';
+import type { HeaderProps } from './Header.types';
+import { IconButton } from './native';
+import { T } from './text';
+
+export type { HeaderProps };
+
+/** The header is above the content here, not over it as on iOS. */
+export const useHeaderInset = () => 0;
+
+export function Header({
+  title, subtitle, left, right, back = true,
+}: HeaderProps) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
+      {back && (
+        <IconButton
+          icon="back"
+          label="Back"
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+        />
+      )}
+      {left}
+      <View style={{ flex: 1, marginLeft: back ? 0 : 8 }}>
+        <T bold numberOfLines={1} size={back ? 'heading' : 'title'}>{title}</T>
+        {!!subtitle && <T size="tiny" color={theme.muted} numberOfLines={1}>{subtitle}</T>}
+      </View>
+      {right}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8, paddingBottom: 8,
+    minHeight: 64, backgroundColor: theme.bg,
+  },
+});

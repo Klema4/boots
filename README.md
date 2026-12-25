@@ -18,6 +18,22 @@ In **Settings → Computers**, admins can connect a **Linux server** over SSH or
 
 The optional [runner protocol and admin limits](server/runner-protocol.md) let a private chat queue a task for a local computer or a remote sandbox, check its result and request cancellation. This requires a separate runner. The server keeps this tool disabled until configured. See the [Worker v2 setup guide in Czech](vm-runner/worker/SETUP.md) for Docker and QEMU/KVM prerequisites.
 
+## Connectors
+
+**Connectors** offers over 350 entries: about 220 built-in connectors (most are in `server/src/connectors/rest/catalog/*.toml`, one table per app) and 142 remote MCP servers (`server/src/connectors/mcp/directory.rs`). Many MCP servers support **Sign in** without copying a token. If the server runs on another machine without `BOOTS_PUBLIC_URL`, the browser ends on an address that does not open. Copy that address back into Boots to finish.
+
+New connectors are read-only until you allow changes.
+
+## Phone app
+
+[`mobile/`](mobile/README.md) is an Android and iPhone app (Expo, React Native) for chats, routines, connectors, memories and bot computers. In the desktop app, open **Settings → Account → Connect a phone** and scan the QR code.
+
+The phone must be able to reach the server. By default it listens on this computer only. For your home network, start it with `BOOTS_LISTEN=0.0.0.0:8080`. Traffic is then unencrypted, so use it only on a network you trust. Elsewhere use an `https://` address.
+
+## Bot avatars
+
+Shapes, colors and faces are in [`assets/avatars.json`](assets/avatars.json), shared by both apps. A bot stores a shape with an optional face, for example `cat` or `cat:glasses`.
+
 ## Requirements
 
 - **Rust** stable **≥ 1.100.0** (GPUI 0.3 macros use stabilized `str::trim_prefix`; `rust-toolchain.toml` enforces this via rustup)
@@ -193,6 +209,8 @@ Linux CI can build `boots-server` only. **`boots-gpui` needs a macOS host with X
 ```text
 server/           # boots-server (axum + SQLite)
 companion/        # GPUI workspace (boots-gpui, boots-client, …)
+mobile/           # Android and iPhone app (Expo)
+assets/           # avatars shared by both apps
 deploy/           # Docker, Caddy, systemd example
 scripts/          # install.sh
 vm-runner/        # placeholder
