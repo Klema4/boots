@@ -17,7 +17,8 @@ export default function Home() {
           <Header />
           <section className="hero">
             <Sky />
-            <h1>Your own <span>AI crew.</span></h1>
+            <h1><span className="headline-line"><span>Your</span>{" "}<span>own</span></span>{" "}
+              <span className="headline-line"><span>AI</span>{" "}<span>crew.</span></span></h1>
             <p>Build AI bots with their own memory, tools, and routines.{" "}<br />
               Run them on your server. Chat from any device.</p>
             <div className="hero-actions">

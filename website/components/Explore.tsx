@@ -10,9 +10,13 @@ const lineup = [
 export function StudioIntro() {
   return (
     <section className="studio-intro">
-      <div className="lineup" aria-hidden="true">
+      <div className="lineup">
         {lineup.map(([shape, color, expression]) =>
-          <Avatar key={shape} shape={shape} color={color} expression={expression} />
+          <button key={shape} type="button" data-member={shape} aria-label={`Animate the ${shape}`} disabled>
+            <span className="chorus">
+              <span className="performer"><Avatar shape={shape} color={color} expression={expression} /></span>
+            </span>
+          </button>
         )}
       </div>
       <h2>Make one of your own.</h2>

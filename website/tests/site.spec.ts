@@ -1,6 +1,55 @@
 import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
+test("the crew tracks every scroll step at simulated 120 Hz", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // Give callbacks on the same display frame the same timestamp. This guards
+  // against JS frame caps independently of the test machine's display rate.
+  await page.addInitScript(() => {
+    const raf = window.requestAnimationFrame.bind(window);
+    let previous = -1, now = 0;
+    window.requestAnimationFrame = fn => raf(stamp => {
+      if (stamp !== previous) {
+        previous = stamp;
+        now += 1000 / 120;
+      }
+      fn(now);
+    });
+  });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveClass(/live/);
+  const positions = await page.locator(".portrait").first().evaluate(async portrait => {
+    const samples = new Set<string>();
+    for (let step = 1; step <= 24; step++) {
+      scrollTo({ top: step * 5, behavior: "instant" });
+      await new Promise(requestAnimationFrame);
+      samples.add(portrait.style.transform);
+    }
+    return samples.size;
+  });
+  expect(positions).toBe(24);
+});
+
+test("touching the lineup triggers a blink, a trick and a wave that respect reduced motion", async ({ browser, baseURL }) => {
+  const page = await browser.newPage({ baseURL, hasTouch: true, reducedMotion: "no-preference", viewport: { width: 390, height: 844 } });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveClass(/live/);
+  const bunny = page.locator('[data-member="bunny"]');
+  await bunny.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await expect(bunny).toHaveCSS("opacity", "1");
+  const eyeHeight = () => bunny.locator(".eyes").evaluate(el => new DOMMatrixReadOnly(getComputedStyle(el).transform).d);
+  await bunny.tap();
+  await expect(bunny.locator(".performer")).not.toHaveCSS("transform", "none");
+  await expect.poll(eyeHeight, { intervals: [16, 32, 48] }).toBeLessThan(.95);
+  await expect(page.locator('[data-member="heart"] .chorus')).not.toHaveCSS("transform", "none");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(bunny.locator(".performer")).toHaveCSS("transform", "none");
+  await expect(page.locator('[data-member="heart"] .chorus')).toHaveCSS("transform", "none");
+  await expect.poll(eyeHeight).toBe(1);
+  await page.close();
+});
+
 test("the 3D crew switches to static avatars on request", async ({page}) => {
   await page.emulateMedia({reducedMotion: "no-preference"});
   await page.goto("/");
@@ -13,6 +62,28 @@ test("the 3D crew switches to static avatars on request", async ({page}) => {
   await page.emulateMedia({reducedMotion: "reduce"});
   await expect(page.locator(".crew-scene")).toHaveCount(0);
   await expect(page.locator(".nova .guide")).toHaveCSS("background-image", /cat.webp/);
+});
+
+test("a pulled guide springs home and can also be activated by keyboard", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const guide = page.getByRole("button", { name: "Animate Nova" });
+  await expect(guide).toBeEnabled();
+  await guide.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  const { x, y, width, height } = (await guide.boundingBox())!;
+  const portrait = page.locator(".portrait").nth(1);
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width * 1.2, y);
+  await expect(portrait).not.toHaveCSS("translate", "none");
+  await page.mouse.up();
+  await expect(portrait).toHaveCSS("translate", "none");
+  const heart = portrait.locator("path").first();
+  await expect(heart).toHaveAttribute("stroke-dashoffset", "-1");
+  await guide.press("Enter");
+  await expect(heart).not.toHaveAttribute("stroke-dashoffset", "-1");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(guide).toBeDisabled();
 });
 
 test("sample chats, memory, routines and search work locally", async ({ page }) => {

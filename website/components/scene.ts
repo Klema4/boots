@@ -2,6 +2,7 @@ import * as T from "three";
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { shapes } from "./Avatar";
+import { attachPull, portraitWidth, reaction, type Shape } from "./reactions";
 
 const styles = {
   hexagon: { tint: 0xff8a08, roll: .25, yaw: .34, pitch: .12 },
@@ -10,7 +11,6 @@ const styles = {
   ghost: { tint: 0xff6079, roll: .27, yaw: -.28, pitch: -.24 },
 };
 
-type Shape = keyof typeof styles;
 
 // Inflate the same cubic outlines as the desktop and phone apps. Rings round off
 // towards the face, so even the pointed ears have a smooth, domed front.
@@ -21,7 +21,7 @@ function bodyGeometry(shape: Shape) {
   path.moveTo(last[4], last[5]);
   for (const [a, b, c, d, x, y] of curves) path.bezierCurveTo(a, b, c, d, x, y);
 
-  const segments = 120, rings = 48;
+  const segments = 108, rings = 40;
   const outline = path.getSpacedPoints(segments).slice(0, segments);
   const positions: number[] = [];
   const indices: number[] = [];
@@ -66,7 +66,8 @@ const vertexShader = `
 const fragmentShader = `
   varying vec3 vNormal, vPoint;
   uniform vec3 tint;
-  uniform float faceY, blink;
+  uniform float faceY;
+  uniform vec2 blink;
   uniform bool eye;
   void main() {
     vec3 n = normalize(vNormal);
@@ -87,7 +88,7 @@ const fragmentShader = `
       color += vec3(.32,.33,.31) * pow(softbox, 11.) + .25 * pow(softbox, 55.);
       color += vec3(.29,.32,.5) * pow(back, 6.) + vec3(.29,.35,.42) * rim;
       vec2 p = abs(vPoint.xy - vec2(.6, faceY - .86));
-      float dist = length(vec2(p.x - 6.35, max(0., p.y - 3.8 * blink)));
+      float dist = length(vec2(p.x - 6.35, max(0., p.y - 3.8 * (vPoint.x < 0. ? blink.x : blink.y))));
       color *= 1. - .47 * (1. - smoothstep(2., 6., dist)) * step(0., vPoint.z);
       color += .023 * noise * (.3 + color);
     }
@@ -95,93 +96,158 @@ const fragmentShader = `
     #include <colorspace_fragment>
   }`;
 
-function makeBot(slot: HTMLElement) {
+function makeBot(slot: HTMLElement, layer: HTMLElement, signal: AbortSignal) {
   const shape = slot.dataset.shape as Shape;
-  const style = styles[shape];
-  const faceY = 32 - shapes.find(s => s.slug === shape)!.face[1];
-  const blink = { value: 1 };
-  const makeMaterial = (eye: boolean) => new T.ShaderMaterial({
-    vertexShader, fragmentShader,
-    uniforms: { tint: {value: new T.Color(style.tint)}, eye: {value: eye}, faceY: {value: faceY}, blink },
-  });
-  const body = new T.Mesh(bodyGeometry(shape), makeMaterial(false));
-  const eyes = new T.Group();
-  const lens = new T.CapsuleGeometry(3.35, 7.6, 8, 24);
-  const glass = makeMaterial(true);
-  for (const sign of [-1, 1]) {
-    const eye = new T.Mesh(lens, glass);
-    eye.position.set(sign * 6.35, 0, 17.45);
-    eye.rotation.y = sign * .12;
-    eye.scale.z = .6;
-    eyes.add(eye);
-  }
-  eyes.position.y = faceY;
-  body.add(eyes);
-  const guide = document.querySelector<HTMLElement>(`[data-guide="${shape}"]`)!;
-  return { slot, link: slot.querySelector("a")!, guide, body, eyes, blink, style, gaze: new T.Vector2(),
-    enter: 0, greet: 0, from: new T.Vector3(), to: new T.Vector3() };
-}
-
-// The coordinates stay in document space until the last step. A single WebGL
-// canvas can then follow all four paths without moving layout or intercepting taps.
-function anchor(node: HTMLElement, out: T.Vector3) {
-  const box = node.getBoundingClientRect();
-  out.set(box.left + box.width / 2, box.top + box.height / 2 + scrollY, box.width);
-}
-
-const { smoothstep, lerp } = T.MathUtils;
-type Bot = ReturnType<typeof makeBot>;
-
-function flight(bot: Bot, index: number, gutter: number, width: number, height: number) {
-  const { from, to } = bot;
-  const side = from.x < width / 2 ? 1 : -1;
-  const arrival = smoothstep(to.y - scrollY, Math.min(800, height * .77), Math.min(1150, height + to.z * .5));
-  const leaving = smoothstep(scrollY, 0, from.y * .91);
-  const dock = side === 1 ? gutter / 2 : width - gutter / 2;
-  const lane = index < 2 ? .29 : .65;
-  const midY = Math.min(height, 960) * lane;
-  const midSize = Math.min(115, gutter * .82, height * .18);
-
-  // The crew slips past the app in its margins. On narrow screens they
-  // reappear in the illustration reserved for them, away from the copy.
-  let x = from.x, y = from.y - scrollY, size = from.z, roll = 0;
-  if (width > 980) {
-    const exit = smoothstep(scrollY, from.y * .84, 880 - index * 45);
-    const edgeX = dock - side * exit * (gutter + 40);
-    // Clear the app corners before descending alongside the chat controls.
-    x = lerp(from.x, edgeX, smoothstep(scrollY, 0, Math.min(160, from.y * .72)));
-    y = lerp(y, midY, leaving * leaving);
-    size = lerp(size, midSize, leaving);
-    roll = Math.sin(leaving * Math.PI) * .28 * side;
-  }
-  if (arrival < 1) {
-    const fromEdge = to.x > width / 2 ? width + 90 : -90;
-    const distance = width > 980 ? fromEdge - to.x : 20 * side;
-    x = to.x + distance * arrival;
-    y = to.y - scrollY - Math.sin(Math.PI * arrival) * Math.min(54, to.z * .18);
-    size = to.z * (1 - .5 * arrival);
-    roll = Math.sin(Math.PI * arrival) * side * .4;
-  }
-  return { x, y, size, roll };
-}
-
-export function animate(host: HTMLDivElement) {
+  const guide = document.querySelector<HTMLButtonElement>(`[data-guide="${shape}"]`)!;
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("webgl2", { alpha: true, antialias: true });
   if (!context) return;
-  const renderer = new T.WebGLRenderer({ canvas, context, alpha: true, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.65));
-  canvas.className = "crew-scene";
-  canvas.setAttribute("aria-hidden", "true");
-  document.body.append(canvas);
+  const renderer = new T.WebGLRenderer({ canvas, context });
   const scene = new T.Scene();
-  const camera = new T.OrthographicCamera(0, 1, 1, 0, .1, 2000);
-  camera.position.z = 1000;
-  const bots = Array.from(host.querySelectorAll<HTMLElement>("[data-shape]"), makeBot);
-  const app = document.querySelector<HTMLElement>(".window")!;
+  const surface = document.createElement("div");
+  surface.className = "portrait";
+  surface.style.width = portraitWidth + "px";
+  surface.append(canvas);
+  layer.append(surface);
+  const style = styles[shape];
+  const faceY = 32 - shapes.find(s => s.slug === shape)!.face[1];
+  const blink = new T.Vector2(1, 1);
+  const makeMaterial = (eye: boolean) => new T.ShaderMaterial({
+    vertexShader, fragmentShader,
+    uniforms: { tint: {value: new T.Color(style.tint)}, eye: {value: eye}, faceY: {value: faceY}, blink: {value: blink} },
+  });
+  const body = new T.Mesh(bodyGeometry(shape), makeMaterial(false));
+  const lens = new T.CapsuleGeometry(3.35, 7.6, 6, 20);
+  const glass = makeMaterial(true);
+  const eyes = [-1, 1].map(sign => {
+    const eye = new T.Mesh(lens, glass);
+    eye.position.set(sign * 6.35, faceY, 17.45);
+    eye.rotation.y = sign * .12;
+    eye.scale.z = .6;
+    body.add(eye);
+    return eye;
+  });
+  scene.add(body);
+  const gesture = reaction(surface, shape, "#" + style.tint.toString(16));
+  const dispose = () => {
+    gesture.dispose();
+    surface.remove();
+    body.geometry.dispose();
+    body.material.dispose();
+    lens.dispose();
+    glass.dispose();
+    renderer.dispose();
+    renderer.forceContextLoss();
+  };
+  return { slot, shape, link: slot.querySelector("a")!, guide, surface, renderer, scene, dispose,
+    body, eyes, blink, style, pose: gesture.pose, play: gesture.play, pull: attachPull(guide, signal),
+    gaze: new T.Vector2(), enter: 0, arriving: false,
+    from: new T.Vector3(), to: new T.Vector3() };
+}
+
+const { smoothstep, lerp } = T.MathUtils;
+type Bot = NonNullable<ReturnType<typeof makeBot>>;
+
+function anchor(node: HTMLElement, out: T.Vector3, scroll: number) {
+  const box = node.getBoundingClientRect();
+  out.set(box.left + box.width / 2, box.top + box.height / 2 + scroll, box.width);
+}
+
+// Keep the canvas in the document with the content it belongs to. Once landed,
+// the compositor scrolls both together, even between two WebGL frames.
+function flight(bot: Bot, scroll: number, gutter: number, width: number, height: number) {
+  const { from, to, shape } = bot;
+  const desktop = width > 980;
+  const side = from.x < width / 2 ? 1 : -1;
+  const lane = side === 1 ? gutter / 2 : width - gutter / 2;
+  const low = shape === "flower" || shape === "ghost";
+  const laneY = Math.min(height, 960) * (low ? .62 : .22);
+  const laneSize = Math.min(115, gutter * .8, height * .18);
+  const leaving = smoothstep(scroll, 0, from.y * .89);
+  const arc = Math.sin(leaving * Math.PI);
+  const exitStart = shape === "ghost" ? 280 : shape === "hexagon" ? 395 : 500;
+  const exit = smoothstep(scroll, exitStart, exitStart + 290);
+  const dock = lane - side * exit * (gutter + 75);
+  const across = smoothstep(scroll, 0, Math.min(190, from.y * .68));
+  let x = from.x, y = from.y, size = from.z, roll = 0, yaw = 0, squash = 0;
+  if (desktop) {
+    x = lerp(from.x, dock, across);
+    y = lerp(from.y, scroll + laneY, low ? leaving : leaving * leaving) - arc * (low ? 8 : 42);
+    size = lerp(from.z, laneSize, leaving);
+    roll = side * (arc * .64 - exit * .9);
+    yaw = side * (leaving * .47 - arc * .74);
+    if (shape === "cat") {
+      // Nova stays in the margin until she clears the bottom of the demo.
+      x = lerp(from.x, lane, across);
+      roll = side * arc * .64;
+    } else {
+      y += Math.sin(exit * Math.PI) * (low ? 85 : -82);
+    }
+  }
+
+  const travel = Math.min(610, height * .62);
+  const end = to.y - Math.min(645, height * .5);
+  const progress = T.MathUtils.clamp((scroll - end + travel) / travel, 0, 1);
+  if (progress > 0) {
+    const p = smoothstep(progress, 0, .84);
+    const turn = Math.sin(Math.PI * p);
+    const bounce = Math.sin(Math.PI * smoothstep(progress, .74, 1));
+    const distance = Math.min(to.z, width * .28);
+    // Each entrance is reversible. No delayed tween has to catch up on a fling.
+    size = to.z * (1 - .5 * (1 - p));
+    yaw = turn * side * .52;
+    roll = side * turn * .65;
+    squash = bounce * .09;
+    if (shape === "cat" && desktop) {
+      const curve = smoothstep(progress, .32, .86);
+      x = lerp(lane, to.x, curve);
+      y = lerp(y, to.y, smoothstep(progress, 0, .53)) - turn * 48 + bounce * 12;
+      size = lerp(laneSize, to.z, curve);
+      yaw = lerp(side * .47, 0, p) - turn * .14;
+    } else {
+      x = to.x - side * (1 - p) * (desktop ? to.x + to.z : distance * .38);
+      y = to.y - turn * distance * .34 + bounce * 12;
+      if (shape === "flower") {
+        roll = (1 - p) * (desktop ? Math.PI * 1.6 : 1.6);
+      } else if (shape === "ghost") {
+        x = to.x + distance * .32 * Math.sin(p * 2 * Math.PI);
+        y = to.y + distance * (1 - p) * 1.22 - turn * distance * .26;
+        roll = turn * .58;
+      } else if (shape === "hexagon") {
+        x = to.x + (1 - p) * distance * 1.38;
+        y = to.y + (1 - p) * distance * 1.5 - turn * distance * .62 + bounce * 12;
+      }
+    }
+  }
+  return { x, y, size, roll, yaw, squash };
+}
+
+// A small, independently composited portrait per character avoids clearing and
+// resolving a full-screen, multisampled Retina buffer on every animation frame.
+const padding = 1.32;
+const half = 74 * padding / 2;
+
+export function animate(host: HTMLDivElement) {
   const main = host.closest("main")!;
+  const app = main.querySelector<HTMLElement>(".window")!;
+  const layer = document.createElement("div");
+  layer.className = "crew-scene";
+  layer.setAttribute("aria-hidden", "true");
   const listeners = new AbortController();
-  const signal = listeners.signal;
+  const { signal } = listeners;
+  const bots: Bot[] = [];
+  for (const slot of host.querySelectorAll<HTMLElement>("[data-shape]")) {
+    const bot = makeBot(slot, layer, signal);
+    if (!bot) {
+      listeners.abort();
+      bots.forEach(b => b.dispose());
+      return;
+    }
+    bots.push(bot);
+  }
+  main.append(layer);
+  const camera = new T.OrthographicCamera(-half, half, half, -half, .1, 200);
+  camera.position.z = 100;
   const pointer = new T.Vector2();
   let tracking = false;
   window.addEventListener("pointermove", e => {
@@ -192,30 +258,38 @@ export function animate(host: HTMLDivElement) {
 
   const intro = gsap.timeline();
   bots.forEach((bot, i) => {
-    scene.add(bot.body);
-    intro.to(bot, {enter: 1, duration: .85, ease: "back.out(1.6)"}, .08 * i);
-    const greet = () => {
-      gsap.fromTo(bot, {greet: 0}, {greet: 1, duration: .6, ease: "sine.out", overwrite: "auto"});
-    };
-    bot.link.addEventListener("pointerenter", greet, {signal});
-    bot.link.addEventListener("focus", greet, {signal});
-    bot.guide.closest("section")!.addEventListener("click", greet, {signal});
+    intro.to(bot, {enter: 1, duration: .98, ease: "back.out(1.7)"}, .09 * i);
+    const targets: HTMLElement[] = [bot.link, bot.guide];
+    for (const el of targets) {
+      el.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") bot.play(); }, {signal});
+      el.addEventListener("focus", () => bot.play(), {signal});
+    }
+    bot.link.addEventListener("click", e => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      bot.arriving = true;
+      bot.play();
+    }, {signal});
+    bot.guide.closest("section")!.addEventListener("click", e => {
+      if ((e.target as Element).closest("button, summary")) bot.play(true);
+    }, {signal});
+    bot.renderer.domElement.addEventListener("webglcontextlost", dispose, {signal});
   });
 
-  let gutter = 0, frame = 0, last = 0;
-  let active = true, moved = true;
+  let width = 0, height = 0, gutter = 0, frame = 0, last = 0;
+  let moved = true;
   function refresh() {
-    const width = document.documentElement.clientWidth, height = window.innerHeight;
-    if (camera.right !== width || camera.top !== height) {
-      renderer.setSize(width, height, false);
-      camera.right = width;
-      camera.top = height;
-      camera.updateProjectionMatrix();
-    }
+    width = document.documentElement.clientWidth;
+    height = window.innerHeight;
     gutter = (width - app.offsetWidth) / 2;
+    const scroll = window.scrollY;
     for (const bot of bots) {
-      anchor(bot.slot, bot.from);
-      anchor(bot.guide, bot.to);
+      anchor(bot.slot, bot.from, scroll);
+      anchor(bot.guide, bot.to, scroll);
+    }
+    const ratio = Math.min(window.devicePixelRatio, 1.8);
+    for (const bot of bots) {
+      const size = Math.ceil(Math.max(bot.from.z, bot.to.z) * padding * ratio);
+      if (size !== bot.renderer.domElement.width) bot.renderer.setSize(size, size, false);
     }
     updatePaths();
   }
@@ -231,71 +305,87 @@ export function animate(host: HTMLDivElement) {
     wake();
   }
   function wake() {
-    if (active && !frame) frame = requestAnimationFrame(paint);
+    if (!signal.aborted && !frame) frame = requestAnimationFrame(paint);
   }
+  const paths: ReturnType<typeof flight>[] = [];
   function paint(now: number) {
     frame = 0;
-    if (now - last < 1000 / 40) return wake();
+    const scroll = window.scrollY;
+    const follow = 1 - Math.exp(-Math.min((now - last) * .009, 1));
     last = now;
     let visible = false;
     bots.forEach((bot, i) => {
-      const {body, eyes, style, gaze, enter, greet} = bot;
-      const {x, y, size, roll} = flight(bot, i, gutter, camera.right, camera.top);
+      const {body, eyes, style, gaze, enter, pose, surface, pull} = bot;
       if (moved) {
-        const dx = x - bot.from.x, dy = y + scrollY - bot.from.y;
-        bot.link.style.transform = `translate(${dx}px,${dy}px) scale(${size / bot.from.z})`;
-        bot.link.style.visibility = scrollY > 825 ? "hidden" : "";
+        const path = paths[i] = flight(bot, scroll, gutter, width, height);
+        const {x, y, size} = path;
+        const radius = size * .82;
+        const hidden = y <= scroll - radius || y >= scroll + height + radius ||
+          x <= -radius || x >= width + radius || size <= 1;
+        if (surface.hidden !== hidden) surface.hidden = hidden;
+        if (!hidden) {
+          const center = portraitWidth / 2;
+          surface.style.transform = `translate3d(${x-center}px,${y-center}px,0) scale(${size * padding / portraitWidth})`;
+          // Keep the native anchor navigation. Save the main gesture for the
+          // destination so it doesn't play while the character is off screen.
+          if (bot.arriving && bot.to.y - scroll < height * .68) {
+            bot.arriving = false;
+            bot.play(true);
+          }
+        }
+        const clickable = scroll < 780 && !hidden && y < bot.to.y - bot.to.z;
+        if (clickable) {
+          bot.link.style.transform = `translate3d(${x-bot.from.x}px,${y-bot.from.y}px,0) scale(${size / bot.from.z})`;
+        }
+        bot.link.style.visibility = clickable ? "" : "hidden";
       }
-      const radius = size * .6;
-      body.visible = y > -radius && y < camera.top + radius && x > -radius && x < camera.right + radius && size > 1;
-      if (!body.visible) return;
+      if (surface.hidden) return;
       visible = true;
+      const {x, y, size, roll, yaw, squash} = paths[i];
+      if (pull.x || pull.y) surface.style.translate = `${pull.x * size}px ${pull.y * size}px`;
+      else if (surface.style.translate) surface.style.translate = "";
       const t = now * .001 + i * 1.8;
-      const hop = Math.sin(greet * Math.PI);
-      const scale = size / 74 * (.87 + .13 * enter) * (1 + hop * .06);
-      body.scale.setScalar(scale);
-      body.position.x = x;
-      body.position.y = camera.top - y + Math.min(size * .038, 7) * Math.sin(t * 1.25)
-        + size * (.08 * hop - .12 * (1 - enter));
-      const goalX = tracking ? Math.tanh((pointer.x - x) / 280) : Math.sin(t * .93) * .18;
-      const goalY = tracking ? Math.tanh((pointer.y - y) / 300) : Math.cos(t * .71) * .18;
-      gaze.x = lerp(gaze.x, goalX, .15);
-      gaze.y = lerp(gaze.y, goalY, .15);
+      const stretch = pose.stretch - squash + Math.abs(pull.y) * .63 - Math.abs(pull.x) * .24;
+      const scale = .69 + .31 * enter;
+      body.scale.set(scale / Math.sqrt(stretch), scale * stretch, scale);
+      body.position.y = 2.45 * Math.sin(t * 1.65) - 13 * (1 - enter);
+      const goalX = tracking ? Math.tanh((pointer.x - x) / 280) : Math.sin(t * .93) * .27;
+      const goalY = tracking ? Math.tanh((pointer.y - (y - scroll)) / 300) : Math.cos(t * .71) * .22;
+      gaze.x = lerp(gaze.x, goalX, follow);
+      gaze.y = lerp(gaze.y, goalY, follow);
       const facing = tracking ? .35 : 1;
-      body.rotation.set(style.pitch * facing + gaze.y * .38, style.yaw * facing + gaze.x * .46,
-        style.roll + .045 * Math.cos(t * 1.55) + roll + .22 * Math.sin(greet * Math.PI * 2)
-        + (1 - enter) * .25, "ZXY");
+      body.rotation.set(style.pitch * facing + gaze.y * .38 + pose.pitch,
+        style.yaw * facing + gaze.x * .46 + yaw + pose.yaw,
+        style.roll + .076 * Math.cos(t * 1.55) + roll + pose.roll - pull.x * .95
+        + (1 - enter) * (i % 2 ? -1 : 1) * 1.25, "ZXY");
       const phase = ((t + .2) % (4.4 + i * .65)) - 2;
-      const closing = Math.max(1 - smoothstep(Math.abs(phase), .014, .11), hop ** 8);
-      bot.blink.value = eyes.scale.y = 1 - .85 * closing;
+      const closing = 1 - smoothstep(Math.abs(phase), .014, .11);
+      bot.blink.x = eyes[0].scale.y = 1 - .86 * Math.max(closing, pose.wink);
+      bot.blink.y = eyes[1].scale.y = 1 - .86 * closing;
+      bot.renderer.render(bot.scene, camera);
     });
+    if (!lastPainted) {
+      document.documentElement.classList.add("live");
+      lastPainted = true;
+    }
     moved = false;
-    renderer.render(scene, camera);
-    document.documentElement.classList.add("live");
     if (visible) wake();
   }
-  const fallback = () => {
-    active = false;
-    cancelAnimationFrame(frame);
-    document.documentElement.classList.remove("live");
-    bots.forEach(bot => bot.link.removeAttribute("style"));
-  };
-  canvas.addEventListener("webglcontextlost", fallback, {signal});
-  refresh();
-  return () => {
-    fallback();
+  let lastPainted = false;
+  function dispose() {
+    if (signal.aborted) return;
     listeners.abort();
-    intro.kill();
-    gsap.killTweensOf(bots);
+    cancelAnimationFrame(frame);
     resize.disconnect();
     ScrollTrigger.removeEventListener("refresh", refresh);
-    canvas.remove();
-    scene.traverse(part => {
-      if (part instanceof T.Mesh) {
-        part.geometry.dispose();
-        part.material.dispose();
-      }
-    });
-    renderer.dispose();
-  };
+    intro.kill();
+    document.documentElement.classList.remove("live");
+    layer.remove();
+    for (const bot of bots) {
+      bot.link.removeAttribute("style");
+      bot.dispose();
+    }
+  }
+  refresh();
+  return dispose;
 }
