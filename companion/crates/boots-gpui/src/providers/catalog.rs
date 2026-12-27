@@ -82,11 +82,39 @@ impl Model {
 
 impl Provider {
     pub async fn models(self) -> anyhow::Result<Vec<Model>> {
+        if self.local() {
+            let mut rows = vec![];
+            for id in self.local_models().await? {
+                let default = rows.is_empty();
+                add(&mut rows, &id, &id, default);
+            }
+            return Ok(rows);
+        }
         let dir = tempfile::tempdir()?;
         let mut cmd = self.command(dir.path())?;
         timeout(Duration::from_secs(12), async {
             let mut rows = vec![];
             match self {
+                Self::Ollama | Self::LmStudio => unreachable!(),
+                Self::Copilot => add(&mut rows, "auto", "Auto · Set a model ID in Settings", true),
+                Self::OpenCode => {
+                    cmd.args(["models", "--standalone"]);
+                    let output = run(&mut cmd, vec![]).await?;
+                    for id in std::str::from_utf8(&output)?
+                        .lines()
+                        .map(str::trim)
+                        .filter(|id| id.contains('/') && !id.contains(' '))
+                    {
+                        add(&mut rows, id, id, false);
+                    }
+                    // Never pick an arbitrary paid account for the user.
+                    if let Some(model) = rows
+                        .iter_mut()
+                        .find(|m| m.id.starts_with("opencode/") && m.id.ends_with("-free"))
+                    {
+                        model.default = true;
+                    }
+                }
                 Self::Codex => codex(&mut cmd, &mut rows).await?,
                 Self::Claude => {
                     // The same initialization as supportedModels in the SDK.

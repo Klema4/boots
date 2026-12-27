@@ -1,6 +1,7 @@
 //! Run unmodified, user-installed CLIs. No shell, credential files, arbitrary
 //! executables, or provider credentials in the Boots protocol or preferences.
 mod catalog;
+mod local;
 pub use catalog::Model;
 
 use anyhow::{Context, ensure};
@@ -25,6 +26,10 @@ pub enum Provider {
     Codex,
     Claude,
     Antigravity,
+    OpenCode,
+    Copilot,
+    Ollama,
+    LmStudio,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,13 +51,25 @@ pub enum Status {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 3] = [Self::Codex, Self::Claude, Self::Antigravity];
+    pub const ALL: [Provider; 7] = [
+        Self::Codex,
+        Self::Claude,
+        Self::Antigravity,
+        Self::OpenCode,
+        Self::Copilot,
+        Self::Ollama,
+        Self::LmStudio,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Codex => "Codex",
             Self::Claude => "Claude Code",
             Self::Antigravity => "Antigravity",
+            Self::OpenCode => "OpenCode CLI",
+            Self::Copilot => "GitHub Copilot",
+            Self::Ollama => "Ollama",
+            Self::LmStudio => "LM Studio",
         }
     }
 
@@ -60,6 +77,12 @@ impl Provider {
         match self {
             Self::Codex => "https://developers.openai.com/codex/cli/",
             Self::Claude => "https://code.claude.com/docs/en/setup",
+            Self::OpenCode => "https://opencode.ai/docs/cli/",
+            Self::Copilot => {
+                "https://docs.github.com/en/copilot/how-tos/copilot-cli/install-copilot-cli"
+            }
+            Self::Ollama => "https://docs.ollama.com/quickstart",
+            Self::LmStudio => "https://lmstudio.ai/docs/developer/core/server",
             Self::Antigravity => "https://antigravity.google/docs/getting-started/?tab=cli",
         }
     }
@@ -69,6 +92,9 @@ impl Provider {
             Self::Codex => "codex login",
             Self::Claude => "claude auth login",
             Self::Antigravity => "agy login",
+            Self::OpenCode => "opencode auth login",
+            Self::Copilot => "copilot login --web-flow",
+            Self::Ollama | Self::LmStudio => "",
         }
     }
 
@@ -90,7 +116,11 @@ impl Provider {
             .filter(|path| path.is_absolute())
             .collect();
         if let Some(home) = env::var_os("HOME") {
-            paths.push(PathBuf::from(home).join(".local/bin"));
+            let home = PathBuf::from(home);
+            paths.extend(
+                [".local/bin", ".bun/bin", ".opencode/bin", ".npm-global/bin"]
+                    .map(|p| home.join(p)),
+            );
         }
         #[cfg(unix)]
         paths.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
@@ -122,6 +152,7 @@ impl Provider {
                     });
                     paths.extend(slots);
                 }
+                Self::OpenCode | Self::Copilot | Self::Ollama | Self::LmStudio => {}
                 Self::Antigravity => {
                     paths.push("/Applications/Antigravity.app/Contents/Resources/bin".into())
                 }
@@ -161,6 +192,7 @@ impl Provider {
             "LANG",
             "LC_ALL",
             "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
             "XDG_RUNTIME_DIR",
             "DISPLAY",
             "WAYLAND_DISPLAY",
@@ -184,6 +216,15 @@ impl Provider {
             .into_iter()
             .chain(env::split_paths(&paths).filter(|p| p.is_absolute()));
         cmd.env("PATH", env::join_paths(dirs)?);
+        if self == Self::OpenCode {
+            // V2 keeps accounts in its own database. Let the official CLI
+            // open it, but ignore project plugins and instructions.
+            cmd.env("XDG_CONFIG_HOME", dir)
+                .env("OPENCODE_DISABLE_CLAUDE_CODE","1")
+                .env("OPENCODE_DISABLE_PROJECT_CONFIG","1")
+                .env("OPENCODE_DISABLE_AUTOUPDATE","1")
+                .env("OPENCODE_CONFIG_CONTENT", r#"{"permission":{"*":"deny"},"share":"disabled","autoupdate":false,"instructions":[]}"#);
+        }
         Ok(cmd)
     }
 
@@ -228,6 +269,13 @@ impl Provider {
     }
 
     async fn probe(self) -> Status {
+        if self.local() {
+            return if self.local_models().await.is_ok() {
+                Status::Ready("Model server on this computer")
+            } else {
+                Status::Missing
+            };
+        }
         if self.program().is_none() {
             return Status::Missing;
         }
@@ -241,6 +289,8 @@ impl Provider {
             Self::Codex => &["login", "status"],
             Self::Claude => &["auth", "status"],
             Self::Antigravity => &["login", "--status"],
+            Self::Copilot | Self::OpenCode => &["--version"],
+            Self::Ollama | Self::LmStudio => unreachable!(),
         };
         cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
         let out = match timeout(Duration::from_secs(12), cmd.output()).await {
@@ -327,6 +377,9 @@ impl Provider {
                 Some(126) => Status::Failed("Exit 126 · Check executable permissions"),
                 Some(127) => Status::Failed("Exit 127 · Check CLI installation and PATH"),
                 Some(_) => Status::Failed(match self {
+                    Self::OpenCode | Self::Copilot | Self::Ollama | Self::LmStudio => {
+                        "Check the installation"
+                    }
                     Self::Claude => "Check failed · Run claude auth status locally",
                     Self::Antigravity => "Check failed · Verify login --status in CLI help",
                     Self::Codex => "Check failed · Run codex login status locally",
@@ -347,6 +400,11 @@ impl Provider {
             }
             Self::Claude => Status::Failed("Unknown sign-in response"),
             Self::Antigravity => Status::Ready("Signed in with Antigravity"),
+            // Neither CLI exposes a general, non-billable login check for every
+            // supported account. Never claim authentication on a version probe.
+            Self::OpenCode => Status::Ready("CLI installed · Uses CLI accounts"),
+            Self::Copilot => Status::Ready("CLI installed · Sign in before use"),
+            Self::Ollama | Self::LmStudio => unreachable!(),
         }
     }
 }
@@ -403,36 +461,62 @@ impl Selection {
     ) -> anyhow::Result<Vec<u8>> {
         validate_model(&self.model)?;
         let input = match self.provider {
-            Provider::Codex => {
-                cmd.args([
-                    "exec",
-                    "--ephemeral",
-                    "--ignore-user-config",
-                    "--ignore-rules",
-                    "--skip-git-repo-check",
-                    "--sandbox",
-                    "read-only",
-                    "--json",
-                    "-c",
-                    "web_search=\"disabled\"",
-                    "-c",
-                    "approval_policy=\"never\"",
-                ]);
-                for feature in [
-                    "shell_tool",
-                    "unified_exec",
-                    "apps",
-                    "plugins",
-                    "hooks",
-                    "memories",
-                    "multi_agent",
-                    "browser_use",
-                    "computer_use",
-                    "image_generation",
-                    "js_repl",
-                    "code_mode",
-                ] {
-                    cmd.arg("-c").arg(format!("features.{feature}=false"));
+            Provider::Ollama | Provider::LmStudio => anyhow::bail!("Expected a CLI"),
+            Provider::OpenCode | Provider::Copilot | Provider::Codex => {
+                match self.provider {
+                    Provider::OpenCode => {
+                        ensure!(!self.model.is_empty(), "Choose an OpenCode model");
+                        cmd.args(["run", "--standalone", "--archived", "--format", "json"]);
+                    }
+                    Provider::Copilot => {
+                        // With -p, Copilot can discard piped input. Piped stdin alone
+                        // enters non-interactive mode and keeps the prompt out of argv.
+                        cmd.args([
+                            "--no-auto-update",
+                            "--no-color",
+                            "--no-custom-instructions",
+                            "--disable-builtin-mcps",
+                            "--available-tools=",
+                            "--no-ask-user",
+                            "--disable-client-telemetry",
+                            "--output-format",
+                            "json",
+                            "--stream",
+                            "off",
+                        ]);
+                    }
+                    _ => {
+                        cmd.args([
+                            "exec",
+                            "--ephemeral",
+                            "--ignore-user-config",
+                            "--ignore-rules",
+                            "--skip-git-repo-check",
+                            "--sandbox",
+                            "read-only",
+                            "--json",
+                            "-c",
+                            "web_search=\"disabled\"",
+                            "-c",
+                            "approval_policy=\"never\"",
+                        ]);
+                        for feature in [
+                            "shell_tool",
+                            "unified_exec",
+                            "apps",
+                            "plugins",
+                            "hooks",
+                            "memories",
+                            "multi_agent",
+                            "browser_use",
+                            "computer_use",
+                            "image_generation",
+                            "js_repl",
+                            "code_mode",
+                        ] {
+                            cmd.arg("-c").arg(format!("features.{feature}=false"));
+                        }
+                    }
                 }
                 for (i, image) in images.iter().enumerate() {
                     let ext = match image.mime_type.as_str() {
@@ -444,7 +528,12 @@ impl Selection {
                     };
                     let path = dir.join(format!("image-{i}.{ext}"));
                     std::fs::write(&path, STANDARD.decode(&image.data_base64)?)?;
-                    cmd.arg("--image").arg(path);
+                    let flag = match self.provider {
+                        Provider::Copilot => "--attachment",
+                        Provider::OpenCode => "--file",
+                        _ => "--image",
+                    };
+                    cmd.arg(flag).arg(path);
                 }
                 prompt.into_bytes()
             }
@@ -490,7 +579,7 @@ impl Selection {
                     cmd.arg("--effort").arg(level);
                 }
                 // Antigravity encodes effort directly in its model identifier.
-                Provider::Antigravity => {}
+                _ => {}
             }
         }
         if self.provider == Provider::Codex {
@@ -505,6 +594,12 @@ impl Selection {
         images: &[MessageImage],
     ) -> anyhow::Result<String> {
         let dir = tempfile::tempdir()?;
+        if self.provider.local() {
+            return self
+                .provider
+                .local_reply(&self.model, self.identify(prompt), images)
+                .await;
+        }
         let mut cmd = self.provider.command(dir.path())?;
         let input = self.prepare(&mut cmd, dir.path(), self.identify(prompt), images)?;
         let label = self.provider.label();
@@ -553,6 +648,26 @@ fn parse_result(provider: Provider, output: &[u8]) -> anyhow::Result<String> {
                 }
                 Some("turn.completed") => completed = true,
                 Some("turn.failed") => anyhow::bail!("Codex turn failed"),
+                _ => {}
+            },
+            Provider::OpenCode => match event["type"].as_str() {
+                Some("text") => {
+                    if let Some(text) = event["part"]["text"].as_str() {
+                        answer.get_or_insert_with(String::new).push_str(text);
+                    }
+                }
+                Some("step_finish") => completed = event["part"]["reason"] == "stop",
+                Some("error" | "tool_use") => anyhow::bail!("OpenCode did not finish"),
+                _ => {}
+            },
+            Provider::Copilot => match event["type"].as_str() {
+                Some("assistant.message") => {
+                    answer = event["data"]["content"].as_str().map(str::to_owned)
+                }
+                Some("result") => completed = event["exitCode"] == 0,
+                Some("session.error" | "tool.execution_start") => {
+                    anyhow::bail!("Copilot did not finish")
+                }
                 _ => {}
             },
             Provider::Claude if event["type"] == "result" => {
@@ -618,6 +733,32 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn new_clis_relay_only_completed_text() -> anyhow::Result<()> {
+        let opencode = br#"{"type":"reasoning","part":{"text":"hidden"}}
+{"type":"text","part":{"text":"Hi"}}
+{"type":"step_finish","part":{"reason":"stop"}}"#;
+        assert_eq!(parse_result(OpenCode, opencode)?, "Hi");
+        assert!(
+            parse_result(
+                OpenCode,
+                br#"{"type":"error","error":{"message":"secret"}}"#
+            )
+            .is_err()
+        );
+        let copilot = br#"{"type":"assistant.message","data":{"content":"answer"}}
+{"type":"result","exitCode":0}"#;
+        assert_eq!(parse_result(Copilot, copilot)?, "answer");
+        assert!(
+            parse_result(
+                Copilot,
+                br#"{"type":"assistant.message","data":{"content":"partial"}}"#
+            )
+            .is_err()
+        );
+        Ok(())
     }
 
     #[test]
@@ -757,7 +898,7 @@ Conversation in order (JSON lines):
     #[test]
     fn prompts_stay_on_stdin_and_models_are_data() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        for p in Provider::ALL {
+        for p in Provider::ALL.into_iter().filter(|p| !p.local()) {
             let selection = Selection {
                 effort: None,
                 provider: p,
@@ -777,14 +918,15 @@ Conversation in order (JSON lines):
                     .any(|a| a.contains("sample input") || a.contains("dangerously"))
             );
             let input = String::from_utf8(input)?;
-            if p != Codex {
+            if matches!(p, Antigravity | Claude) {
                 assert!(
                     args.windows(2)
                         .any(|pair| pair == ["--output-format", "stream-json"])
                 );
             }
             match p {
-                Codex => assert_eq!(input, "sample input"),
+                Codex | OpenCode | Copilot => assert_eq!(input, "sample input"),
+                Ollama | LmStudio => unreachable!(),
                 Claude => assert_eq!(
                     serde_json::from_str::<Value>(&input)?["message"]["content"][0]["text"],
                     "sample input"
@@ -850,8 +992,10 @@ Conversation in order (JSON lines):
         let selection = Selection {
             effort: None,
             provider,
-            model: String::new(),
-        };
+            model: std::env::var("BOOTS_TEST_MODEL").unwrap_or_default(),
+        }
+        .resolve_default()
+        .await;
         let response = selection
             .generate(
                 "Respond with only BOOTS_OK. Do not use any tools.".into(),

@@ -204,18 +204,26 @@ impl BootsApp {
         let selection = self.router_selection();
         if let Some(info) = &ui.info {
             let query = ui.search.read(cx).text();
-            let server = info
-                .server
-                .then_some(("server".to_string(), "Server OpenRouter".to_string()));
-            let keys = info
-                .keys
-                .iter()
-                .filter(|_| private)
-                .map(|key| (key.id.clone(), format!("Personal · {}", key.label)));
-            for (source, label) in server.into_iter().chain(keys) {
+            let server = info.server.then_some((
+                "server".to_string(),
+                "Server OpenRouter".to_string(),
+                "openrouter",
+            ));
+            let keys = info.keys.iter().filter(|_| private).map(|key| {
+                (
+                    key.id.clone(),
+                    format!("{} · {}", info.provider_name(&key.provider), key.label),
+                    key.provider.as_str(),
+                )
+            });
+            for (source, label, provider) in server.into_iter().chain(keys) {
                 available = true;
                 let is_server = source == "server";
-                let models = if is_server && !info.allowed_models.is_empty() {
+                let separate_catalog = provider != "openrouter";
+                let catalog = ui.accounts.get(&source);
+                let models: &[String] = if separate_catalog {
+                    catalog.and_then(|c| c.as_deref().ok()).unwrap_or_default()
+                } else if is_server && !info.allowed_models.is_empty() {
                     &info.allowed_models
                 } else {
                     &ui.catalog
@@ -251,7 +259,9 @@ impl BootsApp {
                             theme::text_secondary(),
                         ))
                         .child(div().min_w(px(0.)).flex_1().truncate().child(label))
-                        .child(models.len().to_string())
+                        .when(!separate_catalog || catalog.is_some(), |el| {
+                            el.child(models.len().to_string())
+                        })
                         .child(icons::chevron(
                             IconName::ChevronRight,
                             expanded,
@@ -259,6 +269,9 @@ impl BootsApp {
                             theme::text_secondary(),
                         ))
                         .on_click(cx.listener(move |app, _, _, cx| {
+                            if !expanded && separate_catalog {
+                                app.load_key_catalog(&key, cx);
+                            }
                             app.provider_settings.router.expanded =
                                 Some(if expanded { String::new() } else { key.clone() });
                             app.provider_settings
@@ -271,8 +284,16 @@ impl BootsApp {
                 if !expanded {
                     continue;
                 }
-                if models.len() > 7 {
+                let manual = separate_catalog
+                    && !matches!(
+                        provider,
+                        "commandcode" | "opencode" | "opencode-go" | "cline-pass" | "kilo-free"
+                    );
+                if manual || models.len() > 7 {
                     list = list.child(super::router::search_box(&ui.search));
+                    if manual && query.is_empty() && !models.is_empty() {
+                        list = list.child(message("You can also enter an exact model ID."));
+                    }
                 }
                 let mut count = 0;
                 let current = match selection {
@@ -280,10 +301,19 @@ impl BootsApp {
                     Some(ChatRoute::Personal { key_id, model }) if key_id == &source => Some(model),
                     _ => None,
                 };
+                let typed = query.trim().to_owned();
+                let custom = manual
+                    && !typed.is_empty()
+                    && typed.len() <= 200
+                    && typed
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"/-_:~.".contains(&c))
+                    && !models.contains(&typed);
                 let ordered = current
-                    .filter(|m| models.contains(m))
+                    .filter(|m| models.contains(m) || (manual && **m != typed))
                     .into_iter()
-                    .chain(models.iter().filter(|m| Some(*m) != current));
+                    .chain(models.iter().filter(|m| Some(*m) != current))
+                    .chain(custom.then_some(&typed));
                 for model in ordered.filter(|m| super::router::matches_query(m, &query)) {
                     count += 1;
                     let route = if is_server {
@@ -319,7 +349,11 @@ impl BootsApp {
                                     .truncate()
                                     .text_size(px(13.5))
                                     .text_color(theme::text_primary())
-                                    .child(model.clone()),
+                                    .child(if custom && model == &typed {
+                                        format!("Use ID · {typed}")
+                                    } else {
+                                        model.clone()
+                                    }),
                             )
                             .when(chosen, |el| {
                                 el.child(icons::icon(IconName::Check, 17., theme::text_primary()))
@@ -341,12 +375,20 @@ impl BootsApp {
                             })),
                     );
                 }
-                if count == 0 && ui.error.is_none() {
-                    list = list.child(message(if models.is_empty() {
-                        "Loading models…"
-                    } else {
-                        "No matching models"
-                    }));
+                if count == 0 && (separate_catalog || ui.error.is_none()) {
+                    list = list.child(message(
+                        if separate_catalog && models.is_empty() && catalog.is_some() {
+                            if manual {
+                                "No catalog. Check the key or enter a model ID."
+                            } else {
+                                "Catalog unavailable. Reopen to retry."
+                            }
+                        } else if models.is_empty() {
+                            "Loading models…"
+                        } else {
+                            "No matching models"
+                        },
+                    ));
                 }
             }
         }
@@ -359,7 +401,7 @@ impl BootsApp {
                 .as_ref()
                 .is_some_and(|i| !i.keys.iter().any(|k| &k.id == key_id))
         {
-            list = list.child(message("Personal key removed. Choose another model."));
+            list = list.child(message("Connection removed. Choose another model."));
         }
         if let Some(ChatRoute::Server { model }) = selection
             && !ui.allowed(model)

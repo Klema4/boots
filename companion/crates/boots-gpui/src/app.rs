@@ -2776,8 +2776,18 @@ impl BootsApp {
         }
         match self.router_selection() {
             Some(boots_client::providers::ChatRoute::Server { model }) => model.clone(),
-            Some(boots_client::providers::ChatRoute::Personal { model, .. }) => {
-                format!("Personal · {model}")
+            Some(boots_client::providers::ChatRoute::Personal { key_id, model }) => {
+                if let Some(info) = &self.provider_settings.router.info
+                    && let Some(key) = info.keys.iter().find(|k| &k.id == key_id)
+                {
+                    format!(
+                        "{} · {} · {model}",
+                        info.provider_name(&key.provider),
+                        key.label
+                    )
+                } else {
+                    format!("Personal · {model}")
+                }
             }
             _ => self.server_chat_model(),
         }

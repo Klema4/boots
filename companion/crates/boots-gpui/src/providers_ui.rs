@@ -39,6 +39,8 @@ impl ProviderSettings {
 fn mark(provider: Option<Provider>) -> IconName {
     match provider {
         None => IconName::Server,
+        Some(Provider::OpenCode | Provider::Copilot) => IconName::Code,
+        Some(Provider::Ollama | Provider::LmStudio) => IconName::Cpu,
         Some(Provider::Codex) => IconName::BrandOpenai,
         Some(Provider::Claude) => IconName::BrandClaude,
         Some(Provider::Antigravity) => IconName::BrandGoogleGemini,
@@ -87,7 +89,9 @@ impl BootsApp {
         cx.spawn(async move |this, cx| {
             let status = runtime::run(async move {
                 if login {
-                    let _ = provider.login().await;
+                    if provider.login().await.is_err() && provider == Provider::Copilot {
+                        return Ok(Status::SignedOut);
+                    }
                 }
                 Ok(provider.status().await)
             })
@@ -268,6 +272,12 @@ impl BootsApp {
         let description = match status {
             None => self.server_chat_model(),
             Some(Status::Ready(info)) => info.to_owned(),
+            Some(Status::Missing) if provider == Some(Provider::Ollama) => {
+                "Start Ollama on port 11434 and load a model".into()
+            }
+            Some(Status::Missing) if provider == Some(Provider::LmStudio) => {
+                "Start LM Studio on port 1234 and load a model".into()
+            }
             Some(Status::Missing) => "CLI not installed".into(),
             Some(Status::SigningIn) => "Finish sign-in in your browser".into(),
             Some(Status::Failed(reason)) => reason.into(),
@@ -321,6 +331,32 @@ impl BootsApp {
                             .child(description),
                     ),
             )
+            .when(ready && provider == Some(Provider::OpenCode), |el| {
+                el.child(provider_action(
+                    "opencode-login",
+                    IconName::Copy,
+                    "Copy login",
+                    cx.listener(|app, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            Provider::OpenCode.terminal_login(),
+                        ));
+                        app.show_toast("Run the command in Terminal, then refresh.", cx);
+                    }),
+                ))
+            })
+            .when(ready && provider == Some(Provider::Copilot), |el| {
+                el.child(compact_button(
+                    "copilot-login",
+                    "Sign in",
+                    None,
+                    true,
+                    cx.listener(|app, _, _, cx| {
+                        cx.stop_propagation();
+                        app.check_provider(Provider::Copilot, true, cx);
+                    }),
+                ))
+            })
             .when_some(provider.zip(status).filter(|_| !ready), |el, (p, state)| {
                 el.child(Self::provider_setup(p, state, cx))
             })

@@ -7,13 +7,20 @@ use crate::{
 };
 use boots_client::providers::{ChatRoute, Providers};
 use gpui::{Context, Entity, Hsla, div, prelude::*, px};
+use std::collections::HashMap;
 
 pub(crate) struct RouterUi {
-    pub(super) info: Option<Providers>,
+    pub(crate) info: Option<Providers>,
     pub(super) catalog: Vec<String>,
     pub(super) search: Entity<LineInput>,
     pub(super) error: Option<&'static str>,
     pub(super) expanded: Option<String>,
+    pub(super) accounts: HashMap<String, Result<Vec<String>, ()>>,
+    provider: String,
+    choosing: bool,
+    tools: bool,
+    provider_search: Entity<LineInput>,
+    endpoint: Entity<LineInput>,
     label: Entity<LineInput>,
     secret: Entity<LineInput>,
     filter: Entity<LineInput>,
@@ -26,14 +33,29 @@ pub(crate) struct RouterUi {
 
 impl RouterUi {
     pub fn new(cx: &mut Context<BootsApp>) -> Self {
-        let label = cx.new(|cx| LineInput::new("", "Key name", cx));
-        let secret = cx.new(|cx| LineInput::password("OpenRouter API key", cx));
+        let label = cx.new(|cx| LineInput::new("", "Connection name", cx));
+        let secret = cx.new(|cx| LineInput::password("API key or access token", cx));
+        let provider_search = cx.new(|cx| LineInput::search("Search providers", cx));
+        let endpoint = cx.new(|cx| LineInput::new("", "https://api.example.com/v1", cx));
         let search = cx.new(|cx| LineInput::search("Search models", cx));
         let filter = cx.new(|cx| LineInput::search("Search OpenRouter", cx));
-        for input in [&label, &secret, &search, &filter] {
+        for input in [
+            &label,
+            &secret,
+            &search,
+            &filter,
+            &provider_search,
+            &endpoint,
+        ] {
             cx.observe(input, |_, _, cx| cx.notify()).detach();
         }
         Self {
+            accounts: HashMap::new(),
+            provider: "openrouter".into(),
+            choosing: false,
+            tools: true,
+            provider_search,
+            endpoint,
             label,
             secret,
             search,
@@ -177,6 +199,39 @@ impl BootsApp {
             .child(rows.child(note("Keep Boots open on this computer. Your paired devices can use these accounts for private chats. Enable only on a server you trust."))))
     }
 
+    pub(super) fn load_key_catalog(&mut self, id: &str, cx: &mut Context<Self>) {
+        let (Some(creds), Ok(client)) = (&self.creds, self.client()) else {
+            return;
+        };
+        let ui = &mut self.provider_settings.router;
+        if !ui
+            .info
+            .iter()
+            .flat_map(|i| &i.keys)
+            .any(|k| k.id == id && k.provider != "openrouter")
+        {
+            return;
+        }
+        let account = creds.paired_at.clone();
+        let request = ui.request;
+        let id = id.to_owned();
+        ui.accounts.remove(&id);
+        cx.spawn(async move |this, cx| {
+            let key = id.clone();
+            let result = runtime::run(async move { client.key_models(&key).await }).await;
+            let _ = this.update(cx, |app, cx| {
+                let ui = &mut app.provider_settings.router;
+                if app.creds.as_ref().map(|c| &c.paired_at) == Some(&account)
+                    && ui.request == request
+                {
+                    ui.accounts.insert(id, result.map_err(|_| ()));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn refresh_router(&mut self, editing: bool, cx: &mut Context<Self>) {
         let (Some(creds), Ok(client)) = (&self.creds, self.client()) else {
             return;
@@ -189,6 +244,7 @@ impl BootsApp {
         ui.error = None;
         if editing {
             ui.removing = None;
+            ui.choosing = false;
             ui.filter.update(cx, |f, cx| f.clear(cx));
             ui.secret.update(cx, |f, cx| f.clear(cx));
         }
@@ -211,12 +267,19 @@ impl BootsApp {
                     ui.draft = info.allowed_models.clone();
                     ui.limited = !ui.draft.is_empty();
                 }
-                let full = admin || !info.keys.is_empty();
+                let full = admin || info.keys.iter().any(|k| k.provider == "openrouter");
                 let need = full || (info.server && info.allowed_models.is_empty());
                 if !need {
                     ui.catalog.clear();
                 }
+                ui.accounts
+                    .retain(|id, _| info.keys.iter().any(|key| &key.id == id));
                 ui.info = Some(info);
+                if let Some(id) = ui.expanded.clone()
+                    && app.provider_settings.picker.open
+                {
+                    app.load_key_catalog(&id, cx);
+                }
                 cx.notify();
                 need.then_some(full)
             });
@@ -257,6 +320,14 @@ impl BootsApp {
             String::new()
         };
         let policy = matches!(change, Update::Policy(_));
+        let provider = ui.provider.clone();
+        let tools = ui.tools;
+        let base = ui
+            .info
+            .iter()
+            .flat_map(|i| &i.api)
+            .any(|p| p.id == provider && p.custom)
+            .then(|| ui.endpoint.read(cx).text().trim().to_owned());
         if added {
             ui.secret.update(cx, |field, cx| field.clear(cx));
         }
@@ -264,7 +335,17 @@ impl BootsApp {
         cx.spawn(async move |this, cx| {
             let result = runtime::run(async move {
                 match change {
-                    Update::Add => client.add_model_key(label.trim(), secret.trim()).await,
+                    Update::Add => {
+                        client
+                            .connect_provider(
+                                &provider,
+                                label.trim(),
+                                secret.trim(),
+                                base.as_deref(),
+                                tools,
+                            )
+                            .await
+                    }
                     Update::Remove(id) => client.remove_model_key(&id).await,
                     Update::Policy(ids) => client.allow_models(&ids).await,
                 }
@@ -280,6 +361,7 @@ impl BootsApp {
                     Ok(()) => {
                         if added {
                             ui.label.update(cx, |f, cx| f.clear(cx));
+                            ui.endpoint.update(cx, |f, cx| f.clear(cx));
                         }
                         app.refresh_router(true, cx);
                         if policy {
@@ -289,9 +371,9 @@ impl BootsApp {
                             if policy {
                                 "Server models saved"
                             } else if added {
-                                "Personal key added"
+                                "Connected · Choose a model in your chat"
                             } else {
-                                "Personal key removed"
+                                "Connection removed"
                             },
                             cx,
                         );
@@ -307,8 +389,12 @@ impl BootsApp {
     pub(crate) fn router_settings(&self, accent: Hsla, cx: &Context<Self>) -> impl IntoElement {
         let ui = &self.provider_settings.router;
         let mut keys = panel().text_color(theme::text_primary()).p(px(14.)).gap(px(10.))
-            .child(note("Keys are stored encrypted on your Boots server. Choose a key in the model picker to pay for private chats on any of your devices."));
-        for key in ui.info.iter().flat_map(|i| &i.keys) {
+            .child(note("Keys are encrypted on your Boots server. Use a server you trust. Choose a key in a private chat to send context and tool results to that provider."));
+        for (info, key) in ui
+            .info
+            .iter()
+            .flat_map(|i| i.keys.iter().map(move |k| (i, k)))
+        {
             let id = key.id.clone();
             let confirm = ui.removing.as_ref() == Some(&id);
             keys = keys.child(
@@ -323,7 +409,11 @@ impl BootsApp {
                             .min_w(px(0.))
                             .truncate()
                             .text_size(px(theme::LABEL))
-                            .child(key.label.clone()),
+                            .child(format!(
+                                "{} · {}",
+                                info.provider_name(&key.provider),
+                                key.label
+                            )),
                     )
                     .when(confirm, |el| {
                         el.child(provider_action(
@@ -338,7 +428,7 @@ impl BootsApp {
                     })
                     .child(compact_button(
                         format!("remove-key-{id}"),
-                        if confirm { "Remove key?" } else { "Remove" },
+                        if confirm { "Remove?" } else { "Remove" },
                         None,
                         !ui.saving,
                         cx.listener(move |app, _, _, cx| {
@@ -352,22 +442,139 @@ impl BootsApp {
                     )),
             );
         }
-        let valid = (1..=48).contains(&ui.label.read(cx).content.trim().chars().count())
-            && (12..=512).contains(&ui.secret.read(cx).content.trim().len());
+        let provider = ui
+            .info
+            .iter()
+            .flat_map(|i| &i.api)
+            .find(|p| p.id == ui.provider);
+        let custom = provider.is_some_and(|p| p.custom);
+        let anonymous = ui.provider == "kilo-free";
+        let secure = anonymous
+            || self
+                .creds
+                .as_ref()
+                .is_some_and(|c| boots_client::providers::can_save_model_key(&c.base_url));
+        let valid = provider.is_some()
+            && secure
+            && (1..=48).contains(&ui.label.read(cx).content.trim().chars().count())
+            && (anonymous || (12..=4096).contains(&ui.secret.read(cx).content.trim().len()))
+            && (!custom || ui.endpoint.read(cx).content.trim().starts_with("https://"));
+        keys = keys.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(note("Provider"))
+                .child(compact_button(
+                    "choose-api",
+                    provider.map_or("Choose provider", |p| &p.name).to_owned(),
+                    None,
+                    !ui.saving,
+                    cx.listener(|app, _, _, cx| {
+                        let ui = &mut app.provider_settings.router;
+                        ui.choosing = !ui.choosing;
+                        ui.provider_search.update(cx, |f, cx| f.clear(cx));
+                        cx.notify();
+                    }),
+                )),
+        );
+        if ui.choosing {
+            let query = ui.provider_search.read(cx).text();
+            let mut rows = div()
+                .id("provider-list")
+                .flex()
+                .flex_col()
+                .max_h(px(198.))
+                .overflow_y_scroll();
+            for p in ui
+                .info
+                .iter()
+                .flat_map(|i| &i.api)
+                .filter(|p| matches_query(&format!("{} {}", p.id, p.name), &query))
+            {
+                let id = p.id.clone();
+                let selected = id == ui.provider;
+                rows = rows.child(
+                    div()
+                        .id(format!("api-{id}"))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .h(px(32.))
+                        .px(px(9.))
+                        .rounded(px(7.))
+                        .text_size(px(theme::LABEL))
+                        .cursor_pointer()
+                        .child(p.name.clone())
+                        .when(selected, |el| {
+                            el.bg(theme::elevated()).child(icons::icon(
+                                IconName::Check,
+                                16.,
+                                theme::text_primary(),
+                            ))
+                        })
+                        .hover(|s| s.bg(theme::surface_card_hover()))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            let ui = &mut app.provider_settings.router;
+                            ui.choosing = false;
+                            if ui.provider != id {
+                                ui.provider = id.clone();
+                                ui.tools = !matches!(id.as_str(), "sonar" | "kilo-free");
+                                ui.secret.update(cx, |f, cx| f.clear(cx));
+                                ui.endpoint.update(cx, |f, cx| f.clear(cx));
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            keys = keys.child(search_box(&ui.provider_search)).child(rows);
+        }
+        if let Some(p) = provider {
+            keys = keys.child(note(p.hint.clone()));
+        } else if ui.info.is_some() {
+            keys = keys.child(note("Update your Boots server to connect more providers."));
+        }
         let block = div()
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .child(settings_group_title("Personal OpenRouter keys"))
-            .child(keys.child(ui.label.clone()).child(ui.secret.clone()).child(
-                div().flex().justify_end().child(compact_button(
-                    "add-key",
-                    "Add key",
-                    Some(accent),
-                    valid && !ui.saving && ui.info.is_some(),
-                    cx.listener(|app, _, _, cx| app.update_router(Update::Add, cx)),
-                )),
-            ))
+            .child(settings_group_title("Personal model providers"))
+            .child(
+                keys.when(!secure && !ui.choosing, |el| el.child(note(
+                    "Save keys over HTTPS or on the computer running your Boots server. You can still select saved connections or use Kilo Free."
+                )))
+                    .when(secure && custom, |el| el.child(ui.endpoint.clone()))
+                    .child(ui.label.clone())
+                    .when(secure && !anonymous, |el| el.child(ui.secret.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .when(ui.provider != "sonar", |el| {
+                                el.child(toggle_switch(
+                                    "api-tools",
+                                    ui.tools,
+                                    accent,
+                                    cx.listener(|app, _, _, cx| {
+                                        let ui = &mut app.provider_settings.router;
+                                        ui.tools = !ui.tools;
+                                        cx.notify();
+                                    }),
+                                ))
+                                .child(note("Use Boots tools"))
+                            })
+                            .child(div().flex_1())
+                            .child(compact_button(
+                                "add-key",
+                                if anonymous { "Connect" } else { "Save key" },
+                                Some(accent),
+                                valid && !ui.saving && !ui.choosing,
+                                cx.listener(|app, _, _, cx| app.update_router(Update::Add, cx)),
+                            )),
+                    ),
+            )
             .when_some(ui.error, |el, error| el.child(note(error).p(px(10.))));
         if !self.admin() || !ui.info.as_ref().is_some_and(|i| i.server) {
             return block;

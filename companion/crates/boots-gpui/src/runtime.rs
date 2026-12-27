@@ -208,6 +208,10 @@ pub fn phone_provider(
         Provider::Codex => Remote::Codex,
         Provider::Claude => Remote::Claude,
         Provider::Antigravity => Remote::Antigravity,
+        Provider::OpenCode => Remote::OpenCode,
+        Provider::Copilot => Remote::Copilot,
+        Provider::Ollama => Remote::Ollama,
+        Provider::LmStudio => Remote::LmStudio,
     };
     LiveConnection(runtime().spawn(async move {
         loop {

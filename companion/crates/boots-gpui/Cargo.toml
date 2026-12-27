@@ -16,6 +16,7 @@ boots-credentials = { path = "../boots-credentials" }
 boots-pairing = { path = "../boots-pairing" }
 futures = "0.3"
 gpui = "0.3"
+reqwest.workspace = true
 qrcode = { version = "0.15", default-features = false }
 # Compile Metal shaders at app startup instead of in gpui_platform_apple's build.rs.
 # Avoids Xcode 16.3+ build failures when `xcrun metal` works in the shell but Cargo's
