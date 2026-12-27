@@ -8,6 +8,7 @@
     "preview": "serve out -l tcp://127.0.0.1:4187",
     "test": "playwright test",
     "typecheck": "next typegen && tsc --noEmit",
+    "social-card": "playwright screenshot --viewport-size=1200,630 scripts/social-card.html app/boots-crew.png",
     "catalog": "node scripts/catalog.mjs",
     "predev": "node scripts/assets.mjs",
     "prebuild": "node scripts/assets.mjs"

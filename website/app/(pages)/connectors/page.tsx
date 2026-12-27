@@ -1,9 +1,14 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { IconArrowUpRight } from "@tabler/icons-react";
+import { pageMetadata } from "../../metadata";
 import { Catalog } from "./Catalog";
 
-export const metadata = { title: "Connector directory · Boots" };
+export const metadata = pageMetadata(
+  "/connectors/",
+  "Connector directory · Boots",
+  "Explore the apps and tools your Boots bots can use. Find connectors for your calendar, inbox, projects and more.",
+);
 
 export default function ConnectorsPage() {
   return (

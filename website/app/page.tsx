@@ -8,7 +8,14 @@ import { Faq } from "../components/Faq";
 import { Start } from "../components/Start";
 import { Hosting, StudioIntro } from "../components/Explore";
 import { Motion } from "../components/Motion";
+import { pageMetadata } from "./metadata";
 import "../components/bento.css";
+
+export const metadata = pageMetadata(
+  "/",
+  "Boots — Your own AI crew",
+  "Run your own AI bots with memory, tools and scheduled routines. Chat on desktop, mobile or Discord. Boots is free and open source.",
+);
 
 export default function Home() {
   return (

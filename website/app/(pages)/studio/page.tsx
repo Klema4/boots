@@ -1,6 +1,11 @@
+import { pageMetadata } from "../../metadata";
 import { Studio } from "./Studio";
 
-export const metadata = { title: "Bot studio · Boots" };
+export const metadata = pageMetadata(
+  "/studio/",
+  "Bot studio · Boots",
+  "Design your own Boots avatar. Choose a shape, color and expression, then save your bot as an SVG.",
+);
 
 export default function StudioPage() {
   return (

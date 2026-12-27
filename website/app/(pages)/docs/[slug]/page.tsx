@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { IconArrowUpRight, IconArrowRight } from "@tabler/icons-react";
 import { Avatar } from "../../../../components/Avatar";
+import { pageMetadata } from "../../../metadata";
 import { articles } from "../articles";
 
 type Props = {params: Promise<{slug: string}>};
@@ -13,7 +14,8 @@ export function generateStaticParams() {
 export async function generateMetadata({params}: Props) {
   const {slug} = await params;
   const guide = articles.find(item => item.slug === slug);
-  return { title: guide?.title + " · Boots guides", description: guide?.intro };
+  if (!guide) notFound();
+  return pageMetadata(`/docs/${slug}/`, guide.title + " · Boots guides", guide.intro);
 }
 
 export default async function Manual({params}: Props) {
