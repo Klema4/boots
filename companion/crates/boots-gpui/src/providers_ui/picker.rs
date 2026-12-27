@@ -170,6 +170,22 @@ impl BootsApp {
         }
     }
 
+    fn pick_route(&mut self, route: &ChatRoute, window: &mut Window, cx: &mut Context<Self>) {
+        if self.streaming || !self.provider_settings.picker.open {
+            return;
+        }
+        self.provider_settings.picker.open = false;
+        let Some(id) = self.selected_bot_id.clone() else {
+            self.show_toast("Create or select a bot to choose its chat model.", cx);
+            return;
+        };
+        self.prefs.select_route(id, route.clone());
+        self.sync_phone_providers();
+        self.prefs.save();
+        window.focus(&self.composer_field.read(cx).focus_handle(cx), cx);
+        self.show_toast(format!("Selected {}", self.effective_chat_model()), cx);
+    }
+
     fn pick_model(
         &mut self,
         provider: Option<Provider>,
@@ -358,20 +374,20 @@ impl BootsApp {
                             .when(chosen, |el| {
                                 el.child(icons::icon(IconName::Check, 17., theme::text_primary()))
                             })
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                if app.streaming {
-                                    return;
+                            // Commit the pressed row before focus or catalog updates can
+                            // move it out from under the pointer between down and up.
+                            .on_mouse_down(gpui::MouseButton::Left, {
+                                let route = route.clone();
+                                cx.listener(move |app, _, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    app.pick_route(&route, window, cx);
+                                })
+                            })
+                            .on_click(cx.listener(move |app, event, window, cx| {
+                                if !matches!(event, gpui::ClickEvent::Mouse(_)) {
+                                    app.pick_route(&route, window, cx);
                                 }
-                                let Some(id) = app.selected_bot_id.clone() else {
-                                    return;
-                                };
-                                app.prefs.providers.remove(&id);
-                                app.prefs.routes.insert(id, route.clone());
-                                app.sync_phone_providers();
-                                app.prefs.save();
-                                app.provider_settings.picker.open = false;
-                                window.focus(&app.composer_field.read(cx).focus_handle(cx), cx);
-                                cx.notify();
                             })),
                     );
                 }

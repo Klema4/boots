@@ -187,6 +187,11 @@ impl UiPrefs {
         true
     }
 
+    pub fn select_route(&mut self, bot: String, route: boots_client::providers::ChatRoute) {
+        self.providers.remove(&bot);
+        self.routes.insert(bot, route);
+    }
+
     pub fn default_path() -> PathBuf {
         boots_credentials::config_dir().join("ui_prefs.json")
     }
@@ -265,6 +270,28 @@ mod tests {
         assert_eq!(restored.providers["first"].effort.as_deref(), Some("high"));
         assert_eq!(restored.providers["second"].provider, Provider::Antigravity);
         assert_eq!(restored.providers["second"].model, "model-b");
+    }
+
+    #[test]
+    fn free_server_model_replaces_only_the_selected_bots_provider() {
+        use crate::providers::{Provider, Selection};
+        use boots_client::providers::ChatRoute;
+
+        let mut prefs = UiPrefs::default();
+        for bot in ["first", "second"] {
+            prefs.providers.insert(bot.into(), Selection {
+                provider: Provider::Codex,
+                model: "previous".into(),
+                effort: None,
+            });
+        }
+        let route = ChatRoute::Server { model: "prime-intellect/intellect-4:free".into() };
+        prefs.select_route("first".into(), route.clone());
+        let restored: UiPrefs = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert_eq!(restored.routes["first"], route);
+        assert!(!restored.providers.contains_key("first"));
+        assert!(!restored.routes.contains_key("second"));
+        assert_eq!(restored.providers["second"].model, "previous");
     }
 
     #[test]
