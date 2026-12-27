@@ -4,6 +4,7 @@
 - [Discord](#chat-with-bots-on-discord)
 - [Routines](#routines)
 - [Asking another bot](#asking-another-bot)
+- [OpenRouter keys and server models](#openrouter-keys-and-server-models)
 - [Answers from your subscription](#answers-from-your-subscription)
 - [Bot computers](#bot-computers)
 - [Delegating work to CLI agents](#delegating-work-to-cli-agents)
@@ -53,9 +54,21 @@ Automated runs use the bot’s current built-in connectors. Writes require both 
 
 In a private chat, try “Ask Petra to review this title” and include the title. Click the centered row with both avatars above the answer to read the message and reply, including after reopening the chat. Press Escape or click **Close chat** to return. The exchange stays in the original conversation.
 
-You can contact one other private bot you own per turn. Try “Have a three-round debate with Petra about the title.” A simple question defaults to one pair of messages. Discussions can run for up to 12 pairs (24 messages), with a separate model call for each reply. The recipient uses its own instructions without chat history, memory or tools. OpenRouter uses the recipient’s chat model. Desktop uses the current provider and supports text-only turns for this feature.
+You can contact one other private bot you own per turn. Try “Have a three-round debate with Petra about the title.” A simple question defaults to one pair of messages. Discussions can run for up to 12 pairs (24 messages), with a separate model call for each reply. The recipient uses its own instructions without chat history, memory or tools. With server credits, the recipient uses its own chat model. A personal OpenRouter key uses your selected model throughout the discussion. Desktop uses the current provider and supports text-only turns for this feature.
+
+## OpenRouter keys and server models
+
+**For admins.** Open **Settings → Models**, turn on **Limit server models**, select one or more IDs and click **Save access**. The server enforces this list even for older clients. If an existing bot or role specifies a model outside the list, Boots uses the permitted global chat model or the first selected model. Choose specific model IDs to control costs. Routing aliases can choose different underlying models. Until you enable the limit, all models are available.
+
+**For private chats.** In **Settings → Models**, give each personal key a name and click **Add key**. In the chat, click the logo beside Send or tap **+ → Models** on a phone. Choose the key by name and select a model. Each device remembers the choice per bot. Personal keys have their own catalog and work even without a server key. A failed request never switches to server credits. Personal turns skip automatic memory extraction and summarization.
+
+The server encrypts personal keys in its database and decrypts them to call OpenRouter. Only your account can list and use your keys through Boots. Use a server you trust and set a spending limit on each key. Shared bots, Discord and scheduled jobs use server credits.
 
 ## Answers from your subscription
+
+To use a signed-in provider from a phone, enable it under **Settings → Models → Use on my phone** on the computer. Pair the phone with the same Boots account, open a private chat and tap **+ → Models**. Choose a provider under **On your computer**. Boots uses the model selected for that bot on the computer when the provider matches. Otherwise it uses the provider default.
+
+Keep the computer awake with Boots running. The computer connects out to the server over `/v1/models/desktop/{provider}`. The server relays prompts and answers. CLI credentials stay on the computer. Enable this only on a trusted server, since the connection lets it submit prompts. An offline or busy computer cannot accept a new request. Reconnect or select another model and send again.
 
 Select a private bot and click the logo beside Send. Choose a model under a signed-in provider. The checkmark shows the current choice. Use the effort dropdown beside a model to select a supported level. Boots starts at Medium when available and remembers the chosen model and level per bot. Click a provider heading to collapse its models. The list comes from the installed CLIs. **Retry** refreshes a failed listing without sending a chat.
 

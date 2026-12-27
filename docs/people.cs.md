@@ -29,7 +29,15 @@ Jméno, avatar, instrukce a modely bota upravíte v samostatném okně **Bot set
 - Správce může u svého bota zapnout **Everyone on this server** a potvrdit volbu přes **Share with everyone**. Přístup automaticky získají i budoucí členové. Po vypnutí zůstávají platná individuální oprávnění označená **Direct access**.
 - Zpráva uživatele se ostatním zobrazí po uložení. Odpověď bota uvidí po jejím dokončení. V jednom chatu může probíhat jedna odpověď. Při souběhu vyčkejte na dokončení a zprávu po kontrole odešlete znovu.
 
+## OpenRouter a výběr modelů
+
+Správce v **Settings → Models** zapne **Limit server models**, vybere jeden nebo více modelů a potvrdí je přes **Save access**. Bez tohoto omezení lze se serverovým klíčem použít celý katalog. Pokud dříve nastavený model už není povolený, server použije povolený výchozí model chatu nebo první model ze seznamu.
+
+V **Settings → Models** můžete přes **Add key** uložit více pojmenovaných klíčů pro svůj účet. V soukromém chatu vyberte klíč a model přes ikonu vedle odesílání, na telefonu přes **+ → Models**. Při chybě osobního klíče se požadavek automaticky neopakuje na účet serveru. Server ukládá klíče šifrovaně a při volání OpenRouteru je dešifruje. Používejte jen server, kterému důvěřujete.
+
 ## Vlastní předplatné
+
+Pro použití z telefonu zapněte na počítači v **Settings → Models → Use on my phone** vybrané poskytovatele. Na telefonu spárovaném se stejným účtem otevřete soukromý chat a přes **+ → Models** vyberte poskytovatele v části **On your computer**. Počítač musí být vzhůru a Boots musí běžet. Přihlášení zůstává na počítači. Server přes toto spojení může posílat požadavky, proto ho zapínejte jen na důvěryhodném serveru.
 
 V soukromém chatu klikněte na logo vedle tlačítka pro odeslání. Vyberte model v nabídce Codexu, Claude Code nebo Antigravity. Fajfka označuje aktivní model. Kliknutím na nadpis můžete skupinu sbalit. Výběr se pro daného bota uloží na tomto počítači i po restartu. Položkou **Boots server** se vrátíte k modelu na serveru.
 
@@ -47,7 +55,7 @@ Sdílení bota nezpřístupní vaše předplatné ostatním. Sdílené chaty a n
 
 Aktualizujte server i aplikaci. Boots Companion otevírá jedno spojení na `/v1/live` přes WSS pro HTTPS nebo WS pro HTTP. Změny chatů, reakcí, profilů a sdílení oznamuje server. Obsah si aplikace načítá přes API podle aktuálních práv. Při výpadku se pokusí znovu připojit po 1, 2, 4 a dalších sekundách až do intervalu 30 sekund. Po připojení obnoví seznam botů a otevřený chat.
 
-Při použití vlastního předplatného se pro každou zprávu otevírá další spojení na `/v1/sessions/{id}/desktop`. Pokud používáte vlastní reverzní proxy, povolte na obou cestách WebSocket Upgrade a předávání hlavičky Authorization. Caddy z instalátoru to dělá samo.
+Při použití vlastního předplatného na počítači se pro každou zprávu otevírá další spojení na `/v1/sessions/{id}/desktop`. Pro telefon počítač udržuje spojení na `/v1/models/desktop/{provider}`. Pokud používáte vlastní reverzní proxy, povolte na všech třech cestách WebSocket Upgrade a předávání hlavičky Authorization. Caddy z instalátoru to dělá samo.
 
 ## Nastavení registrací
 

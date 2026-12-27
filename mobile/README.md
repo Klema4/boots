@@ -41,6 +41,10 @@ In the desktop app, open **Settings → Account → Connect a phone** and scan t
 
 The phone must reach the server, see [Problems](../docs/server.md#problems) if it does not. A server that you run from source listens only on your computer, start it with `BOOTS_LISTEN=0.0.0.0:8080`.
 
+## Choose a model
+
+Tap **+ → Models** in chat to choose a server model. In private chats you can also select a [personal OpenRouter key](../docs/features.md#openrouter-keys-and-server-models) or use Codex, Claude Code or Antigravity from your computer. Enable each provider in **Settings → Models → Use on my phone** on the computer, then keep Boots open and the computer awake. Both devices must use the same Boots account.
+
 ## Development
 
 ```bash

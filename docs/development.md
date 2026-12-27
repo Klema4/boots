@@ -103,7 +103,13 @@ Boots separates **roles** (chat, sub-agent, memory compaction, embeddings, routi
 **API**
 
 - `GET /v1/settings/models` — global JSON + effective map + file defaults
-- `PATCH /v1/settings/models` — update global settings (authenticated)
+- `PATCH /v1/settings/models` — update global defaults (admin), preserving the server model list
+- `GET /v1/models/providers` — server availability, allowed IDs, personal key names and handles, connected providers
+- `GET /v1/models/catalog` — server picker IDs. Add `?full=true` for the public catalog as an admin or personal key owner
+- `PUT /v1/models/allowed` — replace the ordered list of server model IDs (admin). An empty array restores unrestricted access
+- `POST /v1/models/keys` and `DELETE /v1/models/keys/{id}` — add a personal key with `label` and `key`, or delete your own key
+- `POST /v1/sessions/{id}/routed` — send a chat message with an explicit `route` from `boots_stream::providers::ChatRoute`. Using a distinct URL prevents older servers from silently billing their default key
+- `WS /v1/models/desktop/{provider}` — a computer offers a provider to devices on the same account
 - `GET /v1/models/roles` — effective role → OpenRouter slug map
 - `PATCH /v1/bots/:id` — optional `chat_model`, `sub_agent_model`, `role_overrides`
 

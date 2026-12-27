@@ -19,7 +19,7 @@ New members get their own private bot. They can also see bots shared with **Ever
 
 Each code works once. The join password is only for signing up. Devices stay signed in for 90 days. Before you sign out, get a new code or keep another device signed in.
 
-Everyone's answers from the server are paid with its one OpenRouter key, so set a spending limit there.
+Set a spending limit for the shared OpenRouter key. In **Settings → Models**, admins can restrict which models use it. People can also [add personal keys](features.md#openrouter-keys-and-server-models) or [connect their computer to a phone](features.md#answers-from-your-subscription) for private chats.
 
 ## Share a bot
 
