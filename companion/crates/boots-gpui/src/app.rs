@@ -136,6 +136,7 @@ enum BotAction {
     Open,
     NewChat,
     Memory,
+    Vault,
     Edit,
     Share,
     Group,
@@ -189,6 +190,7 @@ pub(crate) enum Overlay {
     CreateBot,
     Routine,
     Memory,
+    Vault,
     Connectors,
     Settings(SettingsTab),
     Bot(BotTab),
@@ -371,6 +373,7 @@ pub struct BootsApp {
     pub(crate) conn_tenant_field: Entity<LineInput>,
 
     // Core data
+    pub(crate) vault: Option<crate::vault_ui::VaultUi>,
     pub(crate) memory: crate::memory_ui::MemoryUi,
     pub(crate) new_memory_field: Entity<LineInput>,
     pub(crate) memory_search: Entity<LineInput>,
@@ -545,6 +548,7 @@ impl BootsApp {
             conn_client_id_field: cx.new(|cx| LineInput::new("", "OAuth Client ID", cx)),
             conn_client_secret_field: cx.new(|cx| LineInput::password("OAuth Client Secret", cx)),
             conn_tenant_field: cx.new(|cx| LineInput::new("", "common", cx)),
+            vault: None,
             memory: Default::default(),
             new_memory_field: cx.new(|cx| LineInput::new("", "Add a fact to remember…", cx)),
             memory_search,
@@ -678,6 +682,8 @@ impl BootsApp {
             self.dismiss_removal(window, cx);
         } else if self.bot_menu.take().is_some() {
             cx.notify();
+        } else if self.overlay == Overlay::Vault {
+            self.vault_back(window, cx);
         } else if self.connector_form_provider.is_some()
             && self.overlay == Overlay::Connectors
         {
@@ -1464,6 +1470,7 @@ impl BootsApp {
         self.session_request_seq = self.session_request_seq.wrapping_add(1);
         self.settings_view = None;
         self.reset_memory(cx);
+        self.vault = None;
         self.unread_bots.clear();
         self.connectors.clear();
         self.connector_catalog.clear();
@@ -1680,6 +1687,7 @@ impl BootsApp {
                 BotAction::NewChat,
             ),
             ("bot-memory", IconName::Brain, "Memory", BotAction::Memory),
+            ("bot-vault", IconName::Key, "Vault", BotAction::Vault),
             (
                 "bot-edit",
                 IconName::Settings,
@@ -1732,6 +1740,7 @@ impl BootsApp {
             .when(!self.group_menu_open, |menu| menu.children(
                 items
                     .into_iter()
+                    .filter(|(_, _, _, action)| *action != BotAction::Vault || (bot.owned && !bot.shared))
                     .filter(|(_, _, _, action)| bot.owned || !matches!(action, BotAction::Edit | BotAction::Archive | BotAction::Delete))
                     .map(|(key, icon, label, action)| {
                         let target = id.clone();
@@ -1750,6 +1759,7 @@ impl BootsApp {
                                 BotAction::Archive | BotAction::Delete => {
                                     this.confirm_remove_bot(target.clone(), action == BotAction::Delete, window, cx);
                                 }
+                                BotAction::Vault => this.open_vault(target.clone(), None, window, cx),
                                 BotAction::Memory => this.open_memory(target.clone(), window, cx),
                                 BotAction::Edit | BotAction::Share => {
                                     this.bot_action(target.clone(), BotAction::Open, cx);
@@ -3295,6 +3305,7 @@ impl BootsApp {
                 let memory_view = cx.entity();
                 let photo_view = cx.entity();
                 let exchange = line.dialogue.as_ref().map(|d| self.exchange_link(idx, d, message_width, cx));
+                let vault_card = self.vault_card(idx, line, cx);
                 let row = chat_message_row(
                     MessageRow {
                         selection: crate::widgets::BubbleSelection::new(&msg_id_str, window, cx),
@@ -3314,7 +3325,7 @@ impl BootsApp {
                         text: line.text.clone(),
                         images: &line.images,
                         reactions: &line.reactions,
-                        tool_calls: if exchange.is_some() { &[] } else { &line.tool_calls },
+                        tool_calls: if exchange.is_some() || vault_card.is_some() { &[] } else { &line.tool_calls },
                         tools_expanded: line.tools_expanded,
                         accent,
                         grouped_with_prev: grouped_prev,
@@ -3400,7 +3411,11 @@ impl BootsApp {
                         }
                     }),
                 );
-                if let Some(link) = exchange {
+                if let Some(card) = vault_card {
+                    div().w_full().flex_shrink_0()
+                        .when(!line.text.is_empty(), |el| el.child(row))
+                        .child(card).into_any_element()
+                } else if let Some(link) = exchange {
                     div().w_full().flex_shrink_0().child(link)
                         .when(!line.text.is_empty() || line.choices.is_some(), |el| el.child(row))
                         .into_any_element()
@@ -3524,7 +3539,13 @@ impl BootsApp {
                     )
                     .when(layer == Layer::Plus, |el| {
                         let active_conns = self.active_connectors_count();
+                        let vault = self.selected_bot().filter(|bot| bot.owned && !bot.shared).map(|bot| {
+                            let bot = bot.id.clone();
+                            crate::widgets::popover_menu_item("cpm-vault", crate::icons::IconName::Key, "Vault", false,
+                                cx.listener(move |app, _, window, cx| app.open_vault(bot.clone(), None, window, cx))).into_any_element()
+                        });
                         el.child(composer_plus_menu(
+                            vault,
                             frame,
                             active_conns,
                             cx.listener(|this, _, _, cx| {
@@ -4201,6 +4222,9 @@ impl BootsApp {
                 },
                 |el, tab| el.child(self.render_bot_dialog(tab, frame, cx)),
             )
+            .when(overlay == Overlay::Vault, |el| {
+                el.children(self.render_vault(frame, viewport.height - px(36.), cx))
+            })
             .when(overlay == Overlay::Memory, |el| {
                 el.child(self.render_memory_modal(frame, cx))
             })
@@ -4300,6 +4324,7 @@ pub fn init(cx: &mut App) {
                     if !window.is_window_active() {
                         app.bot_menu = None;
                         app.release_desktop();
+                        app.hide_vault_secret(cx);
                     }
                     cx.notify();
                     #[cfg(target_os = "macos")]
@@ -4418,6 +4443,10 @@ impl BootsApp {
                             app.bots = bots;
                             app.sync_groups();
                             app.bots_request += 1;
+                            if app.overlay == Overlay::Vault && app.vault.as_ref().is_some_and(|v| !app.bots.iter().any(|b| b.id==v.bot && b.owned && !b.shared)) {
+                                app.vault = None;
+                                app.overlay=Overlay::None;
+                            }
                             if app.overlay == Overlay::Memory && !app.bots.iter().any(|b| b.id==app.memory.bot) {
                                 app.reset_memory(cx);
                                 app.overlay=Overlay::None;

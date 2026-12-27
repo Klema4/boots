@@ -2194,6 +2194,7 @@ pub fn composer_bar(
 
 /// Floating `+` composer menu.
 pub fn composer_plus_menu(
+    vault: Option<gpui::AnyElement>,
     frame: motion::Frame,
     active_connectors: usize,
     on_attach: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
@@ -2271,6 +2272,7 @@ pub fn composer_plus_menu(
             false,
             on_memory,
         ))
+        .children(vault)
         .child(popover_menu_item(
             "cpm-prompts",
             icons::IconName::Sparkles,

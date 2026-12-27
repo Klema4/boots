@@ -132,6 +132,12 @@ impl LineInput {
         input
     }
 
+    pub fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
+        self.masked = masked;
+        self.last_layout = None;
+        cx.notify();
+    }
+
     pub fn pairing_code(cx: &mut Context<Self>) -> Self {
         Self {
             area: None,
@@ -482,6 +488,9 @@ impl EntityInputHandler for LineInput {
     ) -> Option<String> {
         let range = self.range_from_utf16(&range_utf16);
         actual_range.replace(self.range_to_utf16(&range));
+        if self.masked {
+            return Some("•".repeat(self.content[range].encode_utf16().count()));
+        }
         Some(self.content[range].to_string())
     }
 
@@ -1009,14 +1018,14 @@ impl Render for LineInput {
             }))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(|this, _: &Copy, _, cx| {
-                if !this.selected_range.is_empty() {
+                if !this.masked && !this.selected_range.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(
                         this.content[this.selected_range.clone()].to_string(),
                     ));
                 }
             }))
             .on_action(cx.listener(|this, _: &Cut, window, cx| {
-                if !this.selected_range.is_empty() {
+                if !this.masked && !this.selected_range.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(
                         this.content[this.selected_range.clone()].to_string(),
                     ));

@@ -20,6 +20,7 @@ mod routines_ui;
 mod runner_ui;
 mod runtime;
 mod theme;
+mod vault_ui;
 mod widgets;
 
 use gpui_platform::application;
