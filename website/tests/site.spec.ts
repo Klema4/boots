@@ -70,6 +70,7 @@ test("a pulled guide springs home and can also be activated by keyboard", async 
   const guide = page.getByRole("button", { name: "Animate Nova" });
   await expect(guide).toBeEnabled();
   await guide.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await expect(page.locator('.portrait path:not([visibility="hidden"])')).toHaveCount(0);
   const { x, y, width, height } = (await guide.boundingBox())!;
   const portrait = page.locator(".portrait").nth(1);
   await page.mouse.move(x + width / 2, y + height / 2);
@@ -81,7 +82,9 @@ test("a pulled guide springs home and can also be activated by keyboard", async 
   const heart = portrait.locator("path").first();
   await expect(heart).toHaveAttribute("stroke-dashoffset", "-1");
   await guide.press("Enter");
-  await expect(heart).not.toHaveAttribute("stroke-dashoffset", "-1");
+  await expect(heart).toHaveAttribute("visibility", "visible");
+  await expect(heart).toHaveAttribute("stroke-dashoffset", "-1");
+  await expect(portrait.locator('path:not([visibility="hidden"])')).toHaveCount(0);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(guide).toBeDisabled();
 });

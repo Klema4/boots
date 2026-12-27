@@ -26,12 +26,16 @@ function accent(surface: HTMLElement, shape: Shape, color: string) {
     path.setAttribute("stroke", i ? "#ffb12e" : color);
     path.setAttribute("stroke-width", i ? "1.2" : "1.9");
     path.setAttribute("pathLength", "1");
-    path.setAttribute("stroke-dasharray", "1 1");
+    // A round cap can paint a dot even when the visible dash has zero length.
+    path.setAttribute("visibility", "hidden");
+    path.setAttribute("stroke-dasharray", "1 2");
     path.setAttribute("stroke-dashoffset", "1");
     svg.append(path);
     const at = .11 + i * .065;
-    draw.to(path, { attr: { "stroke-dashoffset": 0 }, duration: .32, ease: "power2.out" }, at)
-      .to(path, { attr: { "stroke-dashoffset": -1 }, duration: .41, ease: "power2.in" }, at + .39);
+    draw.set(path, { attr: { visibility: "visible" } }, at)
+      .to(path, { attr: { "stroke-dashoffset": 0 }, duration: .32, ease: "power2.out" }, at)
+      .to(path, { attr: { "stroke-dashoffset": -1 }, duration: .41, ease: "power2.in" }, at + .39)
+      .set(path, { attr: { visibility: "hidden" } });
   });
   return draw;
 }
