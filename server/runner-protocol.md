@@ -76,6 +76,8 @@ Choose **Display mode** in **Settings → Computers**. The server captures the s
 
 When the paired helper advertises terminal support, the server offers the `computer` function to private chats over OpenRouter and the desktop WebSocket. The `status` action never wakes a guest. The `shell` action runs a command as the unprivileged user in this bot’s Linux guest. Each command starts in `/work`. Boots limits commands to 4,000 bytes, a 12-second timeout and 8 KiB of output. The host snapshots `/work` after each completed shell operation. The selected model receives the exit code and output. Avoid secrets. Commands cannot be combined with connector actions, delegated CLI work or memory operations in the same turn. The server checks session ownership and guest generation before dispatch and on result delivery. A manual controller blocks new commands. An already dispatched command may finish.
 
+An updated Docker helper advertises `vault_env: true` on connection. When the admin enables **Vault connections** and the owner grants access, a private shell call may include `"vault_env":"DATABASE_URL"`. The server rechecks the owner, session, generation and vault revision and returns one credential in the authenticated installer response. Keep response bodies out of logs. The helper uses stdin to reach the isolated client and gives the shell a temporary reference for [boots-vault](../docs/vault.md#use-postgresql-on-a-bots-computer). The Docker network remains disabled. The helper relays one connection to a pinned public IPv4 address, independently of the web proxy. Revoking a grant blocks future dispatch and suppresses late results. Already dispatched operations may complete.
+
 Image-capable clients call `screen` before sending input through the same function. Each action returns a fresh screenshot. Use another `screen` after a slow page load. Pointer coordinates are integer pixels from the upper left of the latest 1152 × 720 screenshot in this turn.
 
 | Action | Input |
@@ -105,12 +107,14 @@ Docker is the default. QEMU/KVM requires x86_64 Linux, KVM API 12, QEMU 7.2+ wit
 
 ## Admin limits
 
-The admin's device JWT authorizes `GET`, `PUT` and `PATCH /v1/settings/runners`. PATCH accepts only `display_mode` with `headless`, `on_demand` or `desktop`. PUT replaces the policy. Omitted keys take their defaults. GET returns the effective policy. The defaults below are examples for sizing, not a measurement of available hardware. Set host totals at or below real capacity. Leave room for supervisor and hypervisor overhead in the reserves.
+The admin's device JWT authorizes `GET`, `PUT` and `PATCH /v1/settings/runners`. PATCH accepts one change to `display_mode` (headless, on_demand or desktop), `web` (boolean) or `vault_env` (boolean). PUT replaces the policy. Omitted keys take their defaults. GET returns the effective policy. The defaults below are examples for sizing, not a measurement of available hardware. Set host totals at or below real capacity. Leave room for supervisor and hypervisor overhead in the reserves.
 
 ```json
 {
   "runtime": "docker",
   "display_mode": "on_demand",
+  "web": false,
+  "vault_env": false,
   "vm": {"vcpu": 1, "ram_mib": 2048, "disk_mib": 8192},
   "overrides": {},
   "max_vms": 2,
