@@ -308,3 +308,25 @@ test("the entire demo stays legible before, during and after its entrance", asyn
   await page.getByRole("button", { name: "Library" }).click();
   await expect(page.locator(".memory-note")).toHaveCSS("opacity", "1");
 });
+
+test("chat details slide both ways and switching bots cancels a typing reply", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const toggle = page.getByRole("button", { name: "Chat details" });
+  await toggle.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  const conversation = page.locator(".conversation");
+  const width = () => conversation.evaluate(el => el.clientWidth);
+  const original = await width();
+  await toggle.click();
+  await expect.poll(width, { intervals: [24, 50] }).toBeGreaterThan(original + 5);
+  expect(await width()).toBeLessThan(original * 1.4);
+  await expect.poll(width).toBeGreaterThan(original * 1.4);
+  await toggle.click();
+  await expect.poll(width).toBe(original);
+  await page.locator(".composer").click();
+  await expect(page.locator(".typing")).toBeVisible();
+  await page.locator(".pinned").getByText("Nova").click();
+  await expect(page.locator(".typing, .follow-up")).toHaveCount(0);
+  await page.locator(".composer").click();
+  await expect(page.locator(".reply.follow-up")).toBeVisible();
+});
