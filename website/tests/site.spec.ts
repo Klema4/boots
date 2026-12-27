@@ -390,3 +390,35 @@ test("studio can undo and redo a shuffle and export while moving", async ({ page
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(button("Play preview")).toBeHidden();
 });
+
+test("host examples support manual browsing with reduced motion", async ({ page }) => {
+  await page.goto("/");
+  const models = page.getByRole("group", { name: "Hosting examples" });
+  await expect(models.getByLabel("Pause hosts")).toBeHidden();
+  await models.getByLabel("Next host").click();
+  await expect(models).toContainText("Mac mini");
+  await models.getByLabel("Next host").click();
+  await expect(models).toContainText("VPS");
+  await models.getByLabel("Next host").click();
+  await expect(models).toContainText("Pi board");
+  await models.getByLabel("Previous host").click();
+  await expect(models).toContainText("VPS");
+});
+
+test("host rotation only runs in view and stops on manual selection", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.clock.install();
+  await page.goto("/");
+  const models = page.getByRole("group", { name: "Hosting examples" });
+  await expect(page.locator("html")).toHaveClass(/live/);
+  await page.clock.fastForward(6000);
+  await expect(models).toContainText("Pi board");
+  await models.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await expect(models).toBeInViewport({ ratio: .5 });
+  await page.clock.fastForward(6000);
+  await expect(models).toContainText("Mac mini");
+  await models.getByLabel("Next host").click();
+  await page.clock.fastForward(6000);
+  await expect(models).toContainText("VPS");
+  await expect(models.getByLabel("Play hosts")).toBeVisible();
+});

@@ -74,10 +74,9 @@ function hosting(root: HTMLElement) {
     .from(".devices .glint", { scale: 0, rotation: 70, stagger: .25 }, .52)
     .from(".discord", { x: -36, y: 21, rotation: 3, scale: .86, opacity: 0 }, 1.48)
     .from(".discord svg, .discord span", { y: 8, opacity: 0, stagger: .13 }, 1.58);
-  reveal(".server-art")
-    .from(".server-stack", { y: 20, scale: .9, duration: 1.4 })
-    .from(".unit", { yPercent: -44, opacity: 0, stagger: .24, clearProps: "transform" })
-    .from(".unit .avatar", { rotation: 35, scale: .35, transformOrigin: "center", opacity: 0 }, .7);
+  reveal(".hosts")
+    .from(".machines", { y: 14, scale: .94, duration: 1.1 })
+    .from(".host-controls button", { y: 5, stagger: .06, duration: .56, clearProps: "transform" }, .15);
   reveal(".ram-card")
     .from(".ram-card h3, .ram-card p", { opacity: 0, y: 12, stagger: .17 })
     .from(".meter i", { scaleY: .03, duration: 1.32, ease: "sine.inOut", stagger: .032 }, .04);

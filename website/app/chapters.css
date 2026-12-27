@@ -111,21 +111,6 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px
 .discord { display: flex; gap: 14px; align-items: center; position: absolute; bottom: 6%; left: 9%; background: #343541; padding: 15px 20px; border-radius: 24px; rotate: -7deg; box-shadow: 0 12px 24px #0003; }
 .discord small { color: #a4a8f4; margin-left: 4px; font-size: 12px; }
 .discord p { font-size: 14px; }
-.server-stack { width: 68%; max-width: 144px; aspect-ratio: 1; position: relative; translate: 0 16%; }
-.unit {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: linear-gradient(140deg, #fff, #eef2ff);
-  border-radius: 20%;
-  transform: scaleY(.55) rotate(-35deg);
-  box-shadow: -2px 3px 1px #bfc9e1, -6px 9px 1px #cdd7ec, -12px 18px 1px #bcc9e5, -17px 26px 0 #b5c3de, -34px 50px 38px #56699365;
-}
-.unit:nth-child(2) { top: -20%; bottom: 20%; }
-.unit:last-child { top: -40%; bottom: 40%; }
-.unit::after { content: ""; position: absolute; height: 5%; width: 5%; bottom: -9%; right: 28%; border-radius: 50%; background: #09bd6c; }
-.unit .avatar { font-size: clamp(38px, 5vw, 68px); }
 @media(max-width: 760px) {
   .lineup { margin-bottom: 36px; }
   .lineup svg { font-size: 10vw; }

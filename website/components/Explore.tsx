@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { IconArrowRight, IconArrowUpRight, IconBrandGithubFilled, IconBrandDiscordFilled, IconClock, IconWifi, IconBattery4, IconAntennaBars5, IconPlus, IconArrowUp } from "@tabler/icons-react";
 import { Avatar } from "./Avatar";
+import { HostModels } from "./HostModels";
 
 const lineup = [
   ["cloud", "#74c0ff", "sleepy"], ["bear", "#ff9348", "grin"], ["heart", "#ff71a2", "kitty"],
@@ -59,16 +60,11 @@ export function Hosting() {
         </div>
         <div className="host-card">
           <div className="night-copy">
-            <h3>Host it at home.</h3>
-            <p>A Raspberry Pi, a home server or a VPS can run Boots. Your model provider handles the replies.</p>
-            <Link href="/docs/models/">Choose a model <IconArrowRight size={18}/></Link>
+            <h3>Host it yourself.</h3>
+            <p>Run Boots on a Raspberry Pi, a Mac mini or a VPS. Your model provider handles the replies.</p>
+            <Link href="/docs/start/">Set up your server <IconArrowRight size={18}/></Link>
           </div>
-          <div className="server-art" aria-hidden="true">
-            <div className="server-stack">
-              <div className="unit" /><div className="unit" />
-              <div className="unit"><Avatar shape="hexagon" tilted color="#ff941c" /></div>
-            </div>
-          </div>
+          <HostModels />
         </div>
         <div className="ram-card">
           <h3>~10 MB</h3>
