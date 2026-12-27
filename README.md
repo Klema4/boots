@@ -22,7 +22,7 @@ You need a machine with 64-bit Linux that stays on: a VPS, a home server or a Ra
 curl -fsSL https://github.com/Klema4/boots/releases/latest/download/install.sh | bash
 ```
 
-It installs Docker if you agree, asks two questions and shows a QR code for your phone.
+It installs Docker if you agree and shows a QR code once your server address works.
 
 <details>
 <summary><b>Question 1: How will your devices reach the server?</b></summary>
@@ -30,9 +30,9 @@ It installs Docker if you agree, asks two questions and shows a QR code for your
 
 | Answer | When to pick it | What you need |
 | --- | --- | --- |
-| **Home network** | A Raspberry Pi or a computer at home | Nothing. It works only at home and is not encrypted |
+| **Home network** | A Raspberry Pi or a computer at home | A trusted local network. Traffic is unencrypted |
 | **My own domain** | A VPS | A domain whose DNS record points to the server, and open ports 80 and 443. HTTPS is set up for you |
-| **My own proxy** | nginx, Cloudflare Tunnel or similar already runs there | Point it to `127.0.0.1:8080` and let WebSockets through |
+| **My own proxy** | Apache, nginx, Cloudflare Tunnel or similar already runs there | [Forward requests and WebSockets](docs/server.md#your-own-proxy) to the local address the installer prints |
 
 Want to reach a server at home from anywhere, without a domain? See [Reach it from outside](docs/server.md#reach-a-server-at-home-from-outside).
 

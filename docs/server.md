@@ -4,6 +4,7 @@ The [quick start](../README.md#1-start-the-server) is enough for most people. Th
 
 - [What you need](#what-you-need)
 - [Your own domain](#your-own-domain)
+- [Your own proxy](#your-own-proxy)
 - [Raspberry Pi and home servers](#raspberry-pi-and-home-servers)
 - [Reach a server at home from outside](#reach-a-server-at-home-from-outside)
 - [Settings](#settings)
@@ -27,6 +28,26 @@ The [quick start](../README.md#1-start-the-server) is enough for most people. Th
 
 [Caddy](https://caddyserver.com/docs/automatic-https) gets the certificate and renews it. If the name does not work yet when the installer ends, fix the DNS record or the firewall. Nothing has to be installed again.
 
+## Your own proxy
+
+If Apache, nginx or another proxy already serves sites on this machine, choose **My own proxy**. Enter the address your devices will use, such as `https://boots.example.com`. Boots listens on the loopback address and leaves the existing web server in place.
+
+Forward the whole site to the address printed by the installer. Both `/v1/live` and `/v1/sessions/…/desktop` need WebSockets and the `Authorization` header. Let chat replies stream through without buffering.
+
+For [Apache 2.4.47 or newer](https://httpd.apache.org/docs/2.4/mod/mod_proxy.html#upgrading), enable `proxy`, `proxy_http` and `headers`. Put these directives in the HTTPS virtual host for the Boots subdomain. Replace `18080` with the port the installer printed.
+
+```apache
+ProxyRequests Off
+ProxyPreserveHost On
+RequestHeader set X-Forwarded-Proto "https"
+ProxyPass / http://127.0.0.1:18080/ upgrade=websocket timeout=600
+ProxyPassReverse / http://127.0.0.1:18080/
+```
+
+On Debian or Ubuntu, run `sudo apache2ctl configtest && sudo systemctl reload apache2`. For [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/), use the same local address as the tunnel's HTTP service.
+
+Run `~/boots/boots check` to test the local server and the address your devices use. If the local check passes but the public address returns 404 or a different website, check the domain and the proxy destination. Visit `https://boots.example.com/v1/info` on your phone using your own domain. Once it shows `boots-server`, run `~/boots/boots pair` for a fresh code.
+
 ## Raspberry Pi and home servers
 
 Install the 64-bit Raspberry Pi OS (Lite is enough), connect over SSH and run the installer with **Home network**.
@@ -45,9 +66,7 @@ The simplest way is [Tailscale](https://tailscale.com), a private network betwee
 
 Tailscale encrypts the connection, so this is safe without HTTPS.
 
-With a domain, you can use a tunnel such as [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/). Install with **My own proxy** and point the tunnel to `http://127.0.0.1:8080`.
-
-Any proxy in front of Boots has to pass WebSockets and the `Authorization` header on `/v1/live` and `/v1/sessions/…/desktop`, and must not buffer replies.
+With a domain, you can also [use your own proxy or a tunnel](#your-own-proxy).
 
 ## Settings
 
@@ -58,7 +77,7 @@ They are in `.env` in the folder of the server. After a change, run `./boots res
 | `BOOTS_PUBLIC_URL` | The address your devices use. Pairing codes contain it |
 | `OPENROUTER_API_KEY` | Pays for the answers. Empty means test replies |
 | `BOOTS_BIND` | `127.0.0.1` for this machine only, `0.0.0.0` for the whole network |
-| `BOOTS_PORT` | Port on this machine, `8080` by default |
+| `BOOTS_PORT` | Defaults to `8080`. On first install, if that port is in use, Boots tries `18080` through `18089`. An explicit port stays fixed |
 | `COMPOSE_PROFILES` | `https` runs Caddy for the domain in `BOOTS_DOMAIN` |
 | `BOOTS_VERSION` | `latest`, or a version such as `1.2.0` to stay on |
 | `BOOTS_ALLOW_REGISTRATION` | `true` lets people create accounts without an invitation. Off by default |
@@ -141,6 +160,8 @@ sudo -u boots boots-server pair
 It listens on `127.0.0.1:8080`, so put a proxy with HTTPS in front of it, or set `BOOTS_LISTEN=0.0.0.0:8080` in `/etc/boots/secrets.env` for a home network. To update, replace `/usr/local/bin/boots-server` and restart the service.
 
 ## Problems
+
+**No pairing code appeared.** The installer waits to show a code until the configured address responds as Boots. Run `~/boots/boots check` to see which address needs attention. If your server cannot reach its own domain, check `/v1/info` from your device instead.
 
 **The code does not work.** It works once and for 15 minutes. Get a new one with `~/boots/boots pair`. Never run the setup again on a server with data.
 

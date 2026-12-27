@@ -7,6 +7,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 image="$1"
 work="$(mktemp -d)"
 port=18099
+# The test removes its own volumes. Never share them with a local Boots install.
+export COMPOSE_PROJECT_NAME="boots-install-test-$$"
 
 # The installer pulls the image, so it comes from a registry on this machine.
 docker run -d --name boots-test-registry -p 127.0.0.1:5055:5000 registry:2 >/dev/null
@@ -35,6 +37,41 @@ sign_in() { # read pairing output and print a device token
 }
 bots() { curl -fsS "http://127.0.0.1:$port/v1/bots" -H "Authorization: Bearer $1"; }
 
+echo "== detect port conflicts before starting Docker services"
+# Simulate an existing web server without taking over ports on the test host.
+mkdir "$work/bin"
+cat >"$work/bin/ss" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *"sport = :80"|*"sport = :8080"|*"sport = :18080") echo LISTEN ;;
+esac
+EOF
+chmod +x "$work/bin/ss"
+(
+  export PATH="$work/bin:$PATH"
+  if BOOTS_PORT=8080 bash <"$work/release/install.sh" >"$work/port.log" 2>&1; then exit 1; fi
+  grep -q 'Port 8080 is in use' "$work/port.log"
+  if BOOTS_MODE=domain BOOTS_DOMAIN=boots.example.com bash <"$work/release/install.sh" >"$work/domain.log" 2>&1; then exit 1; fi
+  grep -q 'BOOTS_MODE=proxy' "$work/domain.log"
+  [[ ! -e "$BOOTS_DIR/.env" ]]
+
+  echo "== a proxy pointing to another service must not produce a pairing code"
+  unset BOOTS_MODE BOOTS_PORT BOOTS_PUBLIC_URL OPENROUTER_API_KEY
+  # Choose domain, accept the switch to a proxy, point it at the registry (404).
+  # shellcheck disable=SC2016
+  printf '2\ny\nhttp://127.0.0.1:5055\n\n' | script -qec 'curl -fsSL "$BOOTS_SOURCE/install.sh" | bash' /dev/null >"$work/proxy.log"
+  grep -q '^BOOTS_PORT=18081$' "$BOOTS_DIR/.env"
+  grep -q '^COMPOSE_PROFILES=$' "$BOOTS_DIR/.env"
+  grep -q 'http://127.0.0.1:18081' "$work/proxy.log"
+  grep -q 'HTTP 404' "$work/proxy.log"
+  if grep -q '^ *Code ' "$work/proxy.log"; then exit 1; fi
+  if "$boots" check >"$work/check.log"; then exit 1; fi
+  grep -q 'Local server OK' "$work/check.log"
+  grep -q 'HTTP 404' "$work/check.log"
+  (cd "$BOOTS_DIR" && docker compose down --volumes)
+  rm "$BOOTS_DIR/.env"
+)
+
 echo "== install, piped like curl | bash"
 # As in an SSH session, stdout is a terminal but stdin comes from curl.
 # shellcheck disable=SC2016 # The shell started by script expands BOOTS_SOURCE.
@@ -43,6 +80,7 @@ script -qec 'curl -fsSL "$BOOTS_SOURCE/install.sh" | bash' /dev/null </dev/null 
   exit 1
 }
 token="$(sign_in <"$work/install.log")"
+"$boots" check
 bots "$token" | grep -q '"name":"Boots"'
 token="$("$boots" pair </dev/null | sign_in)"
 bots "$token" | grep -q '"name":"Boots"'
