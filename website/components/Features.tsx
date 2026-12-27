@@ -1,60 +1,88 @@
 "use client";
 
-import { useState } from "react";
-import { IconArrowsExchange, IconBrain, IconClock, IconDeviceDesktop, IconChevronRight } from "@tabler/icons-react";
+import { useRef, useState } from "react";
+import Image from "next/image";
+import { IconCheck, IconHeartFilled, IconPointerFilled, IconPlus } from "@tabler/icons-react";
+import { gsap } from "gsap";
+import { useMotion } from "./motionTools";
 import { Guide } from "./Guide";
 
 const features = [
   {
-    icon: IconBrain,
     title: "Personal memory",
-    description: "Choose a face, a model and instructions for each bot. Tell it what to remember for next time.",
-    example: "I remember you like short subject lines. How about “Fresh from the kiln”?",
+    description: "Teach your bot the little details you’d like it to remember.",
+    example: "You like short subject lines. How about “Fresh from the kiln”?",
+    art: <span className="memo">
+      <span className="memo-page"><i /><i /><i /></span>
+      <IconHeartFilled />
+    </span>,
   },
   {
-    icon: IconClock,
     title: "Scheduled routines",
-    description: "Ask for a one-time reminder or a regular update. Your server keeps the schedule even when your laptop is closed.",
-    example: "I’ll send you a list of unfinished drafts here every Friday at 3 PM.",
+    description: "Pick a time for a recurring task and get the result in your chat.",
+    example: "I’ll send you a draft of the studio newsletter every Friday at 8 AM.",
+    art: <span className="datebook">
+      <span className="calendar-leaf"><b>Friday</b>12</span>
+      <span className="dial"><i /><i /></span>
+    </span>,
   },
   {
-    icon: IconArrowsExchange,
     title: "Bot conversations",
-    description: "Have one bot ask another for a second opinion. Open their exchange to read the whole conversation.",
-    example: "Scout checked the weather for me. Let’s move the pottery class indoors.",
+    description: "Let your bots ask each other questions and read their replies.",
+    example: "Scout checked the weather. Let’s move Saturday’s pottery class indoors.",
+    art: <span className="exchange">
+      <span><Image src="/ghost.webp" alt="" width={64} height={64} /><i /><i /><i /></span>
+      <span><Image src="/flower.webp" alt="" width={64} height={64} /><i /><i /><i /></span>
+    </span>,
   },
   {
-    icon: IconDeviceDesktop,
     title: "A computer of their own",
-    description: "Give a private bot its own Linux environment. Watch it work in a live desktop and take control whenever you like.",
-    example: "I opened the newsletter on my desktop. The headline wraps nicely on a phone.",
+    description: "Give a bot a Linux desktop. Watch it work or take control anytime.",
+    example: "I opened the shop preview on my desktop. The new mugs are on the front page.",
+    art: <span className="mini-screen">
+      <span className="mini-sky"><i /></span>
+      <IconPointerFilled />
+    </span>,
   },
 ];
 
 export function Features() {
-  const [active, setActive] = useState(0);
+  const [active, setActive] = useState<number | null>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  useMotion(grid, () => {
+    if (active === null) return;
+    gsap.timeline({ defaults: { ease: "power2.out", duration: .85 } })
+      .from(".skill[aria-pressed=true] .pick svg", { rotation: -55, scale: .6, transformOrigin: "center" })
+      .from(".example p, .inline-example", { opacity: .25, y: 9 }, 0);
+  }, [active]);
   return (
-    <section className="chapter features" id="features">
+    <section className="features" id="features" aria-labelledby="features-title">
       <div className="chapter-copy">
-        <h2>Give each bot<br /> a job.</h2>
-        <div className="feature-list">
-          {features.map(({ icon: Icon, title, description }, index) => (
-            <button key={title} aria-expanded={index === active} onClick={() => setActive(index)}>
-              <span><Icon stroke={1.75} />{title}<IconChevronRight size={19} /></span>
-              {index === active && <p>{description}</p>}
-            </button>
-          ))}
-        </div>
+        <h2 id="features-title">Give each bot a job.</h2>
+        <p>Pick a skill to see how Nova helps run a pottery studio.</p>
       </div>
-      <div className="nova stage">
-        <div className="orbit" />
-        <div className="orbit" />
-        <i className="glint" /><i className="glint" />
-        <Guide name="Nova" />
-        <div className="example" aria-live="polite">
-          <span>Nova</span>
-          <p key={active}>{features[active].example}</p>
+      <div ref={grid} className="feature-grid">
+        <div className="nova">
+          <div className="orbit" /><div className="orbit" />
+          <i className="glint" /><i className="glint" /><i className="glint" />
+          <Guide name="Nova" />
+          <div className="example" id="nova-example" aria-live="polite" aria-atomic="true">
+            <span>Nova</span>
+            <p key={active}>{features[active ?? 0].example}</p>
+          </div>
         </div>
+        {features.map(({ title, description, art, example }, index) => (
+          <button type="button" className="skill" key={title} aria-label={title} aria-pressed={(active ?? 0) === index}
+            aria-controls="nova-example" aria-describedby={`skill-${index}`} onClick={() => setActive(index)}>
+            <span className="skill-copy">
+              <strong>{title}</strong>
+              <span id={`skill-${index}`}>{description}</span>
+              <span className="pick" aria-hidden="true">{(active ?? 0) === index ? <IconCheck /> : <IconPlus />}</span>
+            </span>
+            <span className="skill-art" aria-hidden="true">{art}</span>
+            {active === index && <span className="inline-example" aria-hidden="true"><b>Nova</b> {example}</span>}
+          </button>
+        ))}
       </div>
     </section>
   );

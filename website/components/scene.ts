@@ -208,7 +208,9 @@ function flight(bot: Bot, scroll: number, gutter: number, width: number, height:
       x = to.x - side * (1 - p) * (desktop ? to.x + to.z : distance * .38);
       y = to.y - turn * distance * .34 + bounce * 12;
       if (shape === "flower") {
-        roll = (1 - p) * (desktop ? Math.PI * 1.6 : 1.6);
+        // Grow inside the middle tile, leaving the app links clear.
+        x = to.x - side * (1 - p) * distance * .25;
+        roll = (1 - p) * .87;
       } else if (shape === "ghost") {
         x = to.x + distance * .32 * Math.sin(p * 2 * Math.PI);
         y = to.y + distance * (1 - p) * 1.22 - turn * distance * .26;

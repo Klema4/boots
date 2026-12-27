@@ -6,8 +6,9 @@ import { Features } from "../components/Features";
 import { Connectors } from "../components/Connectors";
 import { Faq } from "../components/Faq";
 import { Start } from "../components/Start";
-import { Hosting, Devices, StudioIntro } from "../components/Explore";
+import { Hosting, StudioIntro } from "../components/Explore";
 import { Motion } from "../components/Motion";
+import "../components/bento.css";
 
 export default function Home() {
   return (
@@ -31,7 +32,6 @@ export default function Home() {
         <Features />
         <StudioIntro />
         <Connectors />
-        <Devices />
         <Hosting />
         <Faq />
         <Start />

@@ -4,6 +4,7 @@ import { useRef } from "react";
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { useGSAP } from "@gsap/react";
+import { animateBento } from "./animateBento";
 import { animateLineup } from "./lineup";
 
 if (typeof window !== "undefined") gsap.registerPlugin(useGSAP, ScrollTrigger);
@@ -38,21 +39,6 @@ function landing(trigger: string) {
   } });
 }
 
-function connect(root: HTMLElement) {
-  const bloom = landing(".sprout .guide")
-    .from(".sprout .orbit", { scale: .25, stagger: .12, duration: .6, ease: "power2.out" }, 0);
-  root.querySelectorAll(".satellite").forEach((link, index) => {
-    const theta = index * Math.PI / 4;
-    // Spiral out from the center. A link is 17% wide on an orbit of radius 38%.
-    const dx = Math.cos(theta), dy = Math.sin(theta);
-    const start = index * .035;
-    bloom.fromTo(link, { xPercent: -224 * dx, yPercent: -224 * dy, rotation: -75, scale: .15 },
-      { xPercent: -110 * dx + 115 * dy, yPercent: -110 * dy - 115 * dx,
-        rotation: -28, scale: .62, duration: .33, ease: "power1.in" }, start)
-      .to(link, { xPercent: 0, yPercent: 0, rotation: 0, scale: 1, duration: .53, ease: "back.out(1.65)" }, start + .33);
-  });
-}
-
 function chapters(root: HTMLElement, signal: AbortSignal) {
   root.querySelectorAll(".chapter-copy").forEach(copy => {
     gsap.from(copy.querySelectorAll(":scope > :not(.scout)"), {
@@ -60,25 +46,8 @@ function chapters(root: HTMLElement, signal: AbortSignal) {
       duration: .83, y: 46, stagger: .09, opacity: 0, ease: "power3.out", clearProps: "transform,opacity",
     });
   });
-  landing(".nova .guide")
-    .from(".nova .orbit", { scale: .32, rotation: -90, stagger: .12, duration: .62, ease: "power2.out" }, 0)
-    .from(".nova .glint", { scale: 0, rotation: 150, duration: .37, stagger: .08, ease: "back.out(3)" }, .45)
-    .from(".example", { yPercent: 72, rotation: -6, scale: .74, opacity: 0,
-      transformOrigin: "70% 0", duration: .38, ease: "back.out(1.6)" }, .61);
-
+  animateBento(root, signal);
   animateLineup(root.querySelector(".lineup")!, signal);
-  connect(root);
-  gsap.timeline({ scrollTrigger: { trigger: ".devices", start: "top 93%", end: "clamp(center 43%)", scrub: true } })
-    .from(".phone", { transformPerspective: 1300, rotationY: -45, rotationX: 14, rotation: -23,
-      yPercent: 23, scale: .8, duration: 1, ease: "power2.out" }, 0)
-    .from(".phone p, .phone small", { y: 18, scale: .74, opacity: 0, stagger: .11,
-      transformOrigin: "0 100%", ease: "back.out(1.7)", duration: .32 }, .22)
-    .from(".discord", { x: 120, y: 54, rotation: 19, scale: .6, opacity: 0, duration: .38, ease: "back.out(2)" }, .77)
-    .from(".devices .glint", { scale: 0, rotation: 135, duration: .42, stagger: .14 }, .38);
-  gsap.timeline({ scrollTrigger: { trigger: ".server-art", start: "top 84%", toggleActions: "play none none reset" } })
-    .from(".unit", { yPercent: -97, rotation: 8, opacity: 0, stagger: .16, duration: .83, ease: "back.out(1.65)", clearProps: "transform" })
-    .from(".unit .avatar", { scale: .2, rotation: 80, ease: "elastic.out(1,.5)", duration: .82 }, .6);
-
   landing(".scout .guide")
     .from(".scout span", { yPercent: 65, scale: 0, rotation: -95, duration: .37, ease: "back.out(2.6)" }, .61);
   gsap.from(".questions details", { scrollTrigger: { trigger: ".questions", start: "top 88%", toggleActions: "play none none reset" },
