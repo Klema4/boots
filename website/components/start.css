@@ -28,19 +28,22 @@
   padding: 14px;
   background: #f5f5f7;
   border-radius: 21px;
-  transition: background-color .5s, color .5s;
+  transition: scale .16s var(--ease-out);
 }
-.steps button:hover { background: #ececf1; }
-.steps [aria-pressed=true] { color: white; background: #17171e; }
+@media (hover: hover) and (pointer: fine) {
+  .steps button[aria-pressed=false]:hover { background: #ececf1; }
+}
+.steps button:active { scale: .97; }
+.steps button[aria-pressed=true] { color: white; background: #17171e; }
 .steps span {
   grid-row: span 2;
+  align-self: center;
   width: clamp(42px, 4vw, 54px);
   aspect-ratio: 1;
-  transition: scale .5s var(--ease-out), rotate .5s var(--ease-out);
+  transition: scale .3s var(--ease-out), rotate .3s var(--ease-out);
 }
 .steps img { display: block; width: 100%; height: auto; }
 .steps [aria-pressed=true] span { scale: 1.12; rotate: -7deg; }
-.steps button:active span { scale: .97; }
 .steps small { color: #60616d; font-size: 13px; }
 .steps [aria-pressed=true] small { color: #bababf; }
 .steps strong {
@@ -74,6 +77,7 @@
 .shell-bar button:hover { background: #41414a; }
 .shell-bar button svg { width: 17px; height: 17px; }
 .command pre { padding: 15px 20px 19px; min-height: 9.8em; }
+.command pre:has(code:only-child) { display: grid; align-content: center; }
 .command code { position: relative; display: block; padding-left: 1.6em; line-height: 1.84; }
 .command code::before { content: "$"; position: absolute; left: 0; color: #b0b1bc; }
 .command b { font-weight: 500; color: #ffbc68; }
