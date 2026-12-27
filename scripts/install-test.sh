@@ -26,17 +26,25 @@ export BOOTS_SOURCE="file://$work/release" BOOTS_IMAGE=127.0.0.1:5055/boots-serv
 export BOOTS_DIR="$work/boots" BOOTS_PORT=$port BOOTS_MODE=proxy BOOTS_PUBLIC_URL=http://127.0.0.1:$port
 boots="$work/boots/boots"
 
-sign_in() { # prints a device token
+sign_in() { # read pairing output and print a device token
   local code
-  code="$("$boots" pair | sed -n 's/^ *Code  *\([0-9A-F]*\).*/\1/p')"
+  code="$(sed -n 's/^ *Code  *\([0-9A-F]*\).*/\1/p')"
+  [[ -n "$code" ]] || { echo "No pairing code was printed." >&2; return 1; }
   curl -fsS "http://127.0.0.1:$port/v1/pairing/complete" -H 'Content-Type: application/json' \
     -d "{\"code\":\"$code\"}" | sed -n 's/.*"device_token":"\([^"]*\)".*/\1/p'
 }
 bots() { curl -fsS "http://127.0.0.1:$port/v1/bots" -H "Authorization: Bearer $1"; }
 
 echo "== install, piped like curl | bash"
-bash <"$work/release/install.sh"
-token="$(sign_in)"
+# As in an SSH session, stdout is a terminal but stdin comes from curl.
+# shellcheck disable=SC2016 # The shell started by script expands BOOTS_SOURCE.
+script -qec 'curl -fsSL "$BOOTS_SOURCE/install.sh" | bash' /dev/null </dev/null >"$work/install.log" || {
+  cat "$work/install.log" >&2
+  exit 1
+}
+token="$(sign_in <"$work/install.log")"
+bots "$token" | grep -q '"name":"Boots"'
+token="$("$boots" pair </dev/null | sign_in)"
 bots "$token" | grep -q '"name":"Boots"'
 [[ "$(stat -c %a "$work/boots/.env")" == 600 ]]
 [[ "$(docker compose -f "$work/boots/docker-compose.yml" exec -T boots-server sh -c 'ps -o user= -p 1 2>/dev/null || stat -c %U /proc/1')" == boots* ]]

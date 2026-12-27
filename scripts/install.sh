@@ -230,7 +230,8 @@ start() {
   wait_until_ready
 }
 
-pair() { compose exec -u boots boots-server boots-server pair; }
+# With curl | bash, stdout can be a terminal while stdin is a pipe.
+pair() { compose exec -T -u boots boots-server boots-server pair; }
 
 # Commands run in the folder of the server, but files are named from where the user is.
 CALLER="$PWD"
