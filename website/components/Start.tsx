@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { IconArrowUpRight, IconCheck, IconCopy } from "@tabler/icons-react";
+import { reveal, useMotion } from "./motionTools";
 import { Guide } from "./Guide";
 
 const steps = [
@@ -32,6 +33,15 @@ export function Start() {
   const [index, setIndex] = useState(0);
   const [feedback, setFeedback] = useState("");
   const step = steps[index];
+  const instructions = useRef<HTMLDivElement>(null);
+  useMotion(instructions, pane => {
+    reveal(pane)
+      .from("p, .command", { opacity: .2, y: 10, stagger: .12, duration: .84 })
+      .from("pre", { x: -10, opacity: .3, duration: .91 }, .19)
+      .from(".command button", { scale: .76, opacity: 0 }, .31)
+      .from(".step-links a", { y: 9, opacity: 0, stagger: .13 }, .32);
+  }, [index]);
+
   async function copy() {
     try {
       await navigator.clipboard.writeText(step.code);
@@ -54,7 +64,7 @@ export function Start() {
             </button>
           )}
         </div>
-        <div className="instructions">
+        <div ref={instructions} className="instructions">
           <p>{step.text}</p>
           <div className="command">
             <pre><code>{step.code}</code></pre>

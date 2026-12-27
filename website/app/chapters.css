@@ -19,6 +19,7 @@
   display: block;
   width: 100%;
   aspect-ratio: 1;
+  border-radius: 50%;
   background: center / contain no-repeat;
   position: relative;
   margin: auto;

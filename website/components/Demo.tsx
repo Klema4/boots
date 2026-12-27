@@ -1,16 +1,13 @@
 "use client";
 
-import { type CSSProperties, useRef, useState } from "react";
+import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 import { IconArrowUp, IconBrain, IconClock, IconLayoutSidebarRight,
   IconMessage, IconPlayerPause, IconPlayerPlay, IconRefresh, IconSearch, IconX,
   IconPointer, IconChevronRight } from "@tabler/icons-react";
-import { gsap } from "gsap";
-import { useGSAP } from "@gsap/react";
+import { reveal, useMotion } from "./motionTools";
 import { Avatar } from "./Avatar";
 import { crew } from "./crew";
 import "./demo.css";
-
-if (typeof window !== "undefined") gsap.registerPlugin(useGSAP);
 
 export function Demo() {
   const [selected, setSelected] = useState(0);
@@ -20,6 +17,7 @@ export function Demo() {
   const [side, setSide] = useState(true);
   const [filter, setFilter] = useState<string | null>(null);
   const [paused, setPaused] = useState<string[]>([]);
+  const workspace = useRef<HTMLDivElement>(null);
   const thread = useRef<HTMLDivElement>(null);
   const bot = crew[selected];
   const chat = bot.chats[topic];
@@ -32,20 +30,29 @@ export function Demo() {
     setFilter(null);
   }
 
-  useGSAP(() => {
+  useLayoutEffect(() => {
     const pane = thread.current!;
     pane.scrollTop = sent ? pane.scrollHeight : 0;
-    const motion = gsap.matchMedia();
-    motion.add("(prefers-reduced-motion: no-preference)", () => {
-      const bubbles = pane.querySelectorAll(sent ? ".follow-up" : ".bubble");
-      gsap.from(bubbles, { autoAlpha: .2, y: 9, duration: .3, stagger: .13, ease: "power2.out" });
-    });
-    return () => motion.revert();
-  }, { scope: thread, dependencies: [sent, selected, topic], revertOnUpdate: true });
+  }, [sent, selected, topic]);
+
+  useMotion(thread, pane => {
+    const chat = reveal(pane)
+      .from(sent ? ".follow-up" : ".bubble", { opacity: .15, y: 14, duration: .94, stagger: .28 });
+    if (!sent && pane.querySelector(".schedule")) {
+      chat.from(".schedule li", { opacity: 0, x: -9, duration: .86, stagger: .15 }, .45);
+    }
+  }, [sent, selected, topic]);
+
+  useMotion(workspace, pane => {
+    if (!side) return;
+    reveal(pane)
+      .from(".demo-tabs button, .details > p, .routine", { opacity: .25, y: 10, stagger: .13 })
+      .from(".memory-note, .thread-link", { x: 10, opacity: 0, stagger: .18 }, .14);
+  }, [side, library, selected]);
 
   return (
     <section id="demo" aria-label="Interactive Boots demo" aria-describedby="hint">
-      <div className={side ? "window" : "window wide"} style={{ "--accent": bot.color } as CSSProperties}>
+      <div ref={workspace} className={side ? "window" : "window wide"} style={{ "--accent": bot.color } as CSSProperties}>
         <div className="workspace">
           <div className="toolbar">
             <span className="lights"><i /><i /><i /></span>

@@ -198,3 +198,43 @@ test("navigating away cleans up the 3D canvas and restores it on return", async 
   await page.locator("header .wordmark").click();
   await expect(page.locator(".crew-scene")).toHaveCount(1);
 });
+
+test("the skill cards update Nova's reply on desktop and on a phone", async ({ page }) => {
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/");
+    const skills = page.locator(".skill");
+    await expect(skills).toHaveCount(4);
+    await expect(page.locator(".inline-example")).toHaveCount(0);
+    for (const [index, topic] of ["subject lines", "Friday", "pottery class", "new mugs"].entries()) {
+      await skills.nth(index).click();
+      await expect(skills.nth(index)).toHaveAttribute("aria-pressed", "true");
+      await expect(page.locator('.skill[aria-pressed="true"]')).toHaveCount(1);
+      await expect(page.locator("#nova-example")).toContainText(topic);
+      if (width < 640) {
+        await expect(skills.nth(index).locator(".inline-example")).toBeVisible();
+        await expect(skills.nth(index).locator(".inline-example")).toContainText(topic);
+      }
+    }
+  }
+});
+
+test("inside each scene, motion finishes and honors a live change to reduced motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveClass(/live/);
+  const hands = page.locator(".dial i").last();
+  await expect(hands).not.toHaveCSS("transform", "none");
+  await hands.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await expect.poll(() => hands.evaluate(el => new DOMMatrixReadOnly(getComputedStyle(el).transform).isIdentity)).toBe(true);
+  await page.locator(".night").evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await expect(page.locator(".discord span")).toHaveCSS("opacity", "1");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const selector of [".dial i:last-child", ".meter i:last-child", ".discord span", ".command", ".horizon i:first-child"]) {
+    await expect(page.locator(selector)).toHaveCSS("transform", "none");
+    await expect(page.locator(selector)).toHaveCSS("opacity", "1");
+  }
+  await page.locator(".steps button").nth(1).click();
+  await expect(page.locator(".command")).toContainText("boots-gpui");
+  await expect(page.locator(".command")).toHaveCSS("transform", "none");
+});
