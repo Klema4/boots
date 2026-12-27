@@ -16,7 +16,7 @@ ASSETS = BASE/'vm-assets'
 DISK_FILES = ('kernel','kernel.version','initrd','rootfs.ext4')
 DOCKER = ['docker','--host=unix:///var/run/docker.sock']
 DEBIAN = 'debian@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c'
-SOURCES = ('Dockerfile','Dockerfile.kvm','guest.py','bench.py','desktop.py','appearance.py','boots.svg','InstrumentSans.ttf','OFL.txt','vm_guest.py','vm_init.sh')
+SOURCES = ('Dockerfile','Dockerfile.kvm','guest.py','vault.py','bench.py','desktop.py','appearance.py','boots.svg','InstrumentSans.ttf','OFL.txt','vm_guest.py','vm_init.sh')
 
 
 def digest(path):
@@ -94,7 +94,7 @@ def probe():
                   docker_cgroup=command(*DOCKER,'info','--format','{{.CgroupDriver}}'),
                   docker_image=command(*DOCKER,'image','inspect','--format','{{.Id}}','boots-worker:local'),
                   curl=command('curl','--version'), assets={f:(ASSETS/f).is_file() for f in DISK_FILES})
-    if command(*DOCKER,'image','inspect','--format','{{index .Config.Labels "boots.desktop"}}','boots-worker:local') != '9':
+    if command(*DOCKER,'image','inspect','--format','{{index .Config.Labels "boots.desktop"}}','boots-worker:local') != '10':
         result['docker_image']=''
     try:
         result['kernel_version']=verify_assets(ASSETS)
@@ -105,7 +105,7 @@ def probe():
 
 
 def plan(mode):
-    files = SOURCES if mode=='kvm' else ('Dockerfile','guest.py','bench.py','desktop.py','appearance.py','boots.svg','InstrumentSans.ttf','OFL.txt')
+    files = SOURCES if mode=='kvm' else ('Dockerfile','guest.py','vault.py','bench.py','desktop.py','appearance.py','boots.svg','InstrumentSans.ttf','OFL.txt')
     doc = dict(backend=mode, base=DEBIAN, action='build and tag boots-worker:local',
                installer_sha256=digest(BASE/'admin.py'),
                files={name:digest(BASE/name) for name in files}, arch=platform.machine(),

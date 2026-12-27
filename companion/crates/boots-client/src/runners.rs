@@ -111,6 +111,8 @@ pub struct Install {
     pub terminal: bool,
     #[serde(default)]
     pub interactive: bool,
+    #[serde(default)]
+    pub vault_env: bool,
     pub browser_sandbox: Option<bool>,
     pub code: Option<String>,
     pub probe: Value,

@@ -170,6 +170,8 @@ pub(super) enum Update {
         #[serde(default)]
         terminal: bool,
         #[serde(default)]
+        vault_env: bool,
+        #[serde(default)]
         interactive: bool,
         browser_sandbox: Option<bool>,
     },
@@ -239,6 +241,7 @@ pub(super) async fn exchange(
     if let Update::Connected {
         identity,
         terminal,
+        vault_env,
         interactive,
         browser_sandbox,
     } = update
@@ -269,6 +272,7 @@ pub(super) async fn exchange(
         x.phase = "connected";
         x.computer = Some(identity);
         x.terminal = terminal;
+        x.vault_env = vault_env && x.runtime == runtime::Runtime::Docker;
         x.interactive = interactive;
         x.browser_sandbox = browser_sandbox;
         x.last = now;
@@ -308,7 +312,7 @@ pub(super) async fn exchange(
                 result=json!({"web": x.web(&policy),"display_mode":policy.display_mode,"action":if stopping{"stop"}else{"wake"},"workspace":queue::workspace(owner,bot),"generation":generation,
                     "limits":{"vcpu":cpu,"ram_mib":ram,"disk_mib":disk}});
             } else {
-                result=terminal::next(x,&mut tx).await?;
+                result=terminal::next(s,x,&mut tx, &policy).await?;
                 if result.is_null() {
                     result=desktop::next(&mut x.screens,&mut tx,&identity).await?;
                 }
@@ -330,6 +334,7 @@ pub(super) async fn exchange(
                 .filter(|j| j.id == job && j.sent() && !j.visual)
             {
                 let allowed = terminal::current(&mut tx, waiter, generation, &identity).await?;
+                let allowed = allowed && waiter.safe_output(&s, &mut tx, &policy, &output).await;
                 if allowed {
                     sqlx::query("UPDATE runner_vms SET idle_since=? WHERE generation=?")
                         .bind(now)

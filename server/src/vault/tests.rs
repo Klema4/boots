@@ -296,3 +296,74 @@ async fn read_binds_the_saved_target_and_rechecks_access_before_sending() -> any
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn computer_grants_are_opt_in_and_bound_to_the_saved_revision() -> anyhow::Result<()> {
+    let f = Fixture::new().await?;
+    let item = json!({"name":"DATABASE_URL","auth":"basic","computer":true,"hint":"sales"});
+    let url = "postgresql://analyst:example-value%40db@db.example.org:5432/reports?sslmode=require";
+    let mut save = json!({"revision":0,"item":item,"value":url});
+    for invalid in [
+        "postgres://u:p@localhost/db",
+        "postgres://u:p@192.168.1.1/db",
+        "postgresql://u:p@db.example.org:22/reports",
+        "postgresql://u:p@db.example.org/reports?hostaddr=127.0.0.1",
+        "postgresql://u:p@db.example.org/reports?sslmode=disable",
+        "postgres://u@db.example.org/db",
+        "postgres://u:p@db.example.org/db#private",
+        "https://db.example.org",
+    ] {
+        save["value"] = json!(invalid);
+        f.call(f.owner, "POST", "", save.clone(), 400).await;
+    }
+    save["value"] = json!(url);
+    save["item"]["name"] = json!("LD_PRELOAD");
+    f.call(f.owner, "POST", "", save.clone(), 400).await;
+    save["item"] = item.clone();
+    save["item"]["computer"] = json!(false);
+    f.call(f.owner, "POST", "", save.clone(), 200).await;
+    save["original"] = json!("DATABASE_URL");
+    save["revision"] = json!(1);
+    save["item"] = item;
+    save["value"] = json!("");
+    f.call(f.owner, "POST", "", save.clone(), 400).await;
+    save["value"] = json!(url);
+    f.call(f.owner, "POST", "", save.clone(), 200).await;
+    let mut conn = f.state.pool.acquire().await?;
+    let grant = computer::delivery(&f.state, &mut conn, f.owner, f.bot, 2, "DATABASE_URL")
+        .await
+        .unwrap();
+    assert!(grant.safe_output("42 rows"));
+    for reflected in [url, "error example-value@db", "example-value%40db"] {
+        assert!(!grant.safe_output(reflected));
+    }
+    for (owner, bot, revision, name) in [
+        (f.owner, f.bot, 1, "DATABASE_URL"),
+        (new_entity_id(), f.bot, 2, "DATABASE_URL"),
+        (f.owner, new_entity_id(), 2, "DATABASE_URL"),
+        (f.owner, f.bot, 2, "OTHER"),
+    ] {
+        assert!(
+            computer::delivery(&f.state, &mut conn, owner, bot, revision, name)
+                .await
+                .is_none()
+        );
+    }
+    drop(conn);
+    save["revision"] = json!(2);
+    save["value"] = json!("");
+    save["item"]["name"] = json!("RENAMED");
+    f.call(f.owner, "POST", "", save.clone(), 400).await;
+    save["item"]["name"] = json!("DATABASE_URL");
+    save["item"]["computer"] = json!(false);
+    f.call(f.owner, "POST", "", save, 200).await;
+    let mut conn = f.state.pool.acquire().await?;
+    for rev in [2, 3] {
+        assert!(
+            computer::delivery(&f.state, &mut conn, f.owner, f.bot, rev, "DATABASE_URL")
+                .await
+                .is_none()
+        );
+    }
+    Ok(())
+}

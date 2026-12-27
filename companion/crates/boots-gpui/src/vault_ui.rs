@@ -16,6 +16,25 @@ enum Filter {
     Keys,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Off,
+    Https,
+    Postgres,
+}
+
+impl Access {
+    fn for_item(item: &Item) -> Self {
+        if !item.endpoint.is_empty() {
+            Self::Https
+        } else if item.computer {
+            Self::Postgres
+        } else {
+            Self::Off
+        }
+    }
+}
+
 struct Form {
     auth: Auth,
     name: Entity<LineInput>,
@@ -25,7 +44,8 @@ struct Form {
     endpoint: Entity<LineInput>,
     secret: Entity<LineInput>,
     visible: bool,
-    access: bool,
+    access: Access,
+    computer: bool,
     expanded: bool,
 }
 
@@ -112,7 +132,8 @@ impl Form {
             endpoint,
             secret,
             visible: false,
-            access: item.is_some_and(|i| !i.endpoint.is_empty()),
+            access: item.map_or(Access::Off, Access::for_item),
+            computer: item.is_some_and(|i| i.computer && !i.endpoint.is_empty()),
             expanded: title.is_none(),
             label: cx.new(|cx| {
                 LineInput::new(
@@ -138,7 +159,9 @@ impl Form {
             label: self.label.read(cx).text(),
             hint: self.hint.read(cx).text(),
             username: self.username.read(cx).text(),
-            endpoint: if self.access {
+            computer: self.access == Access::Postgres
+                || (self.access == Access::Https && self.computer),
+            endpoint: if self.access == Access::Https {
                 self.endpoint.read(cx).text().trim().into()
             } else {
                 String::new()
@@ -158,7 +181,7 @@ impl VaultUi {
             && self.list.is_some()
             && vault::valid_name(&item.name)
             && (self.selected.is_some() || !form.secret.read(cx).content.is_empty())
-            && (!form.access
+            && (form.access != Access::Https
                 || (!item.endpoint.is_empty()
                     && (form.auth != Auth::Basic || !item.username.trim().is_empty())))
     }
@@ -318,14 +341,27 @@ impl BootsApp {
         cx.notify();
     }
 
-    fn vault_edit(&mut self, auth: Auth, window: &mut Window, cx: &mut Context<Self>) {
+    fn vault_edit(
+        &mut self,
+        auth: Auth,
+        postgres: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(v) = &mut self.vault else {
             return;
         };
         v.adding = false;
         v.confirm = false;
-        let form = Form::new(auth, v.selected(), None, cx);
-        window.focus(&form.name.read(cx).focus_handle(cx), cx);
+        let mut form = Form::new(auth, v.selected(), None, cx);
+        if postgres {
+            form.access = Access::Postgres;
+            form.name
+                .update(cx, |field, cx| field.set_content("DATABASE_URL", cx));
+            window.focus(&form.secret.read(cx).focus_handle(cx), cx);
+        } else {
+            window.focus(&form.name.read(cx).focus_handle(cx), cx);
+        }
         v.form = Some(form);
         cx.notify();
     }
@@ -355,7 +391,7 @@ impl BootsApp {
         let bot = v.bot.clone();
         let generation = v.search.entity_id();
         let loading = matches!(action, Action::Load);
-        let resume = matches!(&action, Action::Save(save) if !save.item.endpoint.is_empty());
+        let resume = matches!(&action, Action::Save(save) if save.item.computer || !save.item.endpoint.is_empty());
         v.busy = true;
         v.error = None;
         cx.notify();
@@ -537,6 +573,8 @@ impl BootsApp {
         } else if let Some(f) = &v.form {
             if v.request_session.is_some() {
                 f.label.read(cx).text()
+            } else if f.access == Access::Postgres {
+                "Add PostgreSQL connection".into()
             } else if f.auth == Auth::Basic {
                 "Add password".into()
             } else {
@@ -674,7 +712,14 @@ impl BootsApp {
     fn vault_detail(&self, v: &VaultUi, item: &Item, rev: i64, cx: &Context<Self>) -> gpui::Div {
         let mut rows = vec![
             ("Variable", item.name.as_str()),
-            ("Type", auth_name(item.auth)),
+            (
+                "Type",
+                if Access::for_item(item) == Access::Postgres {
+                    "PostgreSQL"
+                } else {
+                    auth_name(item.auth)
+                },
+            ),
             ("Value", "••••••••••••"),
         ];
         for (name, value) in [
@@ -687,7 +732,9 @@ impl BootsApp {
                 rows.push((name, value));
             }
         }
-        if item.endpoint.is_empty() {
+        if item.computer {
+            rows.push(("Computer", "Protected variable"));
+        } else if item.endpoint.is_empty() {
             rows.push(("Bot access", "Off"));
         }
         let auth = item.auth;
@@ -750,7 +797,7 @@ impl BootsApp {
                             "Edit",
                             None,
                             !v.busy,
-                            cx.listener(move |app, _, w, cx| app.vault_edit(auth, w, cx)),
+                            cx.listener(move |app, _, w, cx| app.vault_edit(auth, false, w, cx)),
                         ))
                     })
                     .child(primary(
@@ -806,21 +853,27 @@ impl BootsApp {
                     )),
             )
             .when(v.adding, |el| {
-                el.child(div().flex().justify_end().gap(px(8.)).children(
-                    [Auth::Basic, Auth::Bearer].into_iter().map(|auth| {
-                        compact_button(
-                            format!("vault-add-{auth:?}"),
-                            if auth == Auth::Basic {
-                                "Password"
-                            } else {
-                                "API key"
-                            },
-                            None,
-                            true,
-                            cx.listener(move |app, _, w, cx| app.vault_edit(auth, w, cx)),
-                        )
-                    }),
-                ))
+                el.child(
+                    div().flex().justify_end().gap(px(8.)).children(
+                        [
+                            (Auth::Basic, "Password", false),
+                            (Auth::Bearer, "API key", false),
+                            (Auth::Basic, "PostgreSQL", true),
+                        ]
+                        .into_iter()
+                        .map(|(auth, label, postgres)| {
+                            compact_button(
+                                format!("vault-add-{label}"),
+                                label,
+                                None,
+                                true,
+                                cx.listener(move |app, _, w, cx| {
+                                    app.vault_edit(auth, postgres, w, cx)
+                                }),
+                            )
+                        }),
+                    ),
+                )
             })
             .child(
                 div().flex().items_center().gap(px(5.)).children(
@@ -910,8 +963,12 @@ impl BootsApp {
                                 el.child(caption(item.name.clone()).truncate())
                             }),
                     )
-                    .when(!item.endpoint.is_empty(), |el| {
-                        el.child(caption("Bot access"))
+                    .when(item.computer || !item.endpoint.is_empty(), |el| {
+                        el.child(caption(match Access::for_item(item) {
+                            Access::Postgres => "PostgreSQL",
+                            _ if item.computer => "Computer",
+                            _ => "Bot access",
+                        }))
                     })
                     .child(icon(IconName::ChevronRight, 16., theme::text_muted()))
                     .on_click(cx.listener(move |app, _, _, cx| {
@@ -931,7 +988,7 @@ impl BootsApp {
         let basic = f.auth == Auth::Basic;
         let save_label = if v.busy {
             "Please wait…"
-        } else if request && f.access {
+        } else if request && f.access != Access::Off {
             "Save & continue"
         } else if editing {
             "Save changes"
@@ -969,7 +1026,13 @@ impl BootsApp {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(caption(if basic { "Password" } else { "API key" }))
+            .child(caption(if f.access == Access::Postgres {
+                "PostgreSQL connection URL"
+            } else if basic {
+                "Password"
+            } else {
+                "API key"
+            }))
             .child(
                 div()
                     .flex()
@@ -991,8 +1054,8 @@ impl BootsApp {
                 .child(field("Label (optional)", &f.label));
         }
         fields = fields.child(secret);
-        if basic && (f.expanded || f.access) {
-            let label = if f.access {
+        if basic && f.access != Access::Postgres && (f.expanded || f.access == Access::Https) {
+            let label = if f.access == Access::Https {
                 "Username for HTTP Basic"
             } else {
                 "Username (optional)"
@@ -1016,30 +1079,38 @@ impl BootsApp {
                     })),
             );
         }
-        let access = div()
-            .id("vault-access")
-            .flex()
-            .items_center()
-            .gap(px(9.))
-            .cursor_pointer()
-            .child(icon(
-                if f.access {
-                    IconName::SquareCheck
-                } else {
-                    IconName::Square
-                },
-                19.,
-                theme::text_primary(),
-            ))
-            .child("Allow this bot to read an HTTPS endpoint")
-            .on_click(cx.listener(|app, _, _, cx| {
-                if let Some(f) = app.vault.as_mut().and_then(|v| v.form.as_mut()) {
-                    f.access = !f.access;
-                    cx.notify();
-                }
-            }));
-        fields = fields.child(access);
-        if f.access {
+        let modes = [
+            (Access::Off, "Off"),
+            (Access::Https, "HTTPS"),
+            (Access::Postgres, "PostgreSQL"),
+        ]
+        .into_iter()
+        .map(|(mode, label)| {
+            compact_button(
+                format!("vault-use-{label}"),
+                label,
+                (mode == f.access).then(|| self.effective_accent()),
+                !v.busy,
+                cx.listener(move |app, _, _, cx| {
+                    if let Some(f) = app.vault.as_mut().and_then(|v| v.form.as_mut()) {
+                        f.access = mode;
+                        if mode != Access::Https {
+                            f.computer = false;
+                        }
+                        cx.notify();
+                    }
+                }),
+            )
+        });
+        fields = fields.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(caption("Bot access"))
+                .child(div().flex().flex_wrap().gap(px(8.)).children(modes)),
+        );
+        if f.access == Access::Https {
             fields = fields.child(field("Exact HTTPS URL (GET)", &f.endpoint));
             if !basic {
                 let modes = [Auth::Bearer, Auth::ApiKey].into_iter().map(|auth| {
@@ -1059,11 +1130,25 @@ impl BootsApp {
                 });
                 fields = fields.child(div().flex().gap(px(8.)).children(modes));
             }
-            fields = fields.child(caption("Use a trusted service. Boots sends the credential to this URL and shares the JSON response, label and hint with the model."));
+            fields = fields.child(caption("Boots sends the credential to this URL and shares the JSON response, label and hint with the model."))
+                .child(div().id("vault-computer").flex().items_center().gap(px(8.)).cursor_pointer()
+                    .child(icon(if f.computer { IconName::SquareCheck } else { IconName::Square },19.,theme::text_primary()))
+                    .child("Also allow a protected computer variable")
+                    .on_click(cx.listener(|app,_,_,cx| {
+                        if let Some(f) = app.vault.as_mut().and_then(|v| v.form.as_mut()) {
+                            f.computer = !f.computer;
+                            cx.notify();
+                        }
+                    })));
+        } else if f.access == Access::Postgres {
+            fields = fields.child(caption("Use a public TLS database. The bot can run SQL with this account’s permissions. The model sees results, labels and hints."));
         } else {
             fields = fields.child(caption(
                 "Stored in Vault only. The bot cannot use this item.",
             ));
+        }
+        if f.access == Access::Postgres || (f.access == Access::Https && f.computer) {
+            fields = fields.child(caption("Only use a trusted Docker host. It receives the credential. An admin must enable Vault connections in Settings → Computers."));
         }
         let footer = div()
             .mt(px(6.))

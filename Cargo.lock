@@ -879,6 +879,7 @@ dependencies = [
  "inquire",
  "jsonwebtoken",
  "ml-kem",
+ "percent-encoding",
  "qrcode",
  "rand 0.8.8",
  "reqwest",

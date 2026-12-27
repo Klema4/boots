@@ -19,7 +19,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
        'fi' > /etc/chromium.d/boots
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 gir1.2-wnck-3.0 nautilus \
     && rm -rf /var/lib/apt/lists/*
-LABEL boots.desktop="9"
+LABEL boots.desktop="10"
 RUN sed -i 's|^Exec=xfce4-settings-manager$|Exec=python3 -I /opt/desktop.py settings|' /usr/share/applications/xfce-settings-manager.desktop
 COPY --chmod=0444 appearance.py /opt/appearance.py
 RUN python3 -I /opt/appearance.py
@@ -27,6 +27,11 @@ COPY --chmod=0444 boots.svg /opt/boots.svg
 COPY --chmod=0444 desktop.py /opt/desktop.py
 COPY --chmod=0444 guest.py /opt/guest.py
 COPY --chmod=0444 bench.py /opt/bench.py
+RUN apt-get update && apt-get install -y --no-install-recommends python3-psycopg2 \
+    && rm -rf /var/lib/apt/lists/* \
+    && echo 'boots-vault:x:10002:10002:Vault:/nonexistent:/usr/sbin/nologin' >> /etc/passwd \
+    && echo 'boots-vault:x:10002:' >> /etc/group
+COPY --chmod=0555 vault.py /usr/local/bin/boots-vault
 ENV HOME=/tmp LANG=C.UTF-8
 
 WORKDIR /work

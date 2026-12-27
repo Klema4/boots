@@ -26,6 +26,7 @@ pub(super) struct Policy {
     pub runtime: runtime::Runtime,
     pub display_mode: DisplayMode,
     pub web: bool,
+    pub vault_env: bool,
     pub vm: Size,
     pub overrides: BTreeMap<Uuid, Size>,
     pub max_vms: u32,
@@ -42,6 +43,7 @@ impl Default for Policy {
             runtime: Default::default(),
             display_mode: Default::default(),
             web: false,
+            vault_env: false,
             vm: Size {
                 vcpu: 1,
                 ram_mib: 2048,
@@ -186,6 +188,7 @@ pub(super) async fn put(
 pub(super) enum DisplayChange {
     Display { display_mode: DisplayMode },
     Web { web: bool },
+    Vault { vault_env: bool },
 }
 
 // A one-click change must not submit edits in the separate resource form.
@@ -200,6 +203,7 @@ pub(super) async fn display(
     match change {
         DisplayChange::Display { display_mode } => p.display_mode = display_mode,
         DisplayChange::Web { web } => p.web = web,
+        DisplayChange::Vault { vault_env } => p.vault_env = vault_env,
     }
     save(tx, p).await
 }

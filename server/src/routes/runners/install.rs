@@ -54,6 +54,9 @@ fn valid_plan(runtime: Runtime, plan: &Value) -> bool {
     };
     let kvm = runtime == Runtime::Kvm;
     let mut files = vec!["Dockerfile", "guest.py", "bench.py"];
+    if plan["files"].get("vault.py").is_some() {
+        files.push("vault.py");
+    }
     if plan["files"].get("desktop.py").is_some() {
         if plan["files"].get("appearance.py").is_some() {
             files.push("appearance.py");
@@ -143,6 +146,7 @@ pub(crate) struct Install {
     pub(super) computer: Option<String>,
     pub(super) modes: std::collections::HashMap<Uuid, policy::DisplayMode>,
     pub(super) terminal: bool,
+    pub(super) vault_env: bool,
     pub(super) interactive: bool,
     pub(super) browser_sandbox: Option<bool>,
     pub(super) jobs: std::collections::HashMap<Uuid, terminal::Job>,
@@ -176,7 +180,7 @@ impl Install {
             self.phase
         };
         json!({"id":self.id,"runtime":self.runtime,"phase":phase,"hostname":self.host,"online":self.online(),
-            "interactive":self.interactive, "browser_sandbox":self.browser_sandbox,
+            "interactive":self.interactive, "browser_sandbox":self.browser_sandbox, "vault_env":self.vault_env,
             "terminal":self.terminal && self.online() && phase=="connected",
             "probe":self.probe,"plan":self.plan,"events":self.events,
             "expires":if phase=="review"{self.review_until}else{self.expires}})
@@ -228,6 +232,7 @@ pub(super) async fn control(
             computer: None,
             modes: Default::default(),
             terminal: false,
+            vault_env: false,
             interactive: false,
             browser_sandbox: None,
             jobs: Default::default(),

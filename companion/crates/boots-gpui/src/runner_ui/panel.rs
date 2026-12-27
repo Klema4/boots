@@ -323,6 +323,43 @@ impl BootsApp {
                     .child(div().text_size(px(12.)).text_color(theme::text_muted())
                         .child("Stop computers before switching. Keep personal accounts and secrets out of the guest.")));
             }
+            if policy["runtime"] == "docker"
+                && let Some(enabled) = policy["vault_env"].as_bool()
+            {
+                let outdated = ui
+                    .install
+                    .as_ref()
+                    .is_some_and(|host| host.phase == "connected" && !host.vault_env);
+                let mut options = segments();
+                for (value, label) in [(false, "Off"), (true, "On")] {
+                    options = options.child(
+                        segment(
+                            if value {
+                                "vault-env-on"
+                            } else {
+                                "vault-env-off"
+                            },
+                            label,
+                            enabled == value,
+                            accent,
+                        )
+                        .when(!ui.busy && enabled != value, |el| {
+                            el.cursor_pointer()
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.save_computer_option("vault_env", json!(value), cx)
+                                }))
+                        }),
+                    );
+                }
+                body = body.child(panel().p(px(16.)).gap(px(8.))
+                    .child(row().flex_wrap().justify_between()
+                        .child(row().child(icons::icon(Icon::Lock,18.,theme::control_icon())).child(title("Vault connections")))
+                        .child(options))
+                    .child("Allow private bots to use approved PostgreSQL and HTTPS credentials on this Docker host.")
+                    .child(div().text_size(px(12.)).text_color(theme::text_muted())
+                        .child(if outdated {"Update the Linux helper, rebuild the Docker worker and reconnect to use Vault."}
+                        else {"Requires a trusted host with the 0.2.1 worker or later. Each owner grants access in Vault. Web access can stay off."})));
+            }
             let vm = &policy["vm"];
             let summary = format!(
                 "{} vCPU · {} RAM · {} disk",

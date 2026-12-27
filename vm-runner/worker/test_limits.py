@@ -16,7 +16,7 @@ async def test(root):
     calls = []
     async def fake(*args, **kw):
         calls.append(args)
-        return {'info':json.dumps(info).encode(), 'run':b'fakeid','image':b'sha256:'+b'9'*64+b' 9'}.get(args[0], b'')
+        return {'info':json.dumps(info).encode(), 'run':b'fakeid','image':b'sha256:'+b'9'*64+b' 10'}.get(args[0], b'')
 
     with patch.object(worker,'docker', fake):
         for setting in ('CpuCfsQuota','MemoryLimit','PidsLimit'):

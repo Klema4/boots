@@ -1,6 +1,7 @@
 """Paired Computer service. Fixed inventory and an on-demand display inside each guest."""
 import asyncio
 import base64
+from contextlib import asynccontextmanager
 import hashlib
 import json
 import os
@@ -9,7 +10,9 @@ import re
 import runpy
 import secrets
 import shlex
+import socket
 import sys
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1] / "vm-runner" / "worker"
 # This script is loaded by the isolated helper, never from a guest workspace.
@@ -17,7 +20,8 @@ sys.path.insert(0, str(ROOT))
 from worker import DOCKER, Pool, docker, validate
 from vm_pool import KvmPool
 
-Web = runpy.run_path(str(Path(__file__).with_name("boots-web.py")))["Web"]
+web = runpy.run_path(str(Path(__file__).with_name("boots-web.py")))
+Web, resolve_public = web["Web"], web["resolve_public"]
 
 # Inventory always executes the same guest code.
 INVENTORY = """import base64, json, os, platform, stat
@@ -104,6 +108,8 @@ async def handle(pool, job, proxies):
 # runs the supplied text or passes it to a host shell. Capture at most 8 KiB
 # and drain additional output so a verbose command does not kill the guest.
 TERMINAL = """import base64, json, os, subprocess, sys
+if len(sys.argv) == 4:
+    os.environ[sys.argv[2]] = sys.argv[3]
 if os.path.isfile('/tmp/.boots-web'):
     os.environ.update(HTTPS_PROXY='http://127.0.0.1:18080', https_proxy='http://127.0.0.1:18080')
 if os.path.exists('/tmp/.X11-unix/X21'):
@@ -118,6 +124,99 @@ with subprocess.Popen(['timeout','-k','1','12','/bin/sh','-c',sys.argv[1]], cwd=
 """
 
 
+def vault_target(item):
+    if not re.fullmatch(r"[A-Z_][A-Z_0-9]{0,63}", item["name"]):
+        raise ValueError("Invalid variable")
+    if item["endpoint"]:
+        url = urlsplit(item["endpoint"])
+        if (url.scheme != "https" or url.port not in (None, 443) or url.username is not None
+                or url.fragment):
+            raise ValueError("Invalid HTTPS target")
+        return url.hostname, 443
+    url = urlsplit(item["value"])
+    if (url.scheme not in ("postgres", "postgresql") or not url.username or not url.password
+            or url.port not in (None, 5432, 6543) or url.fragment
+            or url.query not in ("", "sslmode=require", "sslmode=verify-full")):
+        raise ValueError("Invalid PostgreSQL target")
+    return url.hostname, url.port or 5432
+
+
+async def vault_tunnel(proc, address, port):
+    # No guest-supplied host, DNS, HTTP redirects or general network interface.
+    async def pump(reader, writer):
+        remaining = 8 * 1024 * 1024
+        while data := await reader.read(16384):
+            remaining -= len(data)
+            if remaining < 0:
+                break
+            writer.write(data)
+            await writer.drain()
+
+    writer = None
+    tasks = []
+    try:
+        async with asyncio.timeout(15):
+            start = await proc.stdout.readexactly(8)
+            if port == 443:
+                if start[:3] not in (b"\x16\x03\x01", b"\x16\x03\x03"):
+                    return
+            elif start != b"\x00\x00\x00\x08\x04\xd2\x16\x2f":  # PostgreSQL SSLRequest
+                return
+            reader, writer = await asyncio.open_connection(address, port, family=socket.AF_INET)
+            writer.write(start)
+            tasks = [asyncio.create_task(pump(proc.stdout, writer)),
+                     asyncio.create_task(pump(reader, proc.stdin))]
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if writer:
+            writer.close()
+        proc.stdin.close()
+
+
+@asynccontextmanager
+async def protected_env(pool, job):
+    if "vault" not in job:
+        yield []
+        return
+    cid = pool.live[job["workspace"]][0]
+    if not isinstance(cid, str):
+        raise ValueError("Vault requires Docker")
+    item = job.pop("vault")
+    host, port = vault_target(item)
+    address = await asyncio.wait_for(resolve_public(host, port), 5)
+    proc = await asyncio.create_subprocess_exec(
+        *DOCKER, "exec", "-i", "-u", "10002:10002", "-w", "/", "-e", "HOME=/nonexistent",
+        cid, "/usr/local/bin/boots-vault", "--serve",
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL)
+    tunnel = None
+    try:
+        # Never put credentials in the docker command line, container configuration,
+        # terminal environment, snapshot or files. The shell gets one local handle.
+        name = item["name"]
+        proc.stdin.write(json.dumps(item, ensure_ascii=False).encode() + b"\n")
+        del item
+        await proc.stdin.drain()
+        handle = (await asyncio.wait_for(proc.stdout.readline(), 4)).decode().strip()
+        if not re.fullmatch(r"boots:[0-9a-f]{32}:[0-9a-f]{32}", handle):
+            raise ValueError("Missing Vault handle")
+        tunnel = asyncio.create_task(vault_tunnel(proc, address, port))
+        yield [name, handle]
+    finally:
+        if tunnel:
+            tunnel.cancel()
+            await asyncio.gather(tunnel, return_exceptions=True)
+        proc.stdin.close()
+        try:
+            await asyncio.wait_for(proc.wait(), 2)
+        except TimeoutError:
+            proc.kill()
+            await proc.communicate()
+
+
 async def terminal(pool, job):
     reply = dict(kind="output", generation=job["generation"], job=job["job"],
                  exit=None, output="Guest command failed. No confirmed result.", truncated=False)
@@ -126,8 +225,9 @@ async def terminal(pool, job):
         return reply
     try:
         # Pool.act supplies the worker's existing timeout, capacity checks and /work snapshot.
-        cmd = shlex.join(["python3", "-I", "-c", TERMINAL, command])
-        result = await pool.act(dict(agent=job["workspace"], op="shell", cmd=cmd))
+        async with protected_env(pool, job) as env:
+            cmd = shlex.join(["python3", "-I", "-c", TERMINAL, command, *env])
+            result = await pool.act(dict(agent=job["workspace"], op="shell", cmd=cmd))
         if result["exit"] == 0:
             data = json.loads(result["output"])
             raw = base64.b64decode(data["output"], validate=True)
@@ -193,6 +293,7 @@ async def serve(api, pool, identity):
     check_at = 0
     try:
         await send(kind="connected", identity=identity, terminal=True, interactive=True,
+                   vault_env=isinstance(pool, Pool) and not isinstance(pool, KvmPool),
                    browser_sandbox=pool.browser_sandbox)
         print("Computer service connected. Keep this terminal open.", flush=True)
         while True:

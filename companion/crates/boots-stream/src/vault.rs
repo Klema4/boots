@@ -20,9 +20,12 @@ pub struct Item {
     pub auth: Auth,
     #[serde(default)]
     pub username: String,
-    /// Empty for items which the bot cannot use.
+    /// A fixed HTTPS destination. Empty for PostgreSQL and disabled items.
     #[serde(default)]
     pub endpoint: String,
+    /// Allow a one-command credential handle on a paired Docker computer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub computer: bool,
 }
 
 #[derive(Serialize, Deserialize)]

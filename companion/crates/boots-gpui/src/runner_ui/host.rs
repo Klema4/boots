@@ -43,6 +43,7 @@ fn files() -> serde_json::Value {
         "vm-runner/worker/admin.py",
         "vm-runner/worker/bench.py",
         "vm-runner/worker/guest.py",
+        "vm-runner/worker/vault.py",
         "vm-runner/worker/chromium-seccomp.json",
         "vm-runner/worker/boots-worker-v1",
         "vm-runner/worker/LICENSE.moby",

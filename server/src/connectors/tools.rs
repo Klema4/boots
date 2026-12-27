@@ -57,6 +57,7 @@ pub struct ChatScope {
 
 pub struct ActiveToolSet {
     pub computer_images: bool,
+    pub computer_env: Option<(i64, Vec<boots_stream::vault::Item>)>,
     pub computer_host: Option<uuid::Uuid>,
     pub chat: Option<ChatScope>,
     pub definitions: Vec<ToolDefinition>,
@@ -223,6 +224,7 @@ Never invent external data or claim an action succeeded without confirmation. Co
     };
 
     ActiveToolSet {
+        computer_env:None,
         computer_host:None,
         computer_images:false,
         chat: None,

@@ -675,6 +675,15 @@ async fn display_mode_is_admin_only_and_preserves_resource_policy() -> anyhow::R
     let mut policy = t.api.runner_policy().await?;
     assert_eq!(policy["display_mode"], "on_demand");
     assert_eq!(policy["web"], false);
+    assert_eq!(policy["vault_env"], false);
+    assert!(
+        other
+            .patch_computers(&json!({"vault_env":true}))
+            .await
+            .is_err()
+    );
+    t.api.patch_computers(&json!({"vault_env":true})).await?;
+    policy["vault_env"] = json!(true);
     assert!(other.patch_computers(&json!({"web":true})).await.is_err());
     assert!(
         t.api
@@ -914,6 +923,7 @@ async fn installer_pairs_blocks_retries_and_consumes_approval_once() -> anyhow::
     t.wait_computer(&name, "sleeping").await?;
     t.api.save_display_mode("headless").await?;
     chat_terminal(&t, sid).await?;
+    chat_vault(&t, bot, sid).await?;
     t.api.save_display_mode("on_demand").await?;
     assert_eq!(
         t.api
@@ -948,5 +958,74 @@ async fn installer_pairs_blocks_retries_and_consumes_approval_once() -> anyhow::
             .is_err()
     );
     helper.kill().await?;
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn chat_vault(t: &Test, bot: Uuid, sid: Uuid) -> anyhow::Result<()> {
+    let save: boots_client::vault::Save = serde_json::from_value(json!({
+        "revision":0, "item":{"name":"DATABASE_URL","auth":"basic","computer":true},
+        "value":"postgresql://analyst:fixture-password@db.example.org/reports"
+    }))?;
+    let list = t.api.save_vault(&bot.to_string(), &save).await?;
+    let mut tools = build_tool_set(&[]);
+    tools.chat = Some(ChatScope {
+        owner: t.owner.as_bytes().to_vec(),
+        bot: bot.as_bytes().to_vec(),
+        private_session: Some(sid),
+    });
+    let args = json!({"action":"shell", "vault_env":"DATABASE_URL", "command":"boots-vault \"$DATABASE_URL\" 'SELECT 1'"}).to_string();
+    crate::vault::attach(&t.state, &mut tools).await;
+    terminal::attach(&t.state, &mut tools, false).await;
+    assert!(!tools.system_note.contains("DATABASE_URL"));
+    assert!(
+        terminal::invoke(&t.state, &tools, &args, &mut None)
+            .await
+            .is_err()
+    );
+    t.api.patch_computers(&json!({"vault_env":true})).await?;
+    let sid = sid.to_string();
+    let token = t.api.list_messages(&sid, 100).await?.continuation_token;
+    let mut first = true;
+    let stream=t.api.post_desktop_message(&sid,&token,"Read the database on your computer",vec![],move|prompt|{
+        let initial=std::mem::take(&mut first);
+        async move {
+            assert!(!prompt.contains("fixture-password") && !prompt.contains("db.example.org"));
+            if initial {
+                assert!(prompt.contains("DATABASE_URL") && prompt.contains("vault_env"));
+                let marker=prompt.split_once(r#""boots_call":""#).unwrap().1.split('"').next().unwrap();
+                Ok(json!({"boots_call":marker,"name":terminal::TOOL,"arguments":{
+                    "action":"shell","command":"boots-vault \"$DATABASE_URL\" 'SELECT 1'","vault_env":"DATABASE_URL"
+                }}).to_string())
+            }else{
+                assert!(prompt.contains("fixture-rows"));
+                Ok("Verified".into())
+            }
+        }
+    }).await?;
+    let events: Vec<_> = stream.try_collect().await?;
+    assert!(
+        events.iter().any(
+            |e| matches!(e,StreamItem::ToolCompleted{tool,ok:true,..} if tool==terminal::TOOL)
+        )
+    );
+    for bad in [
+        args.replace("DATABASE_URL", "OTHER"),
+        args.replace("SELECT 1", "reflect"),
+    ] {
+        assert!(
+            terminal::invoke(&t.state, &tools, &bad, &mut None)
+                .await
+                .is_err()
+        );
+    }
+    t.api
+        .remove_vault(&bot.to_string(), "DATABASE_URL", list.revision)
+        .await?;
+    assert!(
+        terminal::invoke(&t.state, &tools, &args, &mut None)
+            .await
+            .is_err()
+    );
     Ok(())
 }

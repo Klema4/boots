@@ -1,5 +1,6 @@
 *
 !guest.py
+!vault.py
 !Dockerfile
 !bench.py
 !vm_init.sh

@@ -140,6 +140,8 @@ impl BootsApp {
                 } else {
                     ui.message = if key == "web" {
                         "Stop running bot computers before changing web access. Then try again."
+                    } else if key == "vault_env" {
+                        "Could not save Vault connections. Check the server and try again."
                     } else {
                         "Could not save display mode. Check the server and try again."
                     }

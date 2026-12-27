@@ -15,6 +15,14 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup update stable
       - uses: Swatinem/rust-cache@v2
+      - name: Check protected variables and worker isolation
+        run: |
+          python3 -I server/tests/computer_web.py
+          python3 -I server/tests/computer_vault.py
+          cd vm-runner/worker
+          sha256sum --check --quiet SOURCES.sha256
+          python3 test_limits.py
+          python3 test_vm.py
       - run: cargo test --locked -p boots-server -p boots-client -p boots-stream -p boots-pairing -p boots-credentials
 
   desktop:

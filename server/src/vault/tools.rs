@@ -42,6 +42,14 @@ pub async fn attach(state: &AppState, tools: &mut ActiveToolSet) {
         tools.definitions.push(fn_def(name, &format!("Show a secure {what} form. Provide a short descriptive title only, never the secret or a URL."),
             json!({"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string","minLength":1,"maxLength":80}}})));
     }
+    // Only the owner's interactive private turns pass through this function.
+    let items = vault
+        .records
+        .iter()
+        .filter(|r| r.item.computer)
+        .map(|r| r.item.clone())
+        .collect();
+    tools.computer_env = Some((vault.revision, items));
     let enabled: Vec<_> = vault
         .records
         .iter()

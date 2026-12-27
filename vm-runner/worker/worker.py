@@ -112,8 +112,8 @@ class Pool:
         # Pin the same build for the connection check and every subsequent wake.
         image = await docker('image', 'inspect', '--format',
                              '{{.Id}} {{index .Config.Labels "boots.desktop"}}', IMAGE)
-        if not re.fullmatch(rb'sha256:[0-9a-f]{64} 9', image.strip()):
-            raise RuntimeError('Rebuild boots-worker:local with sandboxed Chromium')
+        if not re.fullmatch(rb'sha256:[0-9a-f]{64} 10', image.strip()):
+            raise RuntimeError('Rebuild boots-worker:local for protected Vault connections')
         self.image = image.decode().split()[0]
         # Clean up only the namespace held exclusively by this supervisor.
         for cid in (await docker('ps', '-q', '--no-trunc', '--filter', 'label='+self.label)).split():

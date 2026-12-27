@@ -40,16 +40,21 @@ async def connect(request):
     line = request.split(b"\r\n", 1)[0].decode("ascii")
     match = re.fullmatch(r"CONNECT ([a-zA-Z0-9.-]{1,253}):443 HTTP/1\.[01]", line)
     name = match[1].lower() if match else ""
-    if not HOST.fullmatch(name) or name.endswith((".internal", ".local", ".localhost", ".lan", ".home.arpa")):
-        raise ValueError("Invalid public HTTPS destination")
+    address = await resolve_public(name, 443)
+    return await asyncio.open_connection(address, 443, family=socket.AF_INET)
+
+
+async def resolve_public(name, port):
+    if not name or len(name) > 253 or not HOST.fullmatch(name) or name.endswith((".internal", ".local", ".localhost", ".lan", ".home.arpa")):
+        raise ValueError("Invalid public destination")
     answers = await asyncio.get_running_loop().getaddrinfo(
-        name + ".", 443, family=socket.AF_INET, type=socket.SOCK_STREAM)
+        name + ".", port, family=socket.AF_INET, type=socket.SOCK_STREAM)
     ips = list(dict.fromkeys(row[4][0] for row in answers))
     if not ips or not all(map(public, ips)):
         raise ValueError("Non-public address")
     # Pin the exact checked address. No second hostname lookup, proxy environment
     # variables, redirects, cookies or host trust store in this connection.
-    return await asyncio.open_connection(ips[0], 443, family=socket.AF_INET)
+    return ips[0]
 
 
 class Bridge:

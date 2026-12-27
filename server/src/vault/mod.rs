@@ -1,5 +1,6 @@
 //! A vault belongs to one owner and one private bot. Metadata can be listed,
-//! but only the outbound HTTP tool can open a saved credential.
+//! only an authorized API read or a paired computer can use a saved credential.
+pub(crate) mod computer;
 mod crypto;
 #[cfg(test)]
 mod tests;
@@ -87,14 +88,28 @@ impl Vault {
         .await
         .map_err(|_| UNAVAILABLE)?
         .ok_or(MISSING)?;
-        let records = if let Some(sealed) = sealed {
-            let key = Key::load(state).await.map_err(|_| UNAVAILABLE)?;
-            let aad = format!("boots-vault-v1/catalog/{owner}/{bot}/{revision}");
-            let json = key.open(aad.as_bytes(), &sealed).map_err(|_| UNAVAILABLE)?;
-            serde_json::from_slice(&json).map_err(|_| UNAVAILABLE)?
-        } else {
-            Vec::new()
+        let Some(sealed) = sealed else {
+            return Ok(Self {
+                owner,
+                bot,
+                revision,
+                records: Vec::new(),
+            });
         };
+        let key = Key::load(state).await.map_err(|_| UNAVAILABLE)?;
+        Self::decode(key, owner, bot, revision, &sealed)
+    }
+
+    fn decode(
+        key: &Key,
+        owner: Uuid,
+        bot: Uuid,
+        revision: i64,
+        sealed: &[u8],
+    ) -> Result<Self, Error> {
+        let aad = format!("boots-vault-v1/catalog/{owner}/{bot}/{revision}");
+        let json = key.open(aad.as_bytes(), sealed).map_err(|_| UNAVAILABLE)?;
+        let records = serde_json::from_slice(&json).map_err(|_| UNAVAILABLE)?;
         Ok(Self {
             owner,
             bot,
@@ -179,6 +194,9 @@ fn validate(item: &mut Item, value: &str) -> Result<(), Error> {
     if value.len() > 16384 {
         return Err(invalid("Use a secret up to 16 KiB."));
     }
+    if item.computer {
+        computer::validate(item, value)?;
+    }
     if !item.endpoint.is_empty() {
         item.endpoint = tools::endpoint(&item.endpoint)
             .ok_or_else(|| invalid("Use a public HTTPS URL without user info or fragments."))?
@@ -195,7 +213,7 @@ fn validate(item: &mut Item, value: &str) -> Result<(), Error> {
             _ => {}
         }
     }
-    if item.auth != Auth::Basic {
+    if item.auth != Auth::Basic || (item.computer && item.endpoint.is_empty()) {
         item.username.clear();
     }
     Ok(())
@@ -241,10 +259,11 @@ async fn save(
     let record = if value.is_empty() {
         let old = previous.ok_or_else(|| invalid("Enter a password or key."))?;
         // Never allow an editor to redirect an existing stored value to a new recipient.
-        if !item.endpoint.is_empty()
-            && (old.item.endpoint != item.endpoint
-                || old.item.auth != item.auth
-                || old.item.username != item.username)
+        if (item.computer && (!old.item.computer || old.item.name != item.name))
+            || ((item.computer || !item.endpoint.is_empty())
+                && (old.item.endpoint != item.endpoint
+                    || old.item.auth != item.auth
+                    || old.item.username != item.username))
         {
             return Err(invalid(
                 "Re-enter the secret to change where or how it is sent.",

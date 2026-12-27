@@ -8,6 +8,7 @@ export type VaultItem = {
   label: string;
   hint: string;
   endpoint: string;
+  computer?: boolean;
 };
 export type VaultList = { revision: number; items: VaultItem[] };
 type Save = { revision: number; original?: string; item: VaultItem; value: string };

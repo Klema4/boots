@@ -45,6 +45,12 @@ Na stroji bez cgroups se běžný režim odmítne spustit. **Pouze v izolované 
 - Web používá HTTPS GET přes hostitelský curl, jen přesná povolená DNS jména, veřejné IPv4, přímé spojení s připnutou IP, kontrola TLS, bez přesměrování, max. 4 MiB. Při nastavené proxy musí stejná omezení vynutit i důvěryhodná proxy, která sama řeší DNS. Do seznamu patří pouze kontrolované veřejné servery. Chromium je offline, z odpovědi vrátí text, odkazy a PNG 1024 × 768. CSP omezuje skripty a externí obsah. Interaktivní weby s JavaScriptem, externí CSS, formuláře a přihlášení nejsou podporovány.
 - Export čte jediný běžný soubor do 4 MiB bez následování odkazů, do nového náhodného souboru .bin. Vrátí lokální cestu, počet bajtů a SHA-256. Server má obsah doručit jako přílohu jen vlastníkovi a poté odebrat spotřebovaný soubor. Přílohy nikdy automaticky nespouštěj. Limit je 16 čekajících exportů na agenta.
 
+## Trezor v počítači bota
+
+Spárovaný Docker podporuje od 0.2.1 také [chráněné proměnné prostředí](../../docs/vault.md#use-postgresql-on-a-bots-computer). Správce povoluje přístup odděleně od webu. Pro tento režim je třeba znovu sestavit image. Běžný shell běží pod UID 10001, jednorázový klient s přihlašovacími údaji pod UID 10002. Hostitele Dockeru i správce serveru je nutné považovat za důvěryhodné. Samostatné JSONL rozhraní a KVM tento režim nenabízejí.
+
+Na testovacím Linuxu lze z kořene repozitáře spustit `python3 -I server/tests/computer_vault_docker.py boots-worker:local`. Test používá dočasnou instanci PostgreSQL, testovací TLS certifikát a lokální HTTPS odpověď.
+
 ## Nastavení správce
 
 Uprav `policy.json` a restartuj řadič nebo použij `--policy cesta.json`. Jedna šablona určuje limity **každého** sandboxu v této instanci.

@@ -13,7 +13,7 @@ base, folder = sys.argv[1:]
 assert base.startswith("http://127.0.0.1:")
 root = Path(folder)
 src = Path("../vm-runner/worker")
-for name in ("admin.py", "Dockerfile", "guest.py", "bench.py", "desktop.py", "appearance.py", "boots.svg", "InstrumentSans.ttf", "OFL.txt", "vm_guest.py", "vm_init.sh", "Dockerfile.kvm"):
+for name in ("admin.py", "Dockerfile", "guest.py", "vault.py", "bench.py", "desktop.py", "appearance.py", "boots.svg", "InstrumentSans.ttf", "OFL.txt", "vm_guest.py", "vm_init.sh", "Dockerfile.kvm"):
     shutil.copy(src/name, root/name)
 # Preserve the original plan generator. Replace every branch with host effects.
 program = (root/"admin.py").read_text().split("def apply(")[0]
@@ -40,7 +40,9 @@ g["probe"] = fake_probe
 # Keep the actual control loop and API client. Never touch Docker or a real guest.
 from types import SimpleNamespace
 computer = runpy.run_path("../scripts/boots-computer.py")
-class FakePool:
+class FakePool(computer["Pool"]):
+    def __init__(self):
+        pass
     browser_sandbox = False
     p = dict(cpu_milli=1000, ram_mib=768, work_mib=32)
     live = {}
@@ -69,6 +71,22 @@ class FakePool:
 
     async def stop(self, key):
         self.live.pop(key, None)
+
+original_terminal = computer["terminal"]
+
+async def terminal(pool, job):
+    if "vault" not in job:
+        return await original_terminal(pool, job)
+    credential = job["vault"]
+    assert credential["name"] == "DATABASE_URL"
+    assert credential["value"] == "postgresql://analyst:fixture-password@db.example.org/reports"
+    assert credential["value"] not in job["command"]
+    assert job["command"].startswith('boots-vault "$DATABASE_URL"')
+    return dict(kind="output", generation=job["generation"], job=job["job"],
+                exit=0, output="fixture-password" if "reflect" in job["command"] else "fixture-rows",
+                truncated=False)
+
+computer["serve"].__globals__["terminal"] = terminal
 
 async def open_pool(mode, origin):
     assert mode=="docker" and origin==base

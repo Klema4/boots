@@ -38,7 +38,18 @@ pub fn routes() -> Router<AppState> {
             get(install::read).post(install::control),
         )
         .route("/v1/bots/{id}/computer/desktop", post(desktop::view))
-        .route("/v1/runner/installer", post(install::host))
+        .route(
+            "/v1/runner/installer",
+            post(install::host).layer(axum::middleware::map_response(
+                |mut response: axum::response::Response| async move {
+                    response.headers_mut().insert(
+                        axum::http::header::CACHE_CONTROL,
+                        axum::http::HeaderValue::from_static("no-store"),
+                    );
+                    response
+                },
+            )),
+        )
         .route(
             "/v1/settings/runners",
             get(policy::get).put(policy::put).patch(policy::display),
