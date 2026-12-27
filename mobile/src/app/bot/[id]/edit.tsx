@@ -203,7 +203,7 @@ function Look({ draft, onChange }: { draft: Draft; onChange: (change: Partial<Dr
 function ModelField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const api = useApi();
   const theme = useTheme();
-  const models = useResource('models', api.models);
+  const models = useResource('models', api.models, ['providers']);
   const [focused, setFocused] = useState(false);
   const words = value.toLowerCase().split(/\s+/).filter(Boolean);
   const found = focused

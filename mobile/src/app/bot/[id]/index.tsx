@@ -7,6 +7,8 @@ import { FlatList, Image, Pressable, ScrollView, TextInput, View } from 'react-n
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { routeName } from '../../../lib/models';
+import { useSelection } from '../../../lib/selection';
 import { useChat } from '../../../lib/chat';
 import { activity, plain, splitQuote, together, withQuote, type Line } from '../../../lib/protocol';
 import { message, useApi, useResource } from '../../../lib/session';
@@ -50,6 +52,10 @@ export default function Chat() {
   const t = tones(color);
   const session = picked ?? sessions.data?.[0]?.id;
   const chat = useChat(session, ui.toast);
+  const { route } = useSelection(id);
+  const providers = useResource('providers', api.providers, ['providers']);
+  const modelLabel = routeName(route, providers.data);
+  const chooseModel = () => router.push({ pathname: '/models', params: { bot: id } });
   const [text, setText] = useState('');
   const headerInset = useChatInset();
   const [barHeight, setBarHeight] = useState(0);
@@ -102,6 +108,10 @@ export default function Chat() {
     const parts = answer !== undefined ? [answer] : [...chosen, typed];
     const outgoing = parts.filter(Boolean).join('\n');
     if ((!outgoing && !images.length) || chat.replying) return;
+    if (route?.source === 'desktop' && route.provider === 'Antigravity' && images.length) {
+      ui.toast('Antigravity supports text only. Remove photos or choose another model.');
+      return;
+    }
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const attached = images;
     const answered = quoted;
@@ -110,7 +120,7 @@ export default function Chat() {
     setImages([]);
     setChosen([]);
     toEnd();
-    if (!(await chat.send(answered ? withQuote(quotable(answered), outgoing) : outgoing, attached))) {
+    if (!(await chat.send(answered ? withQuote(quotable(answered), outgoing) : outgoing, attached, route))) {
       // Do not lose what was typed, unless something new has been written since.
       setText((current) => current || outgoing);
       setImages((current) => (current.length ? current : attached));
@@ -204,6 +214,7 @@ export default function Chat() {
             { label: 'Photos', icon: 'image' as const, tile: true, onPress: () => pick(false) },
             { label: 'Camera', icon: 'camera' as const, tile: true, onPress: () => pick(true) },
           ]),
+          { label: 'Models', hint: modelLabel, icon: 'gear', onPress: chooseModel },
           { label: 'New chat', hint: 'Start over with a clean slate', icon: 'chat', onPress: start },
           ...(bot?.owned ? [
             { label: 'Memories', hint: `What ${bot.name} remembers`, icon: 'brain' as const, onPress: () => router.push(`/bot/${id}/memories`) },
@@ -319,6 +330,14 @@ export default function Chat() {
               </View>
             ))}
           </ScrollView>
+        )}
+        {route && (
+          <Pressable onPress={chooseModel} accessibilityRole="button" accessibilityLabel="Choose model"
+            style={{ alignSelf: 'center', maxWidth: '90%', flexDirection: 'row', alignItems: 'center', gap: 6,
+              backgroundColor: t.top, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6, marginTop: 6 }}>
+            <T size="small" color={t.text} numberOfLines={1} style={{ flexShrink: 1 }}>{modelLabel}</T>
+            <Icon name="down" color={t.text} size={14} />
+          </Pressable>
         )}
         <View style={[styles.composer, { paddingBottom: bottom }]}>
           {FLOATING_BARS && attachButton}

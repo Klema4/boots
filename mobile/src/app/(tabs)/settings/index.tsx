@@ -87,6 +87,13 @@ export default function Settings() {
           lines={2}
           onPress={() => router.push('/appearance')}
         />
+        <Row
+          left={<Swatch color={theme.recessed} selected size={44}><Icon name="gear" size={23} color={theme.text} /></Swatch>}
+          title="Models"
+          subtitle="Personal OpenRouter keys and connected computers"
+          lines={2}
+          onPress={() => router.push('/models')}
+        />
       </Card>
       <Field label="Your name" value={name ?? ''} onChangeText={setName} maxLength={40} />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 10 }}>

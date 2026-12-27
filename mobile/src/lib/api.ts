@@ -1,4 +1,5 @@
 import { fetch as streamingFetch } from 'expo/fetch';
+import { routeError, type Providers, type ChatRoute } from './models';
 import { LineReader } from './protocol';
 import type {
   Bot, Catalog, Computer, Connector, Desktop, Discord, Member, Memory, MessagePage, Picture,
@@ -146,12 +147,12 @@ export class Api {
   /** Yields batches of events as they arrive. */
   async *reply(
     session: string,
-    body: { continuation_token: string; message: string; images: Picture[] },
+    body: { continuation_token: string; message: string; images: Picture[]; route?: ChatRoute },
     signal: AbortSignal,
   ): AsyncGenerator<StreamEvent[]> {
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const response = await streamingFetch(
-      `${this.credentials.server}/v1/sessions/${session}/messages`,
+      `${this.credentials.server}/v1/sessions/${session}/${body.route ? 'routed' : 'messages'}`,
       {
         method: 'POST',
         headers: { ...this.headers, 'Content-Type': 'application/json' },
@@ -159,7 +160,7 @@ export class Api {
         signal,
       },
     );
-    if (!response.ok) throw await explain(response);
+    if (!response.ok) throw await explain(response, body.route && routeError(body.route, response.status));
     const reader = response.body!.getReader();
     const lines = new LineReader();
     while (true) {
@@ -186,6 +187,11 @@ export class Api {
   saveProfile = (name: string, avatar: string) => this.call<null>('PUT', 'members', { name, avatar });
   instructions = () => this.call<string>('GET', 'settings/instructions');
   saveInstructions = (text: string) => this.call<null>('PUT', 'settings/instructions', text);
+  providers = () => this.call<Providers>('GET', 'models/providers');
+  addModelKey = (label: string, key: string) => this.call<null>('POST', 'models/keys', { label, key });
+  removeModelKey = (id: string) => this.call<null>('DELETE', `models/keys/${encodeURIComponent(id)}`);
+  allowModels = (ids: string[]) => this.call<null>('PUT', 'models/allowed', ids);
+  allModels = () => this.call<string[]>('GET', 'models/catalog?full=true');
   models = () => this.call<string[]>('GET', 'models/catalog');
 
   catalog = () => this.call<Catalog>('GET', 'connectors/catalog');

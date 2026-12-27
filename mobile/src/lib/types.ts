@@ -69,7 +69,7 @@ export type StreamEvent = {
 };
 
 export type LiveEvent =
-  | { type: 'sync' | 'bots' | 'members' | 'routines' }
+  | { type: 'sync' | 'providers' | 'bots' | 'members' | 'routines' }
   | { type: 'chat'; bot_id: string; session_id: string; deleted: boolean };
 
 export type Routine = {

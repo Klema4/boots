@@ -1,3 +1,4 @@
+import type { ChatRoute } from './models';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { ApiError } from './api';
@@ -100,7 +101,7 @@ export function useChat(session: string | undefined, onError: (text: string) => 
 
   /** Returns false when the message was not accepted and should stay in the input. */
   const send = useCallback(
-    async (text: string, images: Picture[]): Promise<boolean> => {
+    async (text: string, images: Picture[], route?: ChatRoute): Promise<boolean> => {
       if (!session || abort.current) return false;
       const controller = new AbortController();
       abort.current = controller;
@@ -134,7 +135,7 @@ export function useChat(session: string | undefined, onError: (text: string) => 
         }
       };
       try {
-        const body = { continuation_token: token.current, message: text, images };
+        const body = { continuation_token: token.current, message: text, images, route };
         for await (const events of api.reply(session, body, controller.signal)) {
           accepted = true;
           events.forEach(apply);
