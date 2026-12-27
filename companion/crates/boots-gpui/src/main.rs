@@ -24,7 +24,29 @@ mod vault_ui;
 mod widgets;
 
 use gpui_platform::application;
+#[cfg(not(bundled_tabler))]
 use tabler_gpui::TablerAssetSource;
+
+#[cfg(bundled_tabler)]
+struct TablerAssetSource;
+
+#[cfg(bundled_tabler)]
+impl gpui::AssetSource for TablerAssetSource {
+    fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        static ICONS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/icons.rs"));
+        if let Some(file) = path.strip_prefix("tabler-icon://tabler/") {
+            let name = file.split('?').next().unwrap();
+            if let Ok(index) = ICONS.binary_search_by_key(&name, |(key, _)| *key) {
+                return Ok(Some(std::borrow::Cow::Borrowed(ICONS[index].1)));
+            }
+        }
+        tabler_gpui::TablerAssetSource.load(path)
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
+        tabler_gpui::TablerAssetSource.list(path)
+    }
+}
 
 fn main() {
     runtime::init();

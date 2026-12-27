@@ -125,11 +125,23 @@ jobs:
       - if: runner.os != 'Windows'
         run: bash scripts/package.sh
       - if: runner.os == 'Windows'
-        shell: bash
+        shell: pwsh
         run: |
+          $metadata = cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
+          $manifest = ($metadata.packages | Where-Object name -eq 'tabler-gpui').manifest_path
+          $assets = Join-Path (Split-Path $manifest) assets
+          $version = (Get-Content "$assets/tabler-icons.version" -Raw).Trim()
+          $env:BOOTS_TABLER_DIR = "$env:RUNNER_TEMP/tabler-icons"
+          New-Item -ItemType Directory -Path $env:BOOTS_TABLER_DIR
+          tar -xzf "$assets/tabler-icons-$version.tar.gz" -C $env:BOOTS_TABLER_DIR
+          Copy-Item "$assets/TABLER_ICONS_LICENSE" $env:BOOTS_TABLER_DIR
+          foreach ($icon in 'layout-sidebar-left-collapse', 'layout-sidebar-right-expand', 'settings', 'search') {
+            if (!(Test-Path "$env:BOOTS_TABLER_DIR/$icon.svg")) { throw "Missing $icon.svg" }
+          }
           cargo build --locked --release -p boots-gpui
-          mkdir dist
-          cp target/release/boots-companion.exe dist/Boots-Windows.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path dist
+          Copy-Item target/release/boots-companion.exe dist/Boots-Windows.exe
       - uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ runner.os }}
