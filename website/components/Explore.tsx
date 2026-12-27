@@ -1,5 +1,7 @@
+import Image from "next/image";
 import Link from "next/link";
-import { IconArrowRight, IconArrowUpRight, IconBrandGithubFilled, IconBrandDiscordFilled, IconClock, IconWifi, IconBattery4, IconAntennaBars5, IconPlus, IconArrowUp } from "@tabler/icons-react";
+import { IconArrowRight, IconArrowUpRight, IconBrandGithubFilled, IconClock, IconWifi, IconBattery4, IconAntennaBars5, IconPlus, IconArrowUp } from "@tabler/icons-react";
+import discordLogo from "../../companion/crates/boots-gpui/assets/providers/discord.svg";
 import { Avatar } from "./Avatar";
 import { HostModels } from "./HostModels";
 
@@ -53,7 +55,7 @@ export function Hosting() {
               <div className="message"><IconPlus size={19} /> Message Scout <IconArrowUp size={18} /></div>
             </div>
             <div className="discord">
-              <IconBrandDiscordFilled size={29} />
+              <Image src={discordLogo} width={30} height={23} alt="" />
               <span>Scout <small>Discord</small><p>Time to grab a picnic!</p></span>
             </div>
           </div>

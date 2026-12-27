@@ -114,6 +114,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px
 .phone .message { position: absolute; bottom: 20px; inset-inline: 10px; border-radius: 28px; color: #b7b7bf; background: #242429; padding: 11px; display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .message svg:last-child { margin-left: auto; }
 .discord { display: flex; gap: 14px; align-items: center; position: absolute; bottom: 6%; left: 9%; background: #343541; padding: 15px 20px; border-radius: 24px; rotate: -7deg; box-shadow: 0 12px 24px #0003; }
+.discord img { flex: none; height: auto; filter: brightness(0) invert(1); }
 .discord small { color: #a4a8f4; margin-left: 4px; font-size: 12px; }
 .discord p { font-size: 14px; }
 @media(max-width: 760px) {

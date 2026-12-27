@@ -73,7 +73,7 @@ function hosting(root: HTMLElement) {
     .from(".phone p, .phone small", { x: i => i ? -8 : 8, y: 14, scale: .94, opacity: 0, stagger: .3 }, .45)
     .from(".devices .glint", { scale: 0, rotation: 70, stagger: .25 }, .52)
     .from(".discord", { x: -36, y: 21, rotation: 3, scale: .86, opacity: 0 }, 1.48)
-    .from(".discord svg, .discord span", { y: 8, opacity: 0, stagger: .13 }, 1.58);
+    .from(".discord > *", { y: 8, opacity: 0, stagger: .13 }, 1.58);
   reveal(".hosts")
     .from(".machines", { y: 14, scale: .94, duration: 1.1 })
     .from(".host-controls button", { y: 5, stagger: .06, duration: .56, clearProps: "transform" }, .15);
