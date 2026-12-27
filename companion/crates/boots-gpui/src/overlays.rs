@@ -373,10 +373,11 @@ impl BootsApp {
     // -----------------------------------------------------------------------
     pub(crate) fn render_create_bot_modal(
         &mut self,
-        compact: bool,
+        height: gpui::Pixels,
         frame: crate::motion::Frame,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let compact = height < px(760.);
         let preview_color =
             theme::parse_hex_color(self.create_color_hex).unwrap_or_else(theme::accent_primary);
         let can_create =
@@ -402,6 +403,7 @@ impl BootsApp {
             .items_center()
             .justify_center()
             .p(px(12.))
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.overlay = Overlay::None;
                 cx.notify();
@@ -411,6 +413,8 @@ impl BootsApp {
                     .id("create-bot-card")
                     .w_full()
                     .max_w(px(442.))
+                    .max_h(height - px(32.))
+                    .overflow_hidden()
                     .shadow_xl()
                     .px(px(16.))
                     .py(px(if compact { 12. } else { 16. }))
@@ -425,6 +429,7 @@ impl BootsApp {
                     // Header
                     .child(
                         div()
+                            .flex_shrink_0()
                             .w_full()
                             .flex()
                             .flex_row()
@@ -450,6 +455,7 @@ impl BootsApp {
                     // Live animated avatar preview
                     .child(
                         div()
+                            .flex_shrink_0()
                             .w_full()
                             .py(px(if compact { 0. } else { 4. }))
                             .flex()
@@ -476,28 +482,35 @@ impl BootsApp {
                                     .text_color(theme::text_secondary())
                                     .child("Avatar"),
                             )
-                            .child(avatar_picker_panel(
-                                "cb",
-                                false,
-                                shape,
-                                color_hex,
-                                move |sh: BlobShape, _, cx| {
-                                    view_s.update(cx, |this, cx| {
-                                        this.create_shape = sh;
-                                        cx.notify();
-                                    });
-                                },
-                                move |hex: &'static str, _, cx| {
-                                    view_c.update(cx, |this, cx| {
-                                        this.create_color_hex = hex;
-                                        cx.notify();
-                                    });
-                                },
-                            )),
+                            .min_h_0()
+                            .child(div()
+                                .id("create-avatar-scroll")
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .rounded(theme::radius_lg())
+                                .child(avatar_picker_panel(
+                                    "cb",
+                                    false,
+                                    shape,
+                                    color_hex,
+                                    move |sh: BlobShape, _, cx| {
+                                        view_s.update(cx, |this, cx| {
+                                            this.create_shape = sh;
+                                            cx.notify();
+                                        });
+                                    },
+                                    move |hex: &'static str, _, cx| {
+                                        view_c.update(cx, |this, cx| {
+                                            this.create_color_hex = hex;
+                                            cx.notify();
+                                        });
+                                    },
+                                ))),
                     )
                     // Footer buttons
                     .child(
                         div()
+                            .flex_shrink_0()
                             .w_full()
                             .pt(px(4.))
                             .flex()

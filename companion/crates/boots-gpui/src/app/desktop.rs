@@ -254,12 +254,10 @@ impl BootsApp {
             .text_color(theme::text_secondary());
         if let Some(image) = &view.image {
             screen = screen.child(gpui::img(image.clone()).size_full());
+        } else if let Some(error) = &view.error {
+            screen = screen.child(crate::widgets::error_notice(error.clone()).max_w(px(480.)));
         } else {
-            screen = screen.child(
-                view.error
-                    .clone()
-                    .unwrap_or_else(|| "Starting desktop…".into()),
-            );
+            screen = screen.child("Starting desktop…");
         }
         if view.control {
             for (mouse, button) in [

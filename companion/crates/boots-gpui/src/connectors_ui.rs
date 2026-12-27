@@ -5,7 +5,7 @@ use boots_client::{
     StartOAuthRequest, UpdateConnectorRequest,
 };
 use gpui::{
-    ClipboardItem, Context, Focusable, FontWeight, Hsla, IntoElement, ParentElement, Styled,
+    Animation, AnimationExt, ClipboardItem, Context, Focusable, FontWeight, Hsla, IntoElement, ParentElement, Styled,
     Window, div, prelude::*, px,
 };
 
@@ -470,6 +470,40 @@ fn connector_card_badge(id: &str, name: &str, accent_hex: &str, size: f32) -> gp
         .into_any_element()
 }
 
+fn catalog_placeholders() -> impl IntoElement {
+    let bar = |width: f32, height| {
+        div().w(gpui::relative(width)).h(px(height)).rounded_full().bg(theme::elevated())
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(bar(0.14, 12.))
+        .child(
+            div().grid().grid_cols(2).gap(px(12.))
+                .children([0.38, 0.52, 0.32, 0.47, 0.55, 0.4].map(|width| {
+                    div()
+                        .flex()
+                        .gap(px(14.))
+                        .p(px(16.))
+                        .rounded(theme::radius_card())
+                        .bg(theme::surface_card())
+                        .child(div().size(px(30.)).rounded(theme::radius_md()).bg(theme::elevated()))
+                        .child(
+                            div().flex_1().flex().flex_col().gap(px(9.)).pt(px(3.))
+                                .child(bar(width, 12.))
+                                .child(bar(0.93, 9.))
+                                .child(bar(1. - width, 9.)),
+                        )
+                })),
+        )
+        .with_animation(
+            "catalog-loading",
+            Animation::new(Duration::from_millis(1500)).repeat().with_max_fps(24.),
+            |grid, t| grid.opacity(0.8 + 0.2 * (std::f32::consts::TAU * t).cos()),
+        )
+}
+
 fn status_pill(label: &'static str, fg: Hsla) -> impl IntoElement {
     div()
         .flex_shrink_0()
@@ -550,6 +584,7 @@ impl BootsApp {
             })
             .await;
             let _ = this.update(cx, |app, cx| {
+                app.connector_fetch = None;
                 app.connector_error = match result {
                     Ok((catalog, list)) => {
                         let mut error = None;
@@ -1456,6 +1491,9 @@ impl BootsApp {
         let mcp_presets = self.connector_mcp_presets.clone();
         let connected = self.connectors.clone();
         let load_error = self.connector_error.clone();
+        let empty = catalog.is_empty() && mcp_presets.is_empty();
+        let loading = empty && self.connector_fetch.is_some();
+        let failed = empty && load_error.is_some();
         let query = self
             .conn_search_field
             .read(cx)
@@ -1563,7 +1601,7 @@ impl BootsApp {
                 )
                 .into_any_element();
         }
-        let search_field = self.conn_search_field.clone();
+        let search_focus = self.conn_search_field.read(cx).focus_handle(cx);
         let total_shown = filtered_catalog.len() + filtered_presets.len();
         content
             .child(
@@ -1572,14 +1610,52 @@ impl BootsApp {
                     .flex_row()
                     .items_center()
                     .gap(px(10.))
-                    .child(div().flex_1().child(search_field))
                     .child(
+                        div()
+                            .id("connector-search")
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .px(px(12.))
+                            .py(px(3.))
+                            .rounded(theme::radius_lg())
+                            .bg(theme::input_bg())
+                            .border_1()
+                            .border_color(theme::border_subtle())
+                            .hover(|style| style.border_color(theme::border_focus()))
+                            .cursor_text()
+                            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                                window.focus(&search_focus, cx);
+                            })
+                            .child(icons::icon(icons::IconName::Search, 18., theme::text_secondary()))
+                            .child(div().flex_1().min_w_0().child(self.conn_search_field.clone()))
+                            .when(!query.is_empty(), |row| {
+                                row.child(
+                                    div()
+                                        .id("clear-connector-search")
+                                        .size(px(24.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded_full()
+                                        .cursor_pointer()
+                                        .hover(|style| style.bg(theme::hover_strong()))
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            app.conn_search_field.update(cx, |field, cx| field.clear(cx));
+                                        }))
+                                        .child(icons::icon(icons::IconName::X, 15., theme::text_secondary())),
+                                )
+                            }),
+                    )
+                    .when(!loading && !failed, |row| row.child(
                         div()
                             .flex_shrink_0()
                             .text_size(px(12.))
                             .text_color(theme::text_muted())
                             .child(format!("{total_shown} available")),
-                    ),
+                    )),
             )
             .child(
                 div()
@@ -1603,12 +1679,13 @@ impl BootsApp {
                         )
                     })),
             )
-            .when(total_shown == 0, |el| {
+            .when(loading, |el| el.child(catalog_placeholders()))
+            .when(!loading && !failed && total_shown == 0, |el| {
                 el.child(
                     div()
                         .text_color(theme::text_secondary())
-                        .child(if catalog.is_empty() {
-                            "Loading app catalog…"
+                        .child(if empty {
+                            "No connectors available."
                         } else {
                             "No matching connectors or MCP servers."
                         }),

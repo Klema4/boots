@@ -4294,7 +4294,7 @@ impl BootsApp {
                 el.child(self.render_connectors_modal(frame, cx))
             })
             .when(overlay == Overlay::CreateBot, |el| {
-                el.child(self.render_create_bot_modal(viewport.height < px(612.), frame, cx))
+                el.child(self.render_create_bot_modal(viewport.height, frame, cx))
             })
             .when_some(
                 match overlay {
