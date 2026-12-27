@@ -3875,10 +3875,10 @@ impl BootsApp {
                                             }),
                                         ),
                                     ]))
-                                    .when_some(self.selected_bot().filter(|b| b.owned), |panel, bot| {
+                                    .when_some(self.selected_bot().filter(|b| b.owned), |el, bot| {
                                         let archive_id = bot.id.clone();
                                         let delete_id = bot.id.clone();
-                                        panel.child(rail_card(vec![
+                                        el.child(panel().mt(px(10.)).children([
                                             rail_action_row(
                                                 "rail-act-archive",
                                                 icons::IconName::Archive,

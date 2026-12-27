@@ -21,6 +21,22 @@ macos() {
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/Boots.iconset"
   lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/Boots"
 
+  # TablerAssetSource reads SVGs at runtime. Its fallback path only exists on the build machine.
+  local manifest assets tabler_version icons="$app/Contents/Resources/assets/tabler-icons" name
+  manifest="$(cargo metadata --locked --format-version 1 --filter-platform "$triple" |
+    jq -er '.packages[] | select(.name == "tabler-gpui") | .manifest_path')"
+  assets="${manifest%/*}/assets"
+  tabler_version="$(<"$assets/tabler-icons.version")"
+  mkdir -p "$icons"
+  tar -xzf "$assets/tabler-icons-$tabler_version.tar.gz" -C "$icons"
+  cp "$assets/TABLER_ICONS_LICENSE" "$icons/"
+  for name in settings plus refresh logout message-plus copy archive trash chevron-right; do
+    if [[ ! -s "$icons/$name.svg" ]]; then
+      echo "Missing Tabler icon in Boots.app: $name.svg" >&2
+      exit 1
+    fi
+  done
+
   local size
   for size in 16 32 128 256 512; do
     sips -z $size $size "$icon" --out "$work/Boots.iconset/icon_${size}x$size.png" >/dev/null
