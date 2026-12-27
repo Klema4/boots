@@ -58,10 +58,10 @@ function chapters(root: HTMLElement, signal: AbortSignal) {
   animateFaq(root, signal);
   reveal(".start h2").from(".start h2, .start > p", { y: 18, opacity: 0, stagger: .16 });
   reveal(".terminal")
-    .from(".terminal", { transformPerspective: 1200, transformOrigin: "50% 100%", rotationX: -6,
-      scale: .97, y: 32, duration: 1.4 })
-    .from(".steps button", { opacity: 0, y: 11, stagger: .14 }, .1)
-    .from(".steps button span", { scale: .4, stagger: .14 }, .25);
+    .from(".terminal", { scale: .98, y: 30, duration: 1.5 })
+    .from(".steps button", { y: 16, stagger: .16, ease: "back.out(1.1)" }, .09)
+    .from(".steps svg", { rotation: -16, scale: .7, transformOrigin: "center", stagger: .16, ease: "back.out(1.6)" }, .2)
+    .from(".shell-bar > svg", { x: -8, ease: "back.out(1.45)" }, .44);
 }
 
 export function Motion({ children }: { children: React.ReactNode }) {
