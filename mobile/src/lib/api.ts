@@ -25,7 +25,7 @@ const REASONS: Record<number, string> = {
   429: 'Too many requests. Try again in a moment.',
 };
 
-async function explain(response: Response | Awaited<ReturnType<typeof streamingFetch>>) {
+async function explain(response: Response | Awaited<ReturnType<typeof streamingFetch>>, fallback?: string) {
   let detail = '';
   try {
     const body = JSON.parse(await response.text());
@@ -33,7 +33,7 @@ async function explain(response: Response | Awaited<ReturnType<typeof streamingF
   } catch {}
   return new ApiError(
     response.status,
-    detail || REASONS[response.status] || `The server returned an error (${response.status}).`,
+    detail || fallback || REASONS[response.status] || `The server returned an error (${response.status}).`,
   );
 }
 
@@ -49,6 +49,25 @@ async function send(url: string, init: RequestInit, timeout: number): Promise<Re
   }
 }
 
+/** The server issues a one-time code for a new account after checking registration. */
+export async function register(server: string, password: string): Promise<Credentials> {
+  const response = await send(
+    `${server}/v1/pairing/request`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    },
+    15_000,
+  );
+  if (!response.ok) {
+    const hint = response.status === 403 ? 'Ask an admin for an invitation or check the server password.' : undefined;
+    throw await explain(response, hint);
+  }
+  const { code } = await response.json();
+  return pair(server, code);
+}
+
 /** Exchanges a one-time code for this device's token. */
 export async function pair(server: string, code: string): Promise<Credentials> {
   const response = await send(
@@ -61,7 +80,7 @@ export async function pair(server: string, code: string): Promise<Credentials> {
     15_000,
   );
   if (response.status === 401) {
-    throw new ApiError(401, 'The code is not valid. It works once and only for 15 minutes.');
+    throw new ApiError(401, 'This code is invalid, expired or already used. Request a new code.');
   }
   if (!response.ok) throw await explain(response);
   const { device_token, principal_id } = await response.json();
@@ -162,6 +181,8 @@ export class Api {
   deleteMemory = (id: string) => this.call<null>('DELETE', `memories/${id}`);
 
   members = () => this.call<Member[]>('GET', 'members');
+  setRegistration = (enabled: boolean) => this.call<null>('PUT', 'settings/registration', { public: enabled });
+  invite = (device: boolean) => this.call<{ code: string }>('POST', 'invitations', { device });
   saveProfile = (name: string, avatar: string) => this.call<null>('PUT', 'members', { name, avatar });
   instructions = () => this.call<string>('GET', 'settings/instructions');
   saveInstructions = (text: string) => this.call<null>('PUT', 'settings/instructions', text);

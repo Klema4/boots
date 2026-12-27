@@ -1,3 +1,4 @@
+import * as Clipboard from 'expo-clipboard';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -7,7 +8,7 @@ import { useTheme } from '../../../lib/theme';
 import { Icon } from '../../../ui/icons';
 import { Pick, Swatch } from '../../../ui/motion';
 import { FLOATING_BARS } from '../../../ui/native';
-import { Button, Card, Field, Row, Screen, T, useUi } from '../../../ui/kit';
+import { Button, Card, Field, Heading, Row, Screen, T, Toggle, useUi } from '../../../ui/kit';
 
 const AVATARS = ['👤', '🐱', '🐶', '🦊', '🐼', '🐸', '🐙', '🐝'];
 
@@ -20,6 +21,9 @@ export default function Settings() {
   const members = useResource('members', api.members, ['members']);
   const instructions = useResource('instructions', api.instructions);
   const me = members.data?.find((m) => m.me);
+  const registration = me?.registration;
+  const [changingAccess, setChangingAccess] = useState(false);
+  const [copying, setCopying] = useState(false);
   const [name, setName] = useState<string | null>(null);
   const [avatar, setAvatar] = useState<string | null>(null);
   const [text, setText] = useState<string | null>(null);
@@ -44,6 +48,33 @@ export default function Settings() {
     });
     setBusy(false);
     if (saved) ui.toast('Saved');
+  };
+
+  const changeRegistration = (enabled: boolean) => {
+    if (!me?.admin || !registration || changingAccess) return;
+    const change = async () => {
+      setChangingAccess(true);
+      await ui.attempt(() => api.setRegistration(enabled));
+      await members.reload();
+      setChangingAccess(false);
+    };
+    if (!enabled) return change();
+    const required = registration.password_required ? 'password' : 'address';
+    ui.confirm(
+      `Anyone with the server ${required} can join, use server credits and see bots shared with everyone.`,
+      'Allow registration',
+      change,
+    );
+  };
+  const copyCode = async (device: boolean) => {
+    if (copying) return;
+    setCopying(true);
+    await ui.attempt(async () => {
+      const { code } = await api.invite(device);
+      await Clipboard.setStringAsync(code);
+      ui.toast(device ? 'Device code copied · Valid for 15 minutes' : 'Invitation copied · Valid for 24 hours');
+    });
+    setCopying(false);
   };
 
   return (
@@ -76,6 +107,47 @@ export default function Settings() {
         placeholder="For example: Answer in Czech and be brief."
       />
       <Button label="Save" onPress={save} busy={busy} disabled={!profileChanged && !textChanged} />
+      {me?.admin && (
+        <>
+          <Heading>Server access</Heading>
+          <Card>
+            {members.error ? (
+              <Row title="Retry" subtitle="Couldn’t check registration." onPress={members.reload} />
+            ) : registration ? (
+              <Toggle
+                label="Public registration"
+                hint={!registration.public
+                  ? 'Private · New members need an invitation.'
+                  : registration.password_required
+                    ? 'Public · Anyone with the server password can join.'
+                    : 'Public · Anyone with the server address can join.'}
+                value={registration.public}
+                disabled={changingAccess}
+                onChange={changeRegistration}
+              />
+            ) : (
+              <Row title="Public registration" subtitle="Update Boots server to change registration here." lines={3} />
+            )}
+            <Row
+              title="Copy invitation"
+              subtitle="Send the server address and invitation privately. The recipient has 24 hours to create a separate account with a private bot."
+              lines={6}
+              right={<Icon name="copy" color={theme.accent} size={20} />}
+              onPress={copying ? undefined : () => copyCode(false)}
+            />
+          </Card>
+        </>
+      )}
+      <Heading>Your devices</Heading>
+      <Card>
+        <Row
+          title="Copy my device code"
+          subtitle="This gives full access to your account. Keep it private. It expires in 15 minutes."
+          lines={5}
+          right={<Icon name="copy" color={theme.accent} size={20} />}
+          onPress={copying ? undefined : () => copyCode(true)}
+        />
+      </Card>
       <Card style={{ marginTop: 12 }}>
         <Row title="Server" subtitle={api.credentials.server} lines={2} />
         <Row title="App version" subtitle={Constants.expoConfig?.version ?? ''} />

@@ -107,6 +107,7 @@ export type Member = {
   admin: boolean;
   me: boolean;
   shares: string[];
+  registration?: { public: boolean; password_required: boolean };
 };
 
 export type CatalogEntry = {

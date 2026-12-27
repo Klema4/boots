@@ -4,7 +4,13 @@ use crate::{
     ids::*,
     state::AppState,
 };
-use axum::{Json, Router, extract::State, http::StatusCode as Status, routing::post};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::StatusCode as Status,
+    response::ErrorResponse,
+    routing::{post, put},
+};
 use rand::Rng;
 use ring::digest::{SHA256, digest};
 use serde::Deserialize;
@@ -15,23 +21,108 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/pairing/request", post(register))
         .route("/v1/pairing/complete", post(complete))
         .route("/v1/invitations", post(invite))
+        .route("/v1/settings/registration", put(set_registration))
 }
+
+async fn registration_public(
+    s: &AppState,
+    conn: &mut sqlx::SqliteConnection,
+) -> Result<bool, Status> {
+    let enabled =
+        sqlx::query_scalar::<_, bool>("SELECT public FROM server_registration WHERE id=1")
+            .fetch_optional(conn)
+            .await
+            .map_err(db)?
+            .unwrap_or(s.config.allow_registration);
+    Ok(enabled
+        && s.config
+            .join_password
+            .as_ref()
+            .is_none_or(|p| p.len() >= 16))
+}
+
+pub(super) async fn registration_settings(s: &AppState) -> Result<Value, Status> {
+    let mut conn = s.pool.acquire().await.map_err(db)?;
+    Ok(json!({
+        "public": registration_public(s, &mut conn).await?,
+        "password_required": s.config.join_password.is_some(),
+    }))
+}
+
+#[derive(Deserialize)]
+struct RegistrationSettings {
+    public: bool,
+}
+
+fn registration_error(status: Status, message: &str) -> ErrorResponse {
+    (status, Json(json!({"error": message}))).into()
+}
+
+async fn set_registration(
+    State(s): State<AppState>,
+    a: AuthPrincipal,
+    Json(body): Json<RegistrationSettings>,
+) -> Result<Status, ErrorResponse> {
+    admin(&s.pool, &a).await?;
+    if body.public
+        && s.config
+            .join_password
+            .as_ref()
+            .is_some_and(|p| p.len() < 16)
+    {
+        return Err(registration_error(
+            Status::BAD_REQUEST,
+            "Set BOOTS_JOIN_PASSWORD to at least 16 bytes before enabling registration.",
+        ));
+    }
+    let mut tx = s.pool.begin().await.map_err(db)?;
+    sqlx::query(
+        "INSERT INTO server_registration(id,public) VALUES(1,?)
+                 ON CONFLICT(id) DO UPDATE SET public=excluded.public",
+    )
+    .bind(body.public)
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?;
+    if !body.public {
+        sqlx::query("DELETE FROM invitations WHERE self_registration=1")
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+    }
+    tx.commit().await.map_err(db)?;
+    s.notify_all(boots_stream::LiveEvent::Members);
+    Ok(Status::NO_CONTENT)
+}
+
 pub(crate) async fn issue(
     pool: &sqlx::SqlitePool,
     account: Option<&[u8]>,
+) -> sqlx::Result<(String, String)> {
+    let mut conn = pool.acquire().await?;
+    issue_on(&mut conn, account, false).await
+}
+
+async fn issue_on(
+    conn: &mut sqlx::SqliteConnection,
+    account: Option<&[u8]>,
+    self_registration: bool,
 ) -> sqlx::Result<(String, String)> {
     let code = format!("{:032X}", rand::thread_rng().r#gen::<u128>());
     let expires = now_unix() + if account.is_some() { 900 } else { 86400 };
     sqlx::query("DELETE FROM invitations WHERE expires_at<=?")
         .bind(now_unix())
-        .execute(pool)
+        .execute(&mut *conn)
         .await?;
-    sqlx::query("INSERT INTO invitations VALUES(?,?,?)")
-        .bind(digest(&SHA256, code.as_bytes()).as_ref())
-        .bind(account)
-        .bind(expires)
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "INSERT INTO invitations(digest,principal_id,expires_at,self_registration) VALUES(?,?,?,?)",
+    )
+    .bind(digest(&SHA256, code.as_bytes()).as_ref())
+    .bind(account)
+    .bind(expires)
+    .bind(self_registration)
+    .execute(conn)
+    .await?;
     Ok((code, unix_to_rfc3339(expires)))
 }
 #[derive(Deserialize)]
@@ -60,25 +151,33 @@ struct Registration {
 async fn register(
     State(s): State<AppState>,
     body: Option<Json<Registration>>,
-) -> Result<Json<Value>, Status> {
-    if !s.config.allow_registration {
-        return Err(Status::FORBIDDEN);
+) -> Result<Json<Value>, ErrorResponse> {
+    // Serialize the policy check and issuance with an admin closing registration.
+    let mut tx = s.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+    if !registration_public(&s, &mut tx).await? {
+        return Err(registration_error(
+            Status::FORBIDDEN,
+            "This server is private. Ask an admin for an invitation.",
+        ));
     }
     if let Some(expected) = &s.config.join_password {
         let given = body.map(|b| b.0.password).unwrap_or_default();
         let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, s.config.jwt_secret.as_bytes());
-        if expected.len() < 16
-            || ring::hmac::verify(
-                &key,
-                given.as_bytes(),
-                ring::hmac::sign(&key, expected.as_bytes()).as_ref(),
-            )
-            .is_err()
+        if ring::hmac::verify(
+            &key,
+            given.as_bytes(),
+            ring::hmac::sign(&key, expected.as_bytes()).as_ref(),
+        )
+        .is_err()
         {
-            return Err(Status::FORBIDDEN);
+            return Err(registration_error(
+                Status::FORBIDDEN,
+                "Enter the correct server password to join.",
+            ));
         }
     }
-    let (code, expires_at) = issue(&s.pool, None).await.map_err(db)?;
+    let (code, expires_at) = issue_on(&mut tx, None, true).await.map_err(db)?;
+    tx.commit().await.map_err(db)?;
     Ok(Json(
         json!({"request_id":new_entity_id().to_string(),"code":code,"expires_at":expires_at}),
     ))

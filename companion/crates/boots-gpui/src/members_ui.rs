@@ -14,6 +14,8 @@ pub(crate) const SEARCH_THRESHOLD: usize = 5;
 pub(crate) struct SharingUi {
     pub(crate) search: Entity<LineInput>,
     pub(crate) confirm_global: bool,
+    pub(crate) confirm_registration: bool,
+    saving_registration: bool,
     request: u64,
     loading: bool,
     saving: bool,
@@ -27,6 +29,8 @@ impl SharingUi {
         Self {
             search,
             confirm_global: false,
+            confirm_registration: false,
+            saving_registration: false,
             request: 0,
             loading: false,
             saving: false,
@@ -85,6 +89,9 @@ impl BootsApp {
                     }
                     let was_admin = app.admin();
                     app.members = members;
+                    if app.registration().is_none_or(|setting| setting.public) {
+                        app.sharing.confirm_registration = false;
+                    }
                     if !was_admin && app.admin() {
                         app.detect_lab(cx);
                     }
@@ -197,23 +204,138 @@ impl BootsApp {
                 }),
         )
     }
-    pub(crate) fn invitations(&self, accent: Hsla, cx: &Context<Self>) -> impl IntoElement {
-        let codes = panel().p(px(14.)).gap(px(10.)).text_size(px(13.))
-            .text_color(theme::text_secondary())
-            .when(self.admin(),|el| {
-                el.child("Send a new member the server URL and an invitation valid for 24 hours.")
-                    .child(compact_button("invite","Copy invitation",Some(accent),true,
-                        cx.listener(|app,_,_,cx|app.invite(false,cx))))
+    fn registration(&self) -> Option<boots_client::RegistrationSettings> {
+        self.members.iter().find(|m| m.me && m.admin)?.registration
+    }
+
+    fn set_registration(&mut self, public: bool, cx: &mut Context<Self>) {
+        if self.sharing.saving_registration || !self.admin() {
+            return;
+        }
+        let Ok(client) = self.client() else { return };
+        let account = self.creds.as_ref().map(|c| c.paired_at.clone());
+        self.sharing.confirm_registration = false;
+        self.sharing.saving_registration = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = runtime::run(async move { client.set_registration(public).await }).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.creds.as_ref().map(|c| &c.paired_at) != account.as_ref() {
+                    return;
+                }
+                app.sharing.saving_registration = false;
+                match result {
+                    Ok(()) => {
+                        if let Some(setting) = app
+                            .members
+                            .iter_mut()
+                            .find(|m| m.me)
+                            .and_then(|m| m.registration.as_mut())
+                        {
+                            setting.public = public;
+                        }
+                    }
+                    Err(e) => app.show_toast(format!("Couldn't change registration: {e}"), cx),
+                }
+                app.load_members(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn registration_control(&self, accent: Hsla, cx: &Context<Self>) -> gpui::Div {
+        let block = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .pb(px(12.))
+            .border_b_1()
+            .border_color(theme::border_subtle());
+        if self.sharing.failed {
+            return block
+                .child("Couldn't check registration.")
+                .child(compact_button(
+                    "retry-registration",
+                    "Retry",
+                    None,
+                    true,
+                    cx.listener(|app, _, _, cx| app.load_members(cx)),
+                ));
+        }
+        let Some(settings) = self.registration() else {
+            return block.child("Update Boots server to change registration here.");
+        };
+        let public = settings.public;
+        let busy = self.sharing.saving_registration;
+        let description = if busy {
+            "Saving…"
+        } else if !public {
+            "Private · New members need an invitation."
+        } else if settings.password_required {
+            "Public · Anyone with the server password can join."
+        } else {
+            "Public · Anyone with the server address can join."
+        };
+        block.child(div().flex().items_center().gap(px(12.))
+            .child(icon(if public { IconName::World } else { IconName::Lock }, 20., theme::text_primary()))
+            .child(div().flex_1().min_w(px(0.))
+                .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::text_primary())
+                    .child("Public registration"))
+                .child(div().child(description)))
+            .child(toggle_switch("public-registration", public, accent,
+                cx.listener(move |app, _, _, cx| {
+                    if busy { return; }
+                    if public {
+                        app.set_registration(false, cx);
+                    } else {
+                        app.sharing.confirm_registration = !app.sharing.confirm_registration;
+                        cx.notify();
+                    }
+                }))))
+            .when(self.sharing.confirm_registration && !public, |el| {
+                el.child(if settings.password_required {
+                    "Anyone with the server password can join, use server credits and see bots shared with everyone."
+                } else {
+                    "Anyone with the server address can join, use server credits and see bots shared with everyone."
+                })
+                .child(div().flex().flex_wrap().justify_end().gap(px(8.))
+                    .child(compact_button("cancel-registration", "Cancel", None, true,
+                        cx.listener(|app, _, _, cx| {
+                            app.sharing.confirm_registration = false;
+                            cx.notify();
+                        })))
+                    .child(compact_button("enable-registration", "Allow registration", Some(accent), true,
+                        cx.listener(|app, _, _, cx| app.set_registration(true, cx)))))
             })
-            .child("Device codes grant full account access. Keep yours private. It expires in 15 minutes.")
-            .child(compact_button("device","Copy my device code",None,true,
-                cx.listener(|app,_,_,cx|app.invite(true,cx))));
+    }
+
+    pub(crate) fn invitations(&self, accent: Hsla, cx: &Context<Self>) -> impl IntoElement {
+        let card = || {
+            panel()
+                .p(px(14.))
+                .gap(px(10.))
+                .text_size(px(13.))
+                .text_color(theme::text_secondary())
+        };
         div()
             .flex()
             .flex_col()
-            .child(settings_group_title("One-time codes"))
-            .child(codes)
+            .flex_shrink_0()
+            .when(self.admin(), |el| {
+                el.child(settings_group_title("Server access"))
+                    .child(card()
+                        .child(self.registration_control(accent, cx))
+                        .child("Send the server address and invitation privately. The recipient has 24 hours to create a separate account with a private bot.")
+                        .child(compact_button("invite", "Copy invitation", Some(accent), true,
+                            cx.listener(|app, _, _, cx| app.invite(false, cx)))))
+            })
+            .child(settings_group_title("Your other computer"))
+            .child(card()
+                .child("Device codes grant full access to your account. Keep yours private. It expires in 15 minutes.")
+                .child(compact_button("device", "Copy my device code", None, true,
+                    cx.listener(|app, _, _, cx| app.invite(true, cx)))))
     }
+
     pub(crate) fn render_sharing(&self, bot: &Bot, cx: &Context<Self>) -> gpui::Div {
         let accent = self.effective_accent();
         let note = |glyph, text: &'static str| {
@@ -579,6 +701,7 @@ fn member_search_prioritizes_owner_and_only_this_bots_shares() {
         id: id.into(),
         me,
         admin: false,
+        registration: None,
         avatar: "🐱".into(),
         shares: vec![shared.into()],
     };

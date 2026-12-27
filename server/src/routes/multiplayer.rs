@@ -359,3 +359,116 @@ async fn websocket_follows_access_and_reconnects_to_current_history() -> anyhow:
     server.abort();
     Ok(())
 }
+
+#[tokio::test]
+async fn registration_switch_controls_new_accounts_only() -> anyhow::Result<()> {
+    use boots_client::BootsClient;
+
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await?;
+    crate::db::run_migrations(&pool).await?;
+    let mut config = crate::config::Config::from_env()?;
+    config.allow_registration = false;
+    config.join_password = None;
+    let mut state = AppState::new(
+        pool.clone(),
+        config,
+        crate::models::ModelRegistry::load(None)?,
+        Default::default(),
+    );
+    let id = new_entity_id();
+    sqlx::query("INSERT INTO principals(id,created_at,is_admin) VALUES(?,1,1)")
+        .bind(id)
+        .execute(&pool)
+        .await?;
+    let token = issue_device_token(&state, &id.to_string())?;
+    let app = super::api_v1().with_state(state.clone());
+    let path = "settings/registration";
+    call(&app, "PUT", path, "", json!({"public":true}), 401).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = BootsClient::new(format!("http://{}", listener.local_addr()?));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let admin = base.clone().with_token(token.clone());
+    let settings = || async {
+        admin
+            .members()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|m| m.me)
+            .unwrap()
+            .registration
+            .unwrap()
+    };
+    assert!(!settings().await.public);
+    assert!(
+        base.register("")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("invitation")
+    );
+    admin.set_registration(true).await?;
+    assert!(settings().await.public);
+    assert!(!settings().await.password_required);
+    let account = base
+        .pairing_complete(&base.register("").await?.code)
+        .await?;
+    assert_ne!(account.principal_id, id.to_string());
+    let member = base.clone().with_token(account.device_token);
+    let members = member.members().await?;
+    assert!(members.iter().all(|m| m.registration.is_none()));
+    assert!(members.iter().any(|m| m.me && !m.admin));
+    assert!(member.set_registration(false).await.is_err());
+    let pending = base.register("").await?.code;
+    let invitation = admin.invite(false).await?;
+    let device = member.invite(true).await?;
+
+    // A new server instance using the same DB still respects the admin's choice
+    // and continues to enforce the configured join password.
+    let config = std::sync::Arc::make_mut(&mut state.config);
+    config.join_password = Some("test-registration-password".into());
+    let protected = super::api_v1().with_state(state.clone());
+    let rows = call(&protected, "GET", "members", &token, json!({}), 200).await;
+    let me = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["me"] == true)
+        .unwrap();
+    assert_eq!(
+        me["registration"],
+        json!({"public":true,"password_required":true})
+    );
+    call(&protected, "POST", "pairing/request", "", json!({}), 403).await;
+    let password = json!({"password":"test-registration-password"});
+    call(
+        &protected,
+        "POST",
+        "pairing/request",
+        "",
+        password.clone(),
+        200,
+    )
+    .await;
+
+    admin.set_registration(false).await?;
+    assert!(!settings().await.public);
+    assert!(base.register("").await.is_err());
+    assert!(base.pairing_complete(&pending).await.is_err());
+    assert_eq!(
+        base.pairing_complete(&device).await?.principal_id,
+        account.principal_id
+    );
+    assert_ne!(
+        base.pairing_complete(&invitation).await?.principal_id,
+        id.to_string()
+    );
+    let bots = member.list_bots().await?;
+    assert_eq!(bots.len(), 1);
+    assert!(bots[0].owned && !bots[0].shared && !bots[0].is_global);
+    std::sync::Arc::make_mut(&mut state.config).allow_registration = true;
+    let restarted = super::api_v1().with_state(state);
+    call(&restarted, "POST", "pairing/request", "", password, 403).await;
+    server.abort();
+    Ok(())
+}

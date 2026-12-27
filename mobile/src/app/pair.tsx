@@ -1,7 +1,7 @@
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { pair } from '../lib/api';
+import { pair, register } from '../lib/api';
 import { pairingLink, serverUrl } from '../lib/protocol';
 import { message, useSession } from '../lib/session';
 import { useTheme } from '../lib/theme';
@@ -15,11 +15,15 @@ export default function Pair() {
   const theme = useTheme();
   const [server, setServer] = useState(link.server ?? '');
   const [code, setCode] = useState(link.code ?? '');
+  const [creating, setCreating] = useState(false);
+  const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The code can also be scanned while this screen is already open.
   useEffect(() => {
     if (!link.server || !link.code) return;
+    setCreating(false);
+    setPassword('');
     setServer(link.server);
     setCode(link.code);
     setError(null);
@@ -30,6 +34,8 @@ export default function Pair() {
   const paste = (text: string, set: (text: string) => void) => {
     const found = pairingLink(text);
     if (found) {
+      setCreating(false);
+      setPassword('');
       setServer(found.server);
       setCode(found.code);
     } else {
@@ -38,11 +44,12 @@ export default function Pair() {
     setError(null);
   };
   const connect = async () => {
-    if (!url || !code.trim()) return;
+    if (busy || !url || (!creating && !code.trim())) return;
     setBusy(true);
     setError(null);
     try {
-      await signIn(await pair(url, code));
+      const credentials = creating ? await register(url, password) : await pair(url, code);
+      await signIn(credentials);
       router.replace('/');
     } catch (e) {
       setError(message(e));
@@ -58,37 +65,67 @@ export default function Pair() {
     <Screen
       title={api ? 'Connect again' : ''}
       back={!!api}
-      footer={<Button label="Connect" onPress={connect} busy={busy} disabled={!url || !code.trim()} />}
+      footer={<Button label={creating ? 'Register' : 'Connect'} onPress={connect} busy={busy} disabled={!url || (!creating && !code.trim())} />}
     >
       <View style={{ alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 12, marginVertical: 12 }}>
         <Avatar shape="cat" color="#2086ff" size={58} alive />
         <Avatar shape="hexagon" color="#ff9310" size={84} alive />
         <Avatar shape="ghost:happy" color="#a4dd2c" size={58} alive />
       </View>
-      <T size="display" bold style={{ textAlign: 'center' }}>Connect to Boots</T>
+      <T size="display" bold style={{ textAlign: 'center' }}>{creating ? 'Create an account' : 'Connect to Boots'}</T>
       <T color={theme.secondary} style={{ textAlign: 'center', marginBottom: 8 }}>
-        In the desktop app, open Settings, Account and choose Connect a phone. Scan the QR code with
-        your camera, or type the details here.
+        {creating
+          ? 'Join a public server with your own private bot. Leave the password blank if none is required.'
+          : 'An invitation creates your own account. To connect an existing one, use a device code or scan the QR code from Settings → Account → Connect a phone.'}
       </T>
       <Field
         label="Server address"
         placeholder="192.168.1.20:8080"
         value={server}
+        editable={!busy}
         onChangeText={(text) => paste(text, setServer)}
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType="url"
         returnKeyType="next"
       />
-      <Field
-        label="Device code"
-        placeholder="Valid for 15 minutes"
-        value={code}
-        onChangeText={(text) => paste(text, setCode)}
-        autoCapitalize="characters"
-        autoCorrect={false}
-        returnKeyType="go"
-        onSubmitEditing={connect}
+      {creating ? (
+        <Field
+          key="password"
+          label="Server password (if required)"
+          secureTextEntry
+          value={password}
+          editable={!busy}
+          onChangeText={(text) => { setPassword(text); setError(null); }}
+          autoCapitalize="none"
+          autoCorrect={false}
+          returnKeyType="go"
+          onSubmitEditing={connect}
+        />
+      ) : (
+        <Field
+          key="code"
+          label="Invitation or device code"
+          placeholder="One-time code"
+          value={code}
+          editable={!busy}
+          onChangeText={(text) => paste(text, setCode)}
+          autoCapitalize="characters"
+          autoCorrect={false}
+          returnKeyType="go"
+          onSubmitEditing={connect}
+        />
+      )}
+      <Button
+        kind="plain"
+        label={creating ? 'Use an invitation or device code' : 'Create a new account'}
+        disabled={busy}
+        onPress={() => {
+          setCreating(!creating);
+          setCode('');
+          setPassword('');
+          setError(null);
+        }}
       />
       {plain && <Notice>This address is not encrypted. Use https:// outside your own network.</Notice>}
       {!!error && <Notice error>{error}</Notice>}

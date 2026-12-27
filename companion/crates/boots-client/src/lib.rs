@@ -548,6 +548,9 @@ impl BootsClient {
             .json(&PairingCompleteBody { code })
             .send()
             .await?;
+        if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+            anyhow::bail!("This code is invalid, expired or already used. Request a new code.");
+        }
         resp.error_for_status_ref()?;
         resp.json().await.context("decode pairing complete")
     }
@@ -1134,6 +1137,12 @@ impl BootsClient {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct RegistrationSettings {
+    pub public: bool,
+    pub password_required: bool,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Member {
     pub id: String,
@@ -1142,6 +1151,8 @@ pub struct Member {
     pub admin: bool,
     pub me: bool,
     pub shares: Vec<String>,
+    /// Only returned on the current admin's row by servers with registration controls.
+    pub registration: Option<RegistrationSettings>,
 }
 impl Member {
     pub fn label(&self) -> String {
@@ -1175,15 +1186,28 @@ impl Bot {
 }
 impl BootsClient {
     pub async fn register(&self, password: &str) -> anyhow::Result<PairingRequestResponse> {
-        Ok(self
+        let response = self
             .http
             .post(format!("{}/v1/pairing/request", self.base_url))
             .json(&serde_json::json!({"password":password}))
             .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?)
+            .await?;
+        if response.status() == reqwest::StatusCode::FORBIDDEN && response.content_length() == Some(0)
+        {
+            anyhow::bail!("Ask an admin for an invitation or check the server password.");
+        }
+        Ok(ensure_ok(response).await?.json().await?)
+    }
+    pub async fn set_registration(&self, public: bool) -> anyhow::Result<()> {
+        let response = self
+            .http
+            .put(format!("{}/v1/settings/registration", self.base_url))
+            .bearer_auth(self.bearer()?)
+            .json(&serde_json::json!({ "public": public }))
+            .send()
+            .await?;
+        ensure_ok(response).await?;
+        Ok(())
     }
     pub async fn members(&self) -> anyhow::Result<Vec<Member>> {
         Ok(self

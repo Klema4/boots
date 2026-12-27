@@ -8,7 +8,7 @@ Při prvním spuštění vytvoří `boots-server setup` účet správce. Do apli
 
 | Co potřebujete | Jak postupovat |
 |---|---|
-| Pozvat dalšího člověka | Správce zvolí **Settings → Account → Copy invitation**. Pošlete adresu serveru a kód soukromě. Příjemce má 24 hodin na připojení přes **Connect**. Dostane vlastní účet a soukromého bota. |
+| Pozvat dalšího člověka | V části **Server access** zvolte **Copy invitation**. Pošlete adresu serveru a kód soukromě. Příjemce má 24 hodin na připojení přes **Connect**. Dostane vlastní účet a soukromého bota. |
 | Připojit druhý počítač ke svému účtu | Zvolte **Copy my device code**. Do 15 minut použijte kód na druhém počítači. Kód poskytuje plný přístup k vašemu účtu včetně práv správce, pokud je máte. |
 | Založit účet bez pozvánky | Na přihlašovací obrazovce zvolte **Create a new account**, zadejte případné heslo serveru a stiskněte **Register**. Server musí registrace povolit. |
 
@@ -51,14 +51,22 @@ Při použití vlastního předplatného se pro každou zprávu otevírá dalš�
 
 ## Nastavení registrací
 
-Ve výchozím stavu fungují jen pozvánky. Přidejte tyto řádky do `~/boots/.env` a spusťte `~/boots/boots restart`. Při instalaci bez Dockeru patří do `secrets.env`.
+Správce najde **Server access** na počítači v **Settings → Account**, na mobilu přímo v **Settings**. Přepínač **Public registration** určuje, kdo si může založit účet.
+
+- **Private** je výchozí režim. Noví členové potřebují pozvánku.
+- **Public** dovolí registraci každému, kdo zná adresu serveru a případné heslo. Nový člen získá vlastní účet a přístup k botům sdíleným s celým serverem včetně jejich historie. Soukromé chaty zůstanou soukromé.
+
+Změna se projeví ihned a zůstane uložená i po restartu. Návrat do soukromého režimu zachová účty, pozvánky od správce a kódy pro další zařízení. Zruší rozpracované veřejné registrace vydané od aktualizace serveru.
+
+Pokud chcete registraci podmínit heslem, přidejte ho do `~/boots/.env` a spusťte `~/boots/boots restart`. Při instalaci bez Dockeru patří do `secrets.env`.
 
 ```dotenv
-BOOTS_ALLOW_REGISTRATION=true
 BOOTS_JOIN_PASSWORD=SEM_VLOZTE_NAHODNE_HESLO
 ```
 
-Heslo nahraďte náhodnou hodnotou, například výstupem `openssl rand -hex 24`. Server vyžaduje alespoň 16 bajtů. Pokud řádek s heslem úplně vynecháte, může si při povolených registracích účet vytvořit kdokoli s přístupem k serveru. Pro uzavřený server ponechte `BOOTS_ALLOW_REGISTRATION=false`. Na starších instalacích se při chybějící nové volbě použije původní `BOOTS_PAIRING_AUTO_APPROVE`. Po změně restartujte službu nebo znovu vytvořte kontejner.
+Heslo nahraďte náhodnou hodnotou, například výstupem `openssl rand -hex 24`. Server vyžaduje alespoň 16 bajtů. Pokud řádek s heslem vynecháte, může si při povolených registracích účet vytvořit kdokoli s přístupem k serveru.
+
+`BOOTS_ALLOW_REGISTRATION` určuje výchozí režim, dokud správce poprvé nepoužije přepínač. Na starších instalacích se při chybějící volbě použije původní `BOOTS_PAIRING_AUTO_APPROVE`. Poté má přednost volba uložená v databázi.
 
 Počet účtů a botů nemá pevný limit. Kapacitu ovlivňují disk, paměť, souběžné zápisy do SQLite a limity poskytovatele modelu. U serverového modelu všichni používají rozpočet stejného serveru. Před veřejnou registrací nastavte u poskytovatele limit útraty a na vstupu omezení četnosti požadavků.
 

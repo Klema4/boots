@@ -6,12 +6,16 @@ The first account is the admin. Set your name and picture in **Settings → Acco
 
 ## Let someone in
 
+Admins manage **Server access** in **Settings → Account** on desktop or **Settings** on mobile. **Public registration** starts off on a new installation. Turning it on lets people join without an invitation. If a server password is configured, they still need it. Turning it off keeps current accounts and invitations active. The server saves your choice immediately, including across restarts.
+
+New members get their own private bot. They can also see bots shared with **Everyone on this server**, including their history. Your private chats stay private.
+
 | You want to | What to do |
 | --- | --- |
-| Invite a person | As an admin, choose **Settings → Account → Copy invitation**. Send the server address and the code privately. It works for 24 hours. The person gets their own account with a private bot |
+| Invite a person | In **Server access**, choose **Copy invitation**. Send the server address and code privately. The recipient enters both and chooses **Connect** within 24 hours |
 | Connect your other computer | Choose **Copy my device code** and use it there within 15 minutes. The code gives full access to your account, including admin rights |
 | Connect your phone | Choose **Connect a phone** and scan the QR code |
-| Let people sign up by themselves | Turn on `BOOTS_ALLOW_REGISTRATION` and set `BOOTS_JOIN_PASSWORD`, see [Settings](server.md#settings). They choose **Create a new account** on the first screen |
+| Let people sign up by themselves | Enable **Public registration** and tell people the server address. They choose **Create a new account** on the first screen. You can require a [server password](server.md#settings) |
 
 Each code works once. The join password is only for signing up. Devices stay signed in for 90 days. Before you sign out, get a new code or keep another device signed in.
 

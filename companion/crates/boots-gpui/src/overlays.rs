@@ -662,6 +662,8 @@ impl BootsApp {
                                 tab == SettingsTab::Account,
                                 cx.listener(|this, _, _, cx| {
                                     this.overlay = Overlay::Settings(SettingsTab::Account);
+                                    this.sharing.confirm_registration = false;
+                                    this.load_members(cx);
                                     this.load_instructions(cx);
                                     cx.notify();
                                 }),
@@ -948,8 +950,8 @@ impl BootsApp {
                         }),
                     ))),
             )
+            .child(self.invitations(accent, cx))
             .child(self.phone_pairing(accent, cx))
-            .child(self.invitations(accent,cx))
             .child(settings_group_title("Custom instructions"))
             .child(
                 panel()

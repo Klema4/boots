@@ -49,10 +49,14 @@ async fn list(State(s): State<AppState>, a: AuthPrincipal) -> Result<Json<Value>
             .split(',')
             .filter_map(|v| uuid::Uuid::parse_str(v).ok().map(|u| u.to_string()))
             .collect::<Vec<_>>();
-        members.push(json!({
+        let mut member = json!({
             "id":uid, "name":name, "avatar":avatar, "admin":admin,
             "me":uid==a.principal_id, "shares":shares
-        }));
+        });
+        if admin && uid == a.principal_id {
+            member["registration"] = super::pairing::registration_settings(&s).await?;
+        }
+        members.push(member);
     }
     Ok(Json(json!(members)))
 }

@@ -80,8 +80,8 @@ They are in `.env` in the folder of the server. After a change, run `./boots res
 | `BOOTS_PORT` | Defaults to `8080`. On first install, if that port is in use, Boots tries `18080` through `18089`. An explicit port stays fixed |
 | `COMPOSE_PROFILES` | `https` runs Caddy for the domain in `BOOTS_DOMAIN` |
 | `BOOTS_VERSION` | `latest`, or a version such as `1.2.0` to stay on |
-| `BOOTS_ALLOW_REGISTRATION` | `true` lets people create accounts without an invitation. Off by default |
-| `BOOTS_JOIN_PASSWORD` | Password for that, at least 16 characters. **Without it anyone who can reach the server can register** |
+| `BOOTS_ALLOW_REGISTRATION` | Initial value of **Public registration**. Defaults to `false`. Once an admin changes the [switch in Server access](people.md#let-someone-in), the saved choice takes precedence across restarts |
+| `BOOTS_JOIN_PASSWORD` | Optional password of at least 16 bytes for public registration. Without it, anyone who can reach the server can register while the switch is on. Invitations work in either mode |
 
 Models are chosen in the desktop app, **Settings → Models**. The defaults are in [`config/models.toml`](../config/models.toml).
 

@@ -45,12 +45,14 @@ Elsewhere, download [Boots-Linux-amd64.tar.gz](https://github.com/Klema4/boots/r
 
 ## Connecting
 
-Get a code with `~/boots/boots pair` on the server, or from a device that is already connected:
+**Joining someone else's server?** Enter the server address and the invitation from the admin, then choose **Connect**. The invitation works once within 24 hours and creates a separate account. If the server allows public registration, choose **Create a new account** instead and enter the server password if required. See [People and sharing](people.md).
+
+**Connecting another device to your account?** Get a device code from a device that is already connected. The server command `~/boots/boots pair` always signs in as the admin.
 
 - **Settings → Account → Connect a phone** in the desktop app shows a QR code. Scan it with the camera of the phone.
-- **Settings → Account → Copy my device code** is for another computer.
+- Choose **Copy my device code** in **Settings → Account** on desktop or **Settings → Your devices** on mobile.
 
-A code works once, for 15 minutes, and gives full access to your account. The device then stays connected for 90 days.
+A device code works once, for 15 minutes, and gives full access to your account. Keep it private. The device then stays connected for 90 days.
 
 ## Where the apps keep data
 

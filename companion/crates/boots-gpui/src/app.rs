@@ -300,6 +300,7 @@ pub struct BootsApp {
     pub(crate) avatar: String,
     pub(crate) phone: Option<crate::phone_ui::PhonePairing>,
     register: bool,
+    pairing: bool,
     pub(crate) display_name_field: Entity<LineInput>,
     pub(crate) instructions_field: Entity<LineInput>,
     pub(crate) instructions_state: InstructionsState,
@@ -481,6 +482,7 @@ impl BootsApp {
             avatar: "👤".into(),
             phone: None,
             register: false,
+            pairing: false,
             display_name_field,
             instructions_field: cx.new(|cx| LineInput::textarea(
                 "My name is… I work on… I prefer replies in…", cx,
@@ -549,7 +551,7 @@ impl BootsApp {
             status_line: if paired {
                 "Loading…".into()
             } else {
-                "Enter the server address and the code it showed you.".into()
+                "Use your invitation to join or a device code to sign in.".into()
             },
             health_status: None,
             toast_message: None,
@@ -1368,15 +1370,29 @@ impl BootsApp {
     }
 
     fn pair(&mut self, cx: &mut Context<Self>) {
+        if self.pairing {
+            return;
+        }
         let url = self.url_field.read(cx).text().trim().to_string();
-        let code = self.code_field.read(cx).text().trim().to_string();
+        let code = self.code_field.read(cx).text().to_string();
         let register = self.register;
-        if url.is_empty() || (!register && code.len() < 4) {
-            self.status_line = "Enter a server URL and pairing code.".into();
+        if url.is_empty() || (!register && code.trim().len() < 4) {
+            self.status_line = if register {
+                "Enter the server address."
+            } else {
+                "Enter the server address and an invitation or device code."
+            }
+            .into();
             cx.notify();
             return;
         }
-        self.status_line = "Pairing…".into();
+        self.pairing = true;
+        self.status_line = if register {
+            "Creating account…"
+        } else {
+            "Connecting…"
+        }
+        .into();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = runtime::run(async move {
@@ -1389,6 +1405,7 @@ impl BootsApp {
             })
             .await;
             let _ = this.update(cx, |app, cx| {
+                app.pairing = false;
                 match result {
                     Ok(creds) => {
                         app.creds = Some(creds);
@@ -1403,7 +1420,7 @@ impl BootsApp {
                         app.fetch_connectors(cx);
                     }
                     Err(e) => {
-                        app.status_line = format!("Pairing failed: {e}").into();
+                        app.status_line = e.to_string().into();
                     }
                 }
                 cx.notify();
@@ -2210,6 +2227,10 @@ impl BootsApp {
             f.set_content(self.prefs.display_name.clone(), cx)
         });
         self.overlay = Overlay::Settings(tab);
+        self.sharing.confirm_registration = false;
+        if tab == SettingsTab::Account {
+            self.load_members(cx);
+        }
         if tab == SettingsTab::Computers {
             self.open_computers(cx);
         }
@@ -2945,13 +2966,21 @@ impl BootsApp {
                                     .line_height(px(26.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme::text_primary())
-                                    .child("Pair with Boots"),
+                                    .child(if self.register {
+                                        "Create an account"
+                                    } else {
+                                        "Connect to Boots"
+                                    }),
                             )
                             .child(
                                 div()
                                     .text_size(px(13.))
                                     .text_color(theme::text_secondary())
-                                    .child("Sign in to your Boots server."),
+                                    .child(if self.register {
+                                        "Join a public server with your own private bot."
+                                    } else {
+                                        "An invitation creates your own account. A device code connects an existing one."
+                                    }),
                             ),
                     )
                     .child(line_input::labeled_field("Server", url_field))
@@ -2966,17 +2995,17 @@ impl BootsApp {
                     .child(compact_button(
                         "register-mode",
                         if self.register {
-                            "Use an invitation"
+                            "Use an invitation or device code"
                         } else {
                             "Create a new account"
                         },
                         None,
-                        true,
+                        !self.pairing,
                         cx.listener(|app, _, _, cx| {
                             app.register = !app.register;
                             app.code_field.update(cx, |f, cx| f.clear(cx));
                             app.status_line = if app.register {
-                                "Registration must be enabled on this server."
+                                "Leave the password blank if the server doesn't require one."
                             } else {
                                 "Enter a one-time code."
                             }
@@ -2987,7 +3016,7 @@ impl BootsApp {
                     .child(primary_button(
                         if self.register { "Register" } else { "Connect" },
                         accent,
-                        true,
+                        !self.pairing,
                         cx.listener(|this, _, _, cx| {
                             this.pair(cx);
                         }),
