@@ -154,11 +154,11 @@ test("mobile navigation, docs and return to setup", async ({ page }) => {
   await page.locator("summary").first().click();
   await expect(page.locator("details[open]")).toHaveCount(1);
   await page.locator(".steps button").last().click();
-  await expect(page.locator(".command")).toContainText("-- pair");
+  await expect(page.locator(".command")).toContainText("~/boots/boots pair");
 });
 
 test("no horizontal overflow on small phones, tablet or desktop", async ({page}) => {
-  for (const path of ["/", "/connectors/", "/studio/", "/docs/", "/docs/start/"]) {
+  for (const path of ["/", "/connectors/", "/studio/", "/docs/", "/docs/start/", "/docs/development/", "/docs/computers/"]) {
     await page.goto(path);
     await page.evaluate(() => document.fonts.ready);
     for (const width of [320, 390, 768, 1024, 1440]) {
@@ -171,7 +171,8 @@ test("no horizontal overflow on small phones, tablet or desktop", async ({page})
 test("every guide and connector asset resolves in the static build", async ({ page }) => {
   await page.goto("/docs/");
   const links = await page.locator(".manuals a").evaluateAll(anchors => anchors.map(a => a.getAttribute("href")!));
-  expect(links).toHaveLength(6);
+  expect(links).toHaveLength(9);
+  expect(links).toEqual(expect.arrayContaining(["/docs/computers/", "/docs/memory/", "/docs/vault/"]));
   for (const href of links) {
     const response = await page.goto(href);
     expect(response?.ok()).toBe(true);
@@ -235,8 +236,8 @@ test("inside each scene, motion finishes and honors a live change to reduced mot
     await expect(page.locator(selector)).toHaveCSS("opacity", "1");
   }
   await page.locator(".steps button").nth(1).click();
-  await expect(page.locator(".command")).toContainText("boots-gpui");
-  await expect(page.locator(".command")).toHaveCSS("transform", "none");
+  await expect(page.locator(".app-choices a")).toHaveCount(6);
+  await expect(page.locator(".app-choices a").first()).toHaveCSS("transform", "none");
 });
 
 test("every lineup blink stays centered on the eyes while the bot moves", async ({ page }) => {

@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 test.use({ javaScriptEnabled: false });
 
 test("shared links expose a route-specific title, URL and full-sized card in static HTML", async ({ page, request }) => {
-  const pages = ["/", "/studio/", "/connectors/", "/docs/"];
+  const pages = ["/", "/studio/", "/connectors/", "/docs/", "/docs/development/"];
   await page.goto("/docs/");
   pages.push(...await page.locator(".manuals a").evaluateAll(links => links.map(link => link.getAttribute("href")!)));
 

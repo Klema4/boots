@@ -4,6 +4,7 @@
   text-align: center;
 }
 .downloads > p { margin: 14px auto 36px; font-size: 19px; color: var(--muted); text-wrap: balance; }
+.downloads > p a { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; font-weight: 580; }
 .download-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

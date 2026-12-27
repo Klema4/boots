@@ -36,8 +36,8 @@ const features = [
     </span>,
   },
   {
-    title: "A computer of their own",
-    description: "Give a bot a Linux desktop. Watch it work or take control anytime.",
+    title: "Linux desktop",
+    description: "Ask your bot to build a shop page and open it in a browser.",
     example: "I opened the shop preview on my desktop. The new mugs are on the front page.",
     art: <span className="mini-screen">
       <span className="mini-sky"><i /></span>

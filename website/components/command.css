@@ -1,0 +1,36 @@
+.command { background: #17171e; color: #ebebf3; border-radius: 20px; overflow: hidden; }
+.shell-bar {
+  padding: 10px 12px 10px 21px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: #dbdce5;
+  font-size: 14px;
+  border-bottom: 1px solid #34343b;
+}
+.shell-bar button {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 12px;
+  font-weight: 560;
+  background: #31313a;
+  transition: background-color .16s, scale .16s var(--ease-out);
+  color: white;
+}
+.shell-bar button:active { scale: .97; }
+@media (hover: hover) and (pointer: fine) {
+  .shell-bar button:hover { background: #41414a; }
+}
+.shell-bar button svg { width: 17px; height: 17px; }
+.command pre { padding: 18px 20px; font-size: 13px; }
+.command code { position: relative; display: block; padding-left: 1.6em; line-height: 1.84; letter-spacing: -.012em; }
+.command code::before { content: "$"; position: absolute; left: 0; color: #b0b1bc; }
+.command b { font-weight: 500; color: #ffbc68; }
+.command [role=alert] { padding: 0 20px 16px; }
+@media (max-width: 880px) {
+  .command pre { padding: 12px 14px 16px; }
+  .shell-bar { padding: 8px 10px 8px 14px; }
+}

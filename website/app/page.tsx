@@ -3,6 +3,7 @@ import { Header } from "../components/Header";
 import { Sky } from "../components/Sky";
 import { Demo } from "../components/Demo";
 import { Features } from "../components/Features";
+import { Computers } from "../components/Computers";
 import { Connectors } from "../components/Connectors";
 import { Downloads } from "../components/Downloads";
 import { Faq } from "../components/Faq";
@@ -15,7 +16,7 @@ import "../components/bento.css";
 export const metadata = pageMetadata(
   "/",
   "Boots — Your own AI crew",
-  "Run your own AI bots with memory, tools and scheduled routines. Chat on desktop, mobile or Discord. Boots is free and open source.",
+  "Give each AI bot its own memory, tools, routines and Linux computer. Run Boots on your server and chat on desktop, mobile or Discord.",
 );
 
 export default function Home() {
@@ -28,16 +29,17 @@ export default function Home() {
             <Sky />
             <h1><span className="headline-line"><span>Your</span>{" "}<span>own</span></span>{" "}
               <span className="headline-line"><span>AI</span>{" "}<span>crew.</span></span></h1>
-            <p>Build AI bots with their own memory, tools, and routines.{" "}<br />
-              Run them on your server. Chat from any device.</p>
+            <p>Give your bots memory, tools and a computer of their own.{" "}<br />
+              Run Boots on your server. Chat from any device.</p>
             <div className="hero-actions">
-              <a className="button" href="#start">Get started <IconArrowRight size={21} /></a>
+              <a className="button" href="#start">Install in one line <IconArrowRight size={21} /></a>
               <a className="button light" href="#demo"><IconPlayerPlayFilled size={17} /> Try the demo</a>
             </div>
           </section>
           <Demo />
         </div>
         <Features />
+        <Computers />
         <StudioIntro />
         <Connectors />
         <Hosting />

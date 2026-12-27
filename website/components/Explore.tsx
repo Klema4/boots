@@ -70,7 +70,7 @@ export function Hosting() {
         </div>
         <div className="ram-card">
           <h3>~10 MB</h3>
-          <p>Server memory usage</p>
+          <p>RAM for the server alone</p>
           <div className="meter" aria-hidden="true">
             {Array.from({ length: 28 }, (_, i) => <i key={i} style={{height: 16 + 84 * (i / 27) ** 2 + "%"}} />)}
           </div>

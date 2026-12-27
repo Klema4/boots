@@ -11,7 +11,7 @@ import "./footer.css";
 const github = "https://github.com/Klema4/boots";
 const groups = {
   Product: [["Downloads", "/#downloads"], ["Features", "/#features"], ["Bot studio", "/studio/"], ["Connectors", "/connectors/"], ["FAQ", "/#faq"]],
-  Guides: [["Run the server", "/docs/start/"], ["Pair devices", "/docs/devices/"], ["Set up routines", "/docs/routines/"], ["All docs", "/docs/"]],
+  Guides: [["Run the server", "/docs/start/"], ["Pair devices", "/docs/devices/"], ["Bot computers", "/docs/computers/"], ["Set up routines", "/docs/routines/"], ["All docs", "/docs/"]],
   Project: [["GitHub", github], ["Releases", github + "/releases"], ["Apache 2.0", github + "/blob/main/LICENSE"]],
 };
 

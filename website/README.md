@@ -43,7 +43,7 @@ docker run --rm -p 127.0.0.1:8080:80 boots-web
 
 - The home page is in `app/page.tsx`. The avatar studio, connector directory and guides are under `app/(pages)`.
 - Sharing previews use `app/metadata.ts` and the checked-in `app/boots-crew.png`. After changing `scripts/social-card.html`, the mascots or the fonts, run `npm run social-card` with Playwright Chromium installed and commit the regenerated PNG.
-- The home page shows a source build until release installers are available. Update `components/Start.tsx` and the startup guide together.
+- The homepage and Get started guide share the one-line server installer in `components/ServerCommand.tsx` and the app downloads in `components/releases.ts`. Keep source build instructions under the separate Build from source tab.
 - Three.js makes the mascots from the application’s Bézier outlines. GSAP controls the entrance, reactions and scroll effects. WebP renders of the same four characters provide the fallback for reduced motion and unavailable WebGL. The sky is a generated background.
 - `scripts/assets.mjs` prepares connector logos and `credits.txt` before development and production builds.
 

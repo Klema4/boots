@@ -3,26 +3,29 @@ import { notFound } from "next/navigation";
 import { IconArrowUpRight, IconArrowRight } from "@tabler/icons-react";
 import { Avatar } from "../../../../components/Avatar";
 import { pageMetadata } from "../../../metadata";
-import { articles } from "../articles";
+import { articles, development } from "../articles";
+
+const guides = [...articles, development];
 
 type Props = {params: Promise<{slug: string}>};
 
 export function generateStaticParams() {
-  return articles.map(({slug}) => ({slug}));
+  return guides.map(({slug}) => ({slug}));
 }
 
 export async function generateMetadata({params}: Props) {
   const {slug} = await params;
-  const guide = articles.find(item => item.slug === slug);
+  const guide = guides.find(item => item.slug === slug);
   if (!guide) notFound();
   return pageMetadata(`/docs/${slug}/`, guide.title + " · Boots guides", guide.intro);
 }
 
 export default async function Manual({params}: Props) {
   const {slug} = await params;
-  const index = articles.findIndex(guide => guide.slug === slug);
-  if (index < 0) notFound();
-  const guide = articles[index];
+  const guide = guides.find(item => item.slug === slug);
+  if (!guide) notFound();
+  const topic = guide === development ? "start" : slug;
+  const index = articles.findIndex(item => item.slug === topic);
   const next = articles[index + 1];
 
   return (
@@ -30,7 +33,7 @@ export default async function Manual({params}: Props) {
       <aside>
         <Link href="/docs/">Boots guides</Link>
         {articles.map(item => (
-          <Link key={item.slug} href={"/docs/" + item.slug + "/"} aria-current={item === guide ? "page" : undefined}>
+          <Link key={item.slug} href={"/docs/" + item.slug + "/"} aria-current={item.slug === topic ? "page" : undefined}>
             <Avatar shape={item.avatar} color={item.color} />{item.title}
           </Link>
         ))}
@@ -38,6 +41,12 @@ export default async function Manual({params}: Props) {
       <article>
         <h1>{guide.title}</h1>
         <p>{guide.intro}</p>
+        {topic === "start" && (
+          <div className="install-method" role="group" aria-label="Installation method">
+            <Link href="/docs/start/" aria-current={slug === "start" ? "page" : undefined}>Install Boots</Link>
+            <Link href="/docs/development/" aria-current={slug === "development" ? "page" : undefined}>Build from source</Link>
+          </div>
+        )}
         {guide.body}
         <div className="references">
           <a className="inline-link" href={"https://github.com/Klema4/boots/blob/main/" + guide.source}>
