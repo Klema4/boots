@@ -4,6 +4,7 @@
 !assets/avatars.json
 !companion/crates/boots-gpui/assets/InstrumentSans.ttf
 !companion/crates/boots-gpui/assets/OFL.txt
+!companion/crates/boots-gpui/assets/providers/discord.svg
 !mobile/assets/connectors/
 !mobile/assets/fonts/
 !website/package.json

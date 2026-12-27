@@ -1,0 +1,39 @@
+.hosts { width: min(100%, 256px); margin: 0 auto; padding: 18px 12px 18px 0; }
+.machines { display: grid; filter: drop-shadow(0 14px 8px #11122866); }
+.machines > div {
+  grid-area: 1 / 1;
+  opacity: 0;
+  transform: translateY(7px) scale(.93);
+  transition: opacity .24s ease-in, transform .32s ease-in;
+}
+.machines > [data-active=true] {
+  opacity: 1;
+  transform: none;
+  transition: opacity .38s ease-out .13s, transform .72s var(--ease-out) .1s;
+}
+.machines svg { width: 100%; }
+.host-controls { display: flex; align-items: center; justify-content: center; gap: 5px; margin-top: 12px; }
+.host-controls span { text-align: center; width: 5.2em; font-size: 14px; font-weight: 560; }
+.host-controls button {
+  display: grid;
+  place-items: center;
+  background: #44495f;
+  border-radius: 50%;
+  width: 34px;
+  height: 34px;
+  transition: background-color .16s, scale .16s var(--ease-out);
+}
+.host-controls svg { width: 18px; height: 18px; }
+.host-controls .host-toggle { background: #1b2032; }
+.host-toggle svg { width: 14px; }
+.host-controls button:active { scale: .94; }
+@media (hover: hover) and (pointer: fine) {
+  .host-controls button:hover { background: #5e637f; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .host-controls .host-toggle { display: none; }
+}
+@media (max-width: 640px) {
+  .hosts { padding: 0 0 26px; }
+  .host-controls button { width: 40px; height: 40px; }
+}

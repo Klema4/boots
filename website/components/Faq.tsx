@@ -1,4 +1,5 @@
-import { IconPlus } from "@tabler/icons-react";
+import Link from "next/link";
+import { IconArrowUpRight, IconPlus } from "@tabler/icons-react";
 import { Guide } from "./Guide";
 
 const questions = [
@@ -12,19 +13,22 @@ const questions = [
 
 export function Faq() {
   return (
-    <section className="chapter faq" id="faq">
+    <section className="faq" id="faq" aria-labelledby="questions-title">
       <div className="chapter-copy">
-        <h2>Any questions?</h2>
+        <div>
+          <h2 id="questions-title">Any questions?</h2>
+          <Link href="/docs/">Read the guides <IconArrowUpRight size={19} /></Link>
+        </div>
         <div className="scout">
           <Guide name="Scout" />
-          <span>?</span>
+          <span aria-hidden="true">?</span><span aria-hidden="true">?</span>
         </div>
       </div>
       <div className="questions">
         {questions.map(([question, answer]) => (
           <details key={question}>
-            <summary>{question}<IconPlus size={21} /></summary>
-            <p>{answer}</p>
+            <summary>{question}<span className="expand"><IconPlus size={20} /></span></summary>
+            <div className="answer"><div><p>{answer}</p></div></div>
           </details>
         ))}
       </div>

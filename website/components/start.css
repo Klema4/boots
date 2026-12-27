@@ -1,0 +1,107 @@
+.start {
+  background: linear-gradient(white, #ffffff00 48%), url(/sky.webp) center bottom / 100% 100% no-repeat;
+  text-align: center;
+  padding: 44px 0 100px;
+}
+.start .guide { width: 154px; margin-bottom: 12px; }
+.start > p { margin: 13px auto 40px; max-width: 85%; color: #263648; }
+.terminal {
+  max-width: min(990px, 91vw);
+  margin: auto;
+  padding: clamp(20px, 2.4vw, 36px);
+  display: grid;
+  grid-template-columns: 29% minmax(0, 1fr);
+  gap: 5%;
+  text-align: left;
+  border-radius: 36px;
+  background: white;
+  box-shadow: 0 24px 60px -16px #16396640;
+}
+.steps { display: grid; grid-template-rows: repeat(3, 1fr); gap: 10px; }
+.steps button {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: 1fr 1fr;
+  align-items: end;
+  text-align: left;
+  column-gap: 14px;
+  padding: 14px;
+  background: #f5f5f7;
+  border-radius: 21px;
+  transition: scale .16s var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .steps button[aria-pressed=false]:hover { background: #ececf1; }
+}
+.steps button:active { scale: .97; }
+.steps button[aria-pressed=true] { color: white; background: #17171e; }
+.steps span {
+  grid-row: span 2;
+  align-self: center;
+  width: clamp(42px, 4vw, 54px);
+  aspect-ratio: 1;
+  transition: scale .3s var(--ease-out), rotate .3s var(--ease-out);
+}
+.steps img { display: block; width: 100%; height: auto; }
+.steps [aria-pressed=true] span { scale: 1.12; rotate: -7deg; }
+.steps small { color: #60616d; font-size: 13px; }
+.steps [aria-pressed=true] small { color: #bababf; }
+.steps strong {
+  align-self: start;
+  font: 600 clamp(17px, 1.6vw, 21px)/1.2 var(--display);
+  letter-spacing: -.025em;
+}
+.instructions { display: flex; flex-direction: column; min-width: 0; }
+.step-text { margin: 0 0 20px; font-size: 17px; line-height: 1.52; color: #363845; min-height: 4.56em; overflow-wrap: anywhere; }
+.command { background: #17171e; color: #ebebf3; border-radius: 20px; overflow: hidden; flex: 1; }
+.shell-bar {
+  padding: 10px 12px 10px 21px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: #dbdce5;
+  font-size: 14px;
+  border-bottom: 1px solid #34343b;
+}
+.shell-bar button {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 12px;
+  font-weight: 560;
+  background: #31313a;
+  transition: background-color .16s, scale .16s var(--ease-out);
+  color: white;
+}
+.shell-bar button:active { scale: .97; }
+@media (hover: hover) and (pointer: fine) {
+  .shell-bar button:hover { background: #41414a; }
+}
+.shell-bar button svg { width: 17px; height: 17px; }
+.command pre { padding: 15px 20px 19px; min-height: 9.8em; }
+.command pre:has(code:only-child) { display: grid; align-content: center; }
+.command code { position: relative; display: block; padding-left: 1.6em; line-height: 1.84; }
+.command code::before { content: "$"; position: absolute; left: 0; color: #b0b1bc; }
+.command b { font-weight: 500; color: #ffbc68; }
+.step-links { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 18px; padding-top: 17px; font-size: 15px; font-weight: 570; }
+.step-links a { display: inline-flex; gap: 4px; align-items: center; }
+@media (hover: hover) and (pointer: fine) {
+  .step-links a:hover { text-decoration: underline; text-underline-offset: 4px; }
+}
+@media (max-width: 880px) {
+  .start { padding: 24px 0 60px; }
+  .start .guide { width: 125px; }
+  .start h2 { padding: 0 5%; }
+  .terminal { display: block; max-width: min(590px, 93vw); padding: 16px; border-radius: 28px; }
+  .steps { grid-template: auto / repeat(3, 1fr); gap: 6px; margin-bottom: 20px; }
+  .steps button { display: flex; flex-direction: column; gap: 11px; align-items: center; padding: 14px 5px 12px; text-align: center; border-radius: 16px; }
+  .steps span { width: 40px; }
+  .steps small { display: none; }
+  .steps strong { align-self: center; font-size: 15px; text-wrap: balance; }
+  .step-text { font-size: 15px; margin: 0 4px 16px; }
+  .command pre { font-size: 13px; padding: 12px 14px 16px; }
+  .shell-bar { padding: 8px 10px 8px 14px; }
+  .step-links { padding: 16px 4px 3px; font-size: 14px; }
+}

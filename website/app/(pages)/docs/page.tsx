@@ -1,9 +1,14 @@
 import Link from "next/link";
 import { IconArrowUpRight } from "@tabler/icons-react";
 import { Avatar } from "../../../components/Avatar";
+import { pageMetadata } from "../../metadata";
 import { articles } from "./articles";
 
-export const metadata = { title: "Guides · Boots" };
+export const metadata = pageMetadata(
+  "/docs/",
+  "Guides · Boots",
+  "Set up your Boots server, choose a model, connect your apps and schedule your first routine.",
+);
 
 export default function Guides() {
   return (

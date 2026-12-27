@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Boots social preview</title>
+<style>
+  @font-face { font-family: Rounded; src: url(../../mobile/assets/fonts/GoogleSansFlexRounded-SemiBold.ttf); }
+  @font-face { font-family: Instrument; src: url(../../companion/crates/boots-gpui/assets/InstrumentSans.ttf); font-weight: 400 700; }
+  body {
+    margin: 0;
+    height: 100vh;
+    overflow: hidden;
+    background: radial-gradient(ellipse at 50% 40%, #ffffff50, transparent 70%),
+      url(../public/sky.webp) center bottom / cover no-repeat #a2dcff;
+    color: #101117;
+    display: grid;
+    place-content: center;
+    text-align: center;
+  }
+  h1 { font: 184px/.98 Rounded; letter-spacing: -.04em; margin: -8px .04em 0 0; }
+  p { font: 560 49px/1.2 Instrument; letter-spacing: -.025em; margin: 12px 0 0; }
+  img, svg { position: absolute; }
+  img { transform: translate(-50%, -50%); }
+  svg { inset: 0; }
+</style>
+<svg viewBox="0 0 1200 630" fill="white">
+  <defs>
+    <path id="spark" d="M0 -20Q2 -2 17 0Q2 2 0 20Q-2 2 -17 0Q-2 -2 0 -20"/>
+  </defs>
+  <g fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-dasharray="7 10">
+    <path d="M-16 351C130 338 114 210 61 246C6 283 174 353 202 156"/>
+    <path d="M1218 315C1124 305 1141 172 1080 220C1031 258 1153 273 1150 194Q1147 135 1039 143"/>
+  </g>
+  <use href="#spark" transform="translate(316 89) scale(1.25)"/>
+  <use href="#spark" transform="translate(345 66) scale(.5)"/>
+  <use href="#spark" transform="translate(870 163) scale(.75)"/>
+  <use href="#spark" transform="translate(160 361) scale(.78)"/>
+  <use href="#spark" transform="translate(848 492) scale(1.19)"/>
+  <use href="#spark" transform="translate(875 469) scale(.46)"/>
+  <use href="#spark" transform="translate(1066 322) scale(.62)"/>
+</svg>
+<img src="../public/hexagon.webp" width="269" style="left:186px;top:172px">
+<img src="../public/cat.webp" width="242" style="left:1008px;top:169px">
+<img src="../public/flower.webp" width="200" style="left:284px;top:482px">
+<img src="../public/ghost.webp" width="212" style="left:981px;top:464px">
+<main>
+  <h1>Boots</h1>
+  <p>Your own AI crew.</p>
+</main>
