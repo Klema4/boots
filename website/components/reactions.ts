@@ -58,18 +58,18 @@ export function reaction(surface: HTMLElement, shape: Shape, color: string) {
   switch (shape) {
     case "hexagon":
       tl.to(canvas, { yPercent: -26, duration: .29 }, "launch")
-        .to(pose, { pitch: -Math.PI * 2, roll: .24, duration: .57, ease: "power2.inOut" }, "launch")
+        .to(pose, { pitch: -Math.PI * 2, roll: .24, duration: .57, ease: "sine.inOut" }, "launch")
         .to(canvas, { yPercent: 5, duration: .28, ease: "power2.in" }, "launch+=.29");
       break;
     case "cat":
       tl.to(canvas, { xPercent: -9, yPercent: -9, scale: 1.15, duration: .25 }, "launch")
         .to(pose, { roll: .66, yaw: .45, pitch: -.15, duration: .3, ease: "back.out(2)" }, "launch")
         .to(pose, { wink: 1, duration: .075, repeat: 1, yoyo: true, repeatDelay: .18 }, "launch+=.12")
-        .to(canvas, { xPercent: 0, yPercent: 3, scale: 1, duration: .21, ease: "power2.inOut" }, "launch+=.41");
+        .to(canvas, { xPercent: 0, yPercent: 3, scale: 1, duration: .21, ease: "sine.inOut" }, "launch+=.41");
       break;
     case "flower":
       tl.to(canvas, { yPercent: -12, scale: 1.12, duration: .26 }, "launch")
-        .to(pose, { roll: Math.PI * 2, yaw: -.45, duration: .66, ease: "power3.inOut" }, "launch")
+        .to(pose, { roll: Math.PI * 2, yaw: -.45, duration: .66, ease: "sine.inOut" }, "launch")
         .to(canvas, { yPercent: 4, scale: 1, duration: .26, ease: "power2.in" }, "launch+=.4");
       break;
     case "ghost":
@@ -84,8 +84,8 @@ export function reaction(surface: HTMLElement, shape: Shape, color: string) {
   // Normalize complete turns before the spring takes over.
   if (shape === "flower") tl.set(pose, { roll: 0 }, "land");
   if (shape === "hexagon") tl.set(pose, { pitch: 0 }, "land");
-  tl.to(pose, { stretch: 1, yaw: 0, pitch: 0, roll: 0, duration: .58, ease: "elastic.out(1,.4)" }, "land")
-    .to(canvas, { yPercent: 0, duration: .44, ease: "elastic.out(1,.46)" }, "land");
+  tl.to(pose, { stretch: 1, yaw: 0, pitch: 0, roll: 0, duration: .58, ease: "back.out(1.2)" }, "land")
+    .to(canvas, { yPercent: 0, duration: .44, ease: "back.out(1.3)" }, "land");
 
   // A small fan of stars follows the gesture, with a different rhythm on each side.
   sparks.forEach((spark, i) => {
@@ -102,9 +102,9 @@ export function reaction(surface: HTMLElement, shape: Shape, color: string) {
     // Clicks often follow a hover by a few frames. Add the flourish without
     // snapping a character back to its starting pose in midair.
     if (!tl.isActive() || (activate && tl.time() > tl.labels.land + .16)) {
-      tl.timeScale(activate ? 1 : 1.16).restart();
+      tl.timeScale(activate ? .81 : .73).restart();
     }
-    if (activate) draw.restart();
+    if (activate) draw.timeScale(.79).restart();
   }
   return { pose, play, dispose() { tl.kill(); draw.kill(); } };
 }
@@ -112,7 +112,7 @@ export function reaction(surface: HTMLElement, shape: Shape, color: string) {
 // Only the large guides can be pulled. The hero characters stay native links.
 export function attachPull(guide: HTMLButtonElement, signal: AbortSignal) {
   const pull = { x: 0, y: 0 };
-  const settle = gsap.to(pull, { x: 0, y: 0, duration: .82, ease: "elastic.out(1,.37)", paused: true });
+  const settle = gsap.to(pull, { x: 0, y: 0, duration: 1.12, ease: "elastic.out(1,.56)", paused: true });
   let start: { id: number; x: number; y: number; width: number } | undefined;
   guide.disabled = false;
   guide.addEventListener("pointerdown", e => {

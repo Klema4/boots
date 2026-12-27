@@ -258,7 +258,7 @@ export function animate(host: HTMLDivElement) {
 
   const intro = gsap.timeline();
   bots.forEach((bot, i) => {
-    intro.to(bot, {enter: 1, duration: .98, ease: "back.out(1.7)"}, .09 * i);
+    intro.to(bot, {enter: 1, duration: 1.45, ease: "back.out(1.12)"}, .13 * i);
     const targets: HTMLElement[] = [bot.link, bot.guide];
     for (const el of targets) {
       el.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") bot.play(); }, {signal});
@@ -348,7 +348,7 @@ export function animate(host: HTMLDivElement) {
       const stretch = pose.stretch - squash + Math.abs(pull.y) * .63 - Math.abs(pull.x) * .24;
       const scale = .69 + .31 * enter;
       body.scale.set(scale / Math.sqrt(stretch), scale * stretch, scale);
-      body.position.y = 2.45 * Math.sin(t * 1.65) - 13 * (1 - enter);
+      body.position.y = 2.45 * Math.sin(t * 1.24) - 13 * (1 - enter);
       const goalX = tracking ? Math.tanh((pointer.x - x) / 280) : Math.sin(t * .93) * .27;
       const goalY = tracking ? Math.tanh((pointer.y - (y - scroll)) / 300) : Math.cos(t * .71) * .22;
       gaze.x = lerp(gaze.x, goalX, follow);
@@ -356,7 +356,7 @@ export function animate(host: HTMLDivElement) {
       const facing = tracking ? .35 : 1;
       body.rotation.set(style.pitch * facing + gaze.y * .38 + pose.pitch,
         style.yaw * facing + gaze.x * .46 + yaw + pose.yaw,
-        style.roll + .076 * Math.cos(t * 1.55) + roll + pose.roll - pull.x * .95
+        style.roll + .076 * Math.cos(t * 1.14) + roll + pose.roll - pull.x * .95
         + (1 - enter) * (i % 2 ? -1 : 1) * 1.25, "ZXY");
       const phase = ((t + .2) % (4.4 + i * .65)) - 2;
       const closing = 1 - smoothstep(Math.abs(phase), .014, .11);

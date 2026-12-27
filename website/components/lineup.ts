@@ -1,4 +1,5 @@
 import { gsap } from "gsap";
+import { reveal } from "./motionTools";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 
 function trick(member: HTMLElement) {
@@ -24,17 +25,17 @@ function trick(member: HTMLElement) {
         .to(body, { yPercent: -20, scaleY: 1.12, scaleX: .94, duration: .16 });
       break;
     case "scallop":
-      tl.to(body, { rotation: 360, scaleX: 1.07, scaleY: 1.07, yPercent: -15, duration: .62, ease: "power3.inOut" })
+      tl.to(body, { rotation: 360, scaleX: 1.07, scaleY: 1.07, yPercent: -15, duration: .62, ease: "sine.inOut" })
         .set(body, { rotation: 0 });
       break;
     case "mushroom":
-      tl.to(body, { scaleY: 1.36, scaleX: .95, yPercent: -16, rotation: -18, duration: .36, ease: "elastic.out(1,.54)" });
+      tl.to(body, { scaleY: 1.36, scaleX: .95, yPercent: -16, rotation: -18, duration: .36, ease: "back.out(1.4)" });
       break;
     case "robot":
       tl.to(body, { yPercent: -22, rotation: 19, scaleX: 1, scaleY: 1, duration: .21, ease: "back.out(2)" })
-        .to(body, { rotation: -14, xPercent: 9, duration: .24, ease: "power3.inOut" });
+        .to(body, { rotation: -14, xPercent: 9, duration: .24, ease: "sine.inOut" });
   }
-  return tl.to(body, { xPercent: 0, yPercent: 0, rotation: 0, scale: 1, duration: .65, ease: "elastic.out(1,.38)" });
+  return tl.to(body, { xPercent: 0, yPercent: 0, rotation: 0, scale: 1, duration: .65, ease: "back.out(1.32)" });
 }
 
 export function animateLineup(row: HTMLElement, signal: AbortSignal) {
@@ -44,25 +45,23 @@ export function animateLineup(row: HTMLElement, signal: AbortSignal) {
   const waves = members.map(member => {
     const body = member.querySelector(".chorus")!;
     return gsap.timeline({ paused: true })
-      .to(body, { scaleX: 1.12, scaleY: .82, yPercent: 6, duration: .09, ease: "power2.in" })
-      .to(body, { scaleX: .94, scaleY: 1.09, yPercent: -23, duration: .19, ease: "power2.out" })
-      .to(body, { scale: 1, yPercent: 0, duration: .38, ease: "bounce.out" });
+      .to(body, { scaleX: 1.12, scaleY: .82, yPercent: 6, duration: .18, ease: "sine.in" })
+      .to(body, { scaleX: .94, scaleY: 1.09, yPercent: -18, duration: .34, ease: "sine.out" })
+      .to(body, { scale: 1, yPercent: 0, duration: .65, ease: "sine.inOut" });
   });
-  const reveal = gsap.timeline({
-    scrollTrigger: { trigger: row, start: "top 88%", toggleActions: "play none none reset" },
-  });
+  const entrance = reveal(row);
   members.forEach((member, i) => {
     member.disabled = false;
     const dir = i % 2 ? -1 : 1;
-    const gesture = trick(member);
+    const gesture = trick(member).timeScale(.68);
     const icon = member.querySelector("svg")!;
     const eyes = member.querySelector(".eyes, .lids")!;
-    const delay = Math.abs(i - 3) * .064;
-    reveal.from(member, { xPercent: (3 - i) * 55, yPercent: 75, rotation: dir * 48,
-      opacity: 0, scale: .32, duration: .78, ease: "back.out(1.9)" }, delay);
+    const delay = Math.abs(i - 3) * .115;
+    entrance.from(member, { xPercent: (3 - i) * 18, yPercent: 42, rotation: dir * 21,
+      opacity: 0, scale: .78, duration: 1.42, ease: "back.out(1.05)", clearProps: "transform,opacity" }, delay);
 
     idle.push(gsap.fromTo(icon, { yPercent: 3 * dir, rotation: -4 * dir }, {
-      yPercent: -6 * dir, rotation: 5 * dir, duration: 1.25 + .13 * i,
+      yPercent: -6 * dir, rotation: 5 * dir, duration: 2.25 + .15 * i,
       repeat: -1, yoyo: true, ease: "sine.inOut", paused: true,
     }));
     const blink = gsap.timeline({ paused: true, repeat: -1, repeatDelay: 2 + i * .31 });
@@ -86,7 +85,7 @@ export function animateLineup(row: HTMLElement, signal: AbortSignal) {
       // The selected character leads a wave in both directions. An extra
       // layer lets it travel through another character's ongoing trick.
       waves.forEach((wave, j) => {
-        if (j !== i && !wave.isActive()) wave.delay(.1 * Math.abs(i - j)).restart(true);
+        if (j !== i && !wave.isActive()) wave.delay(.16 * Math.abs(i - j)).restart(true);
       });
     }, { signal });
     member.addEventListener("pointermove", e => {
