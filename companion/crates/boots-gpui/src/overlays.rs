@@ -867,7 +867,7 @@ impl BootsApp {
             .child(settings_group_title("Input & Layout"))
             .child(rail_card(vec![
                 settings_row(
-                    "Send with ⌘↩",
+                    if cfg!(target_os = "macos") { "Send with ⌘↩" } else { "Send with Ctrl+Enter" },
                     Some("Enter alone won’t send a message"),
                     false,
                     toggle_switch(

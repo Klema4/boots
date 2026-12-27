@@ -1,0 +1,255 @@
+# Builds the server and all apps and publishes them together.
+#
+# To release: Actions > Release > Run workflow and enter a version, or push a tag like v1.2.0.
+# Without a version it only builds, and the files are at the bottom of the page of the run.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, for example 1.2.0. Leave empty to only try the build.
+        required: false
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+      image: ${{ steps.version.outputs.image }}
+    steps:
+      - id: version
+        env:
+          INPUT: ${{ inputs.version }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          version="${INPUT:-$TAG}"
+          version="${version#v}"
+          publish=true
+          if [[ -z "$version" ]]; then version=0.0.0; publish=false; fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::\"$version\" is not a version like 1.2.0"; exit 1
+          fi
+          if [[ "$publish" == true && -z "$KEYSTORE" ]]; then
+            echo "::error::The Android app has no signing key yet. Run scripts/android-key.sh once, see docs/releasing.md."; exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "publish=$publish"
+            echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/boots-server"
+          } >> "$GITHUB_OUTPUT"
+
+  tests:
+    needs: prepare
+    uses: ./.github/workflows/tests.yml
+
+  server:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - if: needs.prepare.outputs.publish == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # The tag "latest" moves in the last job, after everything else has built.
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: BOOTS_VERSION=${{ env.VERSION }}
+          push: ${{ needs.prepare.outputs.publish == 'true' }}
+          tags: ${{ needs.prepare.outputs.image }}:${{ env.VERSION }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: BOOTS_VERSION=${{ env.VERSION }}
+          target: binary
+          outputs: type=local,dest=binary
+      - run: |
+          mkdir dist
+          for arch in amd64 arm64; do
+            mkdir -p "boots-server-$arch/config"
+            cp "binary/linux_$arch/boots-server" "boots-server-$arch/"
+            cp config/models.toml "boots-server-$arch/config/"
+            cp deploy/systemd/boots-server.service.example LICENSE "boots-server-$arch/"
+            tar -czf "dist/boots-server-linux-$arch.tar.gz" "boots-server-$arch"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: server
+          path: dist/*
+          if-no-files-found: error
+
+  desktop:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        # The older Ubuntu, so the app also runs on systems older than the newest one.
+        os: [macos-latest, ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      BOOTS_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable
+      - if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && xargs sudo apt-get install -y < scripts/linux-packages.txt
+      - uses: Swatinem/rust-cache@v2
+      - if: runner.os != 'Windows'
+        run: bash scripts/package.sh
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo build --locked --release -p boots-gpui
+          mkdir dist
+          cp target/release/boots-companion.exe dist/Boots-Windows.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ runner.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    env:
+      BOOTS_VERSION: ${{ needs.prepare.outputs.version }}
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - run: npm ci
+      - run: npx expo prebuild -p android --no-install
+      - working-directory: mobile/android
+        run: |
+          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a \
+            -Pandroid.enableMinifyInReleaseBuilds=true -Pandroid.enableShrinkResourcesInReleaseBuilds=true \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+      - name: Sign with the key of the project
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          mkdir dist
+          cp android/app/build/outputs/apk/release/app-release.apk dist/Boots-Android.apk
+          if [[ -z "$KEYSTORE" ]]; then
+            echo "::warning::Signed with the public debug key, only for testing."
+            exit
+          fi
+          base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/boots.keystore"
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)/apksigner" sign \
+            --ks "$RUNNER_TEMP/boots.keystore" --ks-pass env:PASSWORD dist/Boots-Android.apk
+          rm "$RUNNER_TEMP/boots.keystore"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: mobile/dist/*.apk
+          if-no-files-found: error
+
+  ios:
+    needs: prepare
+    runs-on: xcode-27
+    env:
+      BOOTS_VERSION: ${{ needs.prepare.outputs.version }}
+      LANG: en_US.UTF-8
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npx expo prebuild -p ios
+      # Without a signature. Whoever installs it signs it with their own Apple ID.
+      - run: |
+          set -o pipefail
+          xcodebuild -workspace ios/Boots.xcworkspace -scheme Boots -configuration Release \
+            -sdk iphoneos -destination generic/platform=iOS -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO -quiet
+          mkdir -p dist/Payload
+          cp -R build/Build/Products/Release-iphoneos/Boots.app dist/Payload/
+          cd dist && zip -qry Boots-iOS-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios
+          path: mobile/dist/*.ipa
+          if-no-files-found: error
+
+  publish:
+    if: needs.prepare.outputs.publish == 'true'
+    needs: [prepare, tests, server, desktop, android, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      IMAGE: ${{ needs.prepare.outputs.image }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - run: |
+          cp scripts/install.sh deploy/docker-compose.yml files/
+          (cd files && sha256sum -- * > SHA256SUMS)
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish
+        run: |
+          kind=(--latest)
+          # A version like 1.2.0-beta.1 stays a preview and nobody gets it by updating.
+          if [[ "$VERSION" == *-* ]]; then kind=(--prerelease --latest=false); fi
+          gh release create "v$VERSION" files/* --target "$GITHUB_SHA" --title "Boots $VERSION" \
+            --generate-notes --notes-file .github/release-notes.md "${kind[@]}"
+          if [[ "$VERSION" != *-* ]]; then
+            docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$VERSION"
+          fi

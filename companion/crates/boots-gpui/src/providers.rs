@@ -144,6 +144,9 @@ impl Provider {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .env_clear();
+        // CREATE_NO_WINDOW: a command line tool would open a console window for each reply.
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000);
         for key in [
             "HOME",
             "USER",

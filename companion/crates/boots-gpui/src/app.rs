@@ -549,7 +549,7 @@ impl BootsApp {
             status_line: if paired {
                 "Loading…".into()
             } else {
-                "Enter your server address and 6-character code.".into()
+                "Enter the server address and the code it showed you.".into()
             },
             health_status: None,
             toast_message: None,
@@ -2755,7 +2755,7 @@ impl BootsApp {
         let hint = if self.reply_preview.is_some() {
             "Reply…".to_string()
         } else if self.prefs.send_with_cmd_enter {
-            format!("Message {name} (⌘↩ to send)")
+            format!("Message {name} ({} to send)", line_input::SEND_KEYS)
         } else {
             format!("Message {name}")
         };
@@ -4226,7 +4226,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("tab", FormTab, None),
         KeyBinding::new("shift-tab", FormTabPrev, None),
         KeyBinding::new("enter", SendMessage, Some("ComposerInput")),
-        KeyBinding::new("cmd-enter", SendMessageCmd, Some("ComposerInput")),
+        KeyBinding::new(line_input::main_key!("enter"), SendMessageCmd, Some("ComposerInput")),
         KeyBinding::new("enter", PairSubmit, Some("PairingInput")),
         KeyBinding::new("escape", CancelOverlay, None),
     ]);
@@ -4239,7 +4239,8 @@ pub fn init(cx: &mut App) {
             window_min_size: Some(MIN_WINDOW_SIZE),
             titlebar: Some(TitlebarOptions {
                 title: Some("Boots".into()),
-                appears_transparent: true,
+                // Elsewhere the system draws the title bar, because it holds the window buttons.
+                appears_transparent: cfg!(target_os = "macos"),
                 traffic_light_position: Some(point(px(14.), px(20.))),
             }),
             ..Default::default()

@@ -39,7 +39,7 @@ For the simulator, leave out `--device`.
 
 In the desktop app, open **Settings → Account → Connect a phone** and scan the QR code with the phone's camera. You can also type the server address and a device code. The code works once and expires in 15 minutes. The phone then stays connected for 90 days.
 
-The phone must reach the server. See [Phone app](../README.md#phone-app).
+The phone must reach the server, see [Problems](../docs/server.md#problems) if it does not. A server that you run from source listens only on your computer, start it with `BOOTS_LISTEN=0.0.0.0:8080`.
 
 ## Development
 

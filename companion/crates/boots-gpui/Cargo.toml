@@ -20,7 +20,8 @@ qrcode = { version = "0.15", default-features = false }
 # Compile Metal shaders at app startup instead of in gpui_platform_apple's build.rs.
 # Avoids Xcode 16.3+ build failures when `xcrun metal` works in the shell but Cargo's
 # SDKROOT makes the build script hit the stub toolchain inside Xcode.app.
-gpui_platform = { version = "0.3", features = ["runtime_shaders", "font-kit"] }
+# Linux opens no window without wayland or x11. They change nothing elsewhere.
+gpui_platform = { version = "0.3", features = ["runtime_shaders", "font-kit", "wayland", "x11"] }
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true

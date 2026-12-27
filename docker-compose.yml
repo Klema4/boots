@@ -1,3 +1,17 @@
-# Convenience wrapper — see deploy/docker-compose.yml
-include:
-  - deploy/docker-compose.yml
+# Builds the server from this checkout: docker compose up --build
+# To run a released version, use scripts/install.sh.
+name: boots-dev
+
+services:
+  boots-server:
+    extends:
+      file: deploy/docker-compose.yml
+      service: boots-server
+    image: boots-server:local
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+
+volumes:
+  boots-data:
+  boots-config:

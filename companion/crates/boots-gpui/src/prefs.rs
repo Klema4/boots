@@ -169,13 +169,7 @@ impl UiPrefs {
     }
 
     pub fn default_path() -> PathBuf {
-        if let Ok(home) = std::env::var("HOME") {
-            return PathBuf::from(home)
-                .join(".config")
-                .join("boots")
-                .join("ui_prefs.json");
-        }
-        PathBuf::from("./data/ui_prefs.json")
+        boots_credentials::config_dir().join("ui_prefs.json")
     }
 
     pub fn load() -> Self {

@@ -270,6 +270,43 @@ pub fn ensure_config_loaded() {
     }
 }
 
+/// Signs a device in to the oldest admin account, so nobody has to look up its ID.
+pub async fn print_pairing(pool: &sqlx::SqlitePool, public_url: Option<&str>) -> anyhow::Result<()> {
+    let admin: Vec<u8> =
+        sqlx::query_scalar("SELECT id FROM principals WHERE is_admin ORDER BY created_at LIMIT 1")
+            .fetch_optional(pool)
+            .await?
+            .context("No admin account yet. Run boots-server setup first.")?;
+    let (code, _) = crate::routes::pairing::issue(pool, Some(&admin)).await?;
+    let server = public_url.unwrap_or("http://127.0.0.1:8080");
+    let link = pairing_link(server, &code);
+    println!();
+    if let Ok(qr) = qrcode::QrCode::with_error_correction_level(&link, qrcode::EcLevel::L) {
+        // The colors are set, because phones cannot read a QR code that a dark terminal inverts.
+        let image = qr.render::<qrcode::render::unicode::Dense1x2>().build();
+        for line in image.lines() {
+            println!("  \x1b[30;107m{line}\x1b[0m");
+        }
+        println!();
+        println!("  Phone:    scan the code with the camera");
+    }
+    println!("  Desktop:  enter these two");
+    println!("    Server  {server}");
+    println!("    Code    {code}");
+    println!();
+    println!("  The code works once and expires in 15 minutes. It gives full access, so keep it private.");
+    println!();
+    Ok(())
+}
+
+fn pairing_link(server: &str, code: &str) -> String {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("server", server)
+        .append_pair("code", code)
+        .finish();
+    format!("boots://pair?{query}")
+}
+
 async fn create_bootstrap_pairing(pool: &sqlx::SqlitePool) -> anyhow::Result<(String, String)> {
     let principal_id = new_entity_id();
     let now_ts = now_unix();

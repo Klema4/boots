@@ -1,0 +1,31 @@
+name: Something does not work
+description: Report a bug
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you do, what did you expect and what happened instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      multiple: true
+      options: [Server or its installation, Android, iPhone, macOS, Windows, Linux, Discord]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release you installed, for example 1.2.0
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Logs and screenshots
+      description: "Server messages: ~/boots/boots logs. Remove tokens, addresses and private chats first."

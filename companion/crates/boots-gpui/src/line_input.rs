@@ -1061,6 +1061,16 @@ const INPUT_CONTEXTS: [&str; 5] = [
     "SearchInput",
 ];
 
+/// The key that goes with C and V: Command on macOS, Ctrl elsewhere.
+macro_rules! main_key {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
+    };
+}
+pub(crate) use main_key;
+
+pub const SEND_KEYS: &str = if cfg!(target_os = "macos") { "⌘↩" } else { "Ctrl+Enter" };
+
 pub fn register_line_input_bindings(cx: &mut App) {
     let mut bindings = Vec::new();
     for ctx in INPUT_CONTEXTS {
@@ -1072,18 +1082,18 @@ pub fn register_line_input_bindings(cx: &mut App) {
             gpui::KeyBinding::new("right", Right, c),
             gpui::KeyBinding::new("shift-left", SelectLeft, c),
             gpui::KeyBinding::new("shift-right", SelectRight, c),
-            gpui::KeyBinding::new("cmd-a", SelectAll, c),
-            gpui::KeyBinding::new("cmd-v", Paste, c),
-            gpui::KeyBinding::new("cmd-c", Copy, c),
-            gpui::KeyBinding::new("cmd-x", Cut, c),
+            gpui::KeyBinding::new(main_key!("a"), SelectAll, c),
+            gpui::KeyBinding::new(main_key!("v"), Paste, c),
+            gpui::KeyBinding::new(main_key!("c"), Copy, c),
+            gpui::KeyBinding::new(main_key!("x"), Cut, c),
             gpui::KeyBinding::new("home", Home, c),
             gpui::KeyBinding::new("end", End, c),
         ]);
     }
     let bubble = Some("BubbleText");
     bindings.extend([
-        gpui::KeyBinding::new("cmd-c", Copy, bubble),
-        gpui::KeyBinding::new("cmd-a", SelectAll, bubble),
+        gpui::KeyBinding::new(main_key!("c"), Copy, bubble),
+        gpui::KeyBinding::new(main_key!("a"), SelectAll, bubble),
         gpui::KeyBinding::new("ctrl-c", Copy, bubble),
         gpui::KeyBinding::new("ctrl-a", SelectAll, bubble),
     ]);
