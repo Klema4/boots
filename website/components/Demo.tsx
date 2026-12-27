@@ -15,13 +15,12 @@ export function Demo() {
   const [topic, setTopic] = useState(0);
   const [sent, setSent] = useState(false);
   const [typing, setTyping] = useState(false);
-  const slide = useRef<gsap.core.Timeline | null>(null);
   const [library, setLibrary] = useState(false);
   const [side, setSide] = useState(true);
   const [filter, setFilter] = useState<string | null>(null);
   const [paused, setPaused] = useState<string[]>([]);
-  const workspace = useRef<HTMLDivElement>(null);
   const thread = useRef<HTMLDivElement>(null);
+  const drawerButton = useRef<HTMLButtonElement>(null);
   const bot = crew[selected];
   const chat = bot.chats[topic];
   const stopped = paused.includes(bot.name);
@@ -51,52 +50,32 @@ export function Demo() {
     pane.scrollTo({ top: sent ? pane.scrollHeight : 0, behavior: smooth ? "smooth" : "instant" });
   }, [sent, selected, topic, typing]);
 
-  useMotion(thread, pane => {
-    const chat = gsap.timeline({ defaults: { ease: "back.out(1.65)", duration: .98 } });
-    if (sent) {
-      chat.from(".follow-up.question", { y: 22, scale: .86, transformOrigin: "right bottom" });
-    } else {
-      chat.from(".question", { y: 16, scale: .92, transformOrigin: "right bottom" })
-        .from(".reply", { y: 19, scale: .92, transformOrigin: "left bottom" }, .2);
-      if (pane.querySelector(".schedule")) {
-        chat.from(".schedule li", { x: -9, stagger: .13 }, .43);
-      }
-    }
-  }, [sent, selected, topic]);
-
+  // Keep the conversation still while reading. Only the newly sent message
+  // and its reply enter, each anchored to its own edge of the thread.
+  useMotion(thread, () => {
+    if (!sent) return;
+    gsap.from(".follow-up.question", { y: 8, scale: .96, transformOrigin: "right bottom",
+      duration: .25, ease: "power2.out", clearProps: "transform" });
+  }, [sent]);
   useMotion(thread, () => {
     if (!sent) return;
     if (typing) {
-      gsap.to(".typing i", { y: -5, stagger: .13, duration: .28, repeat: 1, yoyo: true, ease: "sine.inOut" });
+      gsap.to(".typing i", { y: -4, stagger: .13, duration: .28, repeat: 1, yoyo: true, ease: "sine.inOut" });
     } else {
-      gsap.from(".follow-up.reply", { y: 17, scale: .83, transformOrigin: "left bottom",
-        duration: 1.14, ease: "elastic.out(1,.72)" });
+      gsap.from(".follow-up.reply", { y: 8, scale: .95, transformOrigin: "left bottom",
+        duration: .5, ease: "back.out(1.15)", clearProps: "transform" });
     }
   }, [sent, typing]);
 
-  useMotion(workspace, (pane, signal) => {
-    // Animate the conversation width but keep the sidebar at its natural
-    // width so the text doesn't wrap while the panel slides out of view.
-    const panel = gsap.timeline({ paused: true })
-      .fromTo(pane, { "--side-width": "0%" }, { "--side-width": "23%", duration: .74, ease: "power2.inOut" })
-      .fromTo(".details", { x: 28 }, { x: 0, duration: .74, ease: "back.out(2)" }, 0)
-      .fromTo(".chat-head .tool svg", { rotationY: 180 }, { rotationY: 0, duration: .74, ease: "sine.inOut" }, 0);
-    slide.current = panel.progress(pane.classList.contains("wide") ? 0 : 1);
-    signal.addEventListener("abort", () => { slide.current = null; });
-  });
-  useMotion(workspace, () => {
-    gsap.timeline({ defaults: { ease: "back.out(1.45)", duration: .94 } })
-      .from(".memory-note, .thread-link", { x: 16, scale: .96, stagger: .12 })
-      .from(".routine", { y: 9 }, .16);
-  }, [library, selected]);
-  useMotion(workspace, () => {
-    gsap.from(".composer svg", { rotation: -42, scale: .68, transformOrigin: "center",
-      duration: .92, ease: "elastic.out(1,.7)" });
-  }, [sent]);
-
   return (
     <section id="demo" aria-label="Interactive Boots demo" aria-describedby="hint">
-      <div ref={workspace} className={side ? "window" : "window wide"} style={{ "--accent": bot.color } as CSSProperties}>
+      <div className={side ? "window" : "window wide"} style={{ "--accent": bot.color } as CSSProperties}
+        onKeyDown={event => {
+          if (event.key === "Escape" && side && filter === null && drawerButton.current?.offsetWidth) {
+            setSide(false);
+            drawerButton.current.focus();
+          }
+        }}>
         <div className="workspace">
           <div className="toolbar">
             <span className="lights"><i /><i /><i /></span>
@@ -130,32 +109,28 @@ export function Demo() {
         <div className="conversation">
           <div className="chat-head">
             <span><Avatar {...bot} />{bot.name}</span>
-            <button className="tool" aria-label="Chat details" aria-expanded={side} aria-controls="chat-details"
-              onClick={() => {
-                if (side) slide.current?.reverse();
-                else slide.current?.play();
-                setSide(!side);
-              }}>
+            <button ref={drawerButton} className="tool" aria-label="Chat details" aria-expanded={side} aria-controls="chat-details"
+              onClick={() => setSide(!side)}>
               <IconLayoutSidebarRight />
             </button>
           </div>
           <div className="thread" ref={thread} aria-live="polite">
-            <div className="bubble question">{chat.prompt}</div>
+            <div className="outgoing"><div className="bubble question">{chat.prompt}</div></div>
             <div className="bubble reply">{chat.answer}
               {chat.events && <ul className="schedule">
                 {chat.events.map(([time, event]) => <li key={time}><span>{time}</span>{event}</li>)}
               </ul>}
             </div>
             {sent && <>
-              <div className="bubble question follow-up">{chat.next}</div>
+              <div className="outgoing"><div className="bubble question follow-up">{chat.next}</div></div>
               {typing ? <div className="bubble typing" role="status" aria-label={bot.name + " is typing"}>
                 <i /><i /><i />
               </div> : <div className="bubble reply follow-up">{chat.reply}</div>}
             </>}
           </div>
           <button className="composer" onClick={send}>
-            {sent ? "Replay this chat" : chat.next}
-            <span>{sent ? <IconRefresh size={18} /> : <IconArrowUp size={19} />}</span>
+            <span className="prompt">{sent ? "Replay this chat" : chat.next}</span>
+            <span className="send-icon">{sent ? <IconRefresh size={18} /> : <IconArrowUp size={19} />}</span>
           </button>
           <button className="mobile-topic" onClick={() => choose(selected, 1 - topic)}>
             {bot.chats[1 - topic].title} <IconChevronRight size={15} />

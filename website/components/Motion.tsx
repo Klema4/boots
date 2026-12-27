@@ -21,26 +21,16 @@ function opening() {
   // document flow and bind perspective directly to the scroll position.
   gsap.timeline({
     defaults: { ease: "none", duration: 1 },
-    scrollTrigger: { trigger: ".opening", start: "top top", endTrigger: ".hero", end: "bottom 15%", scrub: true },
+    scrollTrigger: { trigger: ".opening", start: "top top", endTrigger: ".hero", end: "bottom 26%", scrub: true },
   })
     .to(".hero h1", { yPercent: -32, scale: .95 }, 0)
     .to(".sky .glint", { y: i => -46 - 12 * i }, 0)
     .to(".trail", { yPercent: -25 }, 0)
-    .from(".window", { transformPerspective: 1450, transformOrigin: "50% 0%", rotationX: 6,
+    .from(".window", { transformPerspective: 1450, transformOrigin: "50% 0%", rotationX: 3,
       scale: .961, y: 10, ease: "power1.out" }, 0);
 
-  // The demo can already be in the first viewport. Its controls and text
-  // stay legible even before the first scroll or while restoring a tab.
-  gsap.timeline({ defaults: { duration: 1.18, ease: "power2.out" } })
-    .from(".lights i", { scale: .8, stagger: .12 }, .12)
-    .from(".toolbar .tool, .chat-head > *", { y: 5, stagger: .15 }, .15)
-    .from(".pinned button", { y: 6, scale: .95, stagger: .11 }, .24)
-    .from(".roster > button", { x: -5, stagger: .12 }, .41);
-  reveal(".composer")
-    .from(".composer, .mobile-topic", { y: 7, stagger: .16 })
-    .from(".composer > span", { rotation: -22, scale: .9 }, .15)
-    .from(".hint", { y: 7 }, .24)
-    .from(".hint svg", { rotation: -23, transformOrigin: "center" }, .4);
+  gsap.from(".lights i", { scale: .9, stagger: .08, duration: .5, ease: "power2.out" });
+  reveal(".hint").from(".hint svg", { y: 6, rotation: -18, transformOrigin: "center" });
 }
 
 function chapters(root: HTMLElement, signal: AbortSignal) {

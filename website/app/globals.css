@@ -1,4 +1,5 @@
 :root {
+  --ease-drawer: cubic-bezier(.32, .72, 0, 1);
   --ease-out: cubic-bezier(.23, 1, .32, 1);
   --ink: #101117;
   --surface: #fff;
