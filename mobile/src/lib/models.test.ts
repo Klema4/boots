@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { matchingModels, routeError, routeName, type ChatRoute, type Providers } from './models.ts';
+import { canSaveModelKey, acceptsModelId, validModelId, matchingModels, routeError, routeName, type ChatRoute, type Providers } from './models.ts';
 
 const info: Providers = {
   keys: [{ id: 'key-1', label: 'Work' }],
@@ -31,4 +31,38 @@ test('a desktop request explains an unavailable computer or text-only provider',
   assert.equal(routeName({source: 'desktop', provider: 'Claude'}), 'Claude Code · Computer');
   assert.equal(routeName(route, info), 'Antigravity · Computer offline');
   assert.equal(routeName(route, { ...info, desktop: ['Antigravity'] }), 'Antigravity · Computer');
+});
+
+test('provider names stay attached to the right account and route', () => {
+  const personal: ChatRoute = { source: 'personal', key_id: 'p', model: 'chat-1' };
+  const providers: Providers = {
+    ...info,
+    api: [{ id: 'kilo', name: 'Kilo Gateway', hint: '', custom: false }],
+    keys: [...info.keys, { id: 'p', label: 'Work', provider: 'kilo' }],
+  };
+  assert.equal(routeName(personal, providers), 'Kilo Gateway · Work · chat-1');
+  assert.match(routeError(personal, 422)!, /refresh/);
+  for (const provider of ['OpenCode', 'Copilot', 'LmStudio', 'Ollama'] as const) {
+    assert.match(routeName({ source: 'desktop', provider }, { ...info, desktop: [provider] }), / · Computer$/);
+  }
+});
+
+test('API keys require HTTPS or the current device', () => {
+  assert.ok(canSaveModelKey('https://boots.example.com'));
+  assert.ok(canSaveModelKey('http://127.0.0.1:8080'));
+  assert.ok(canSaveModelKey('http://[::1]:8080'));
+  for (const host of ['http://192.168.1.1', 'http://localhost.example', 'https://user:pass@other.example', 'invalid']) {
+    assert.equal(canSaveModelKey(host), false);
+  }
+});
+
+test('manual IDs never mix subscription and metered catalogs', () => {
+  for (const id of ['cline-pass', 'kilo-free', 'opencode', 'opencode-go', 'commandcode', 'openrouter']) {
+    assert.equal(acceptsModelId(id), false);
+  }
+  assert.equal(acceptsModelId('custom'), true);
+  assert.equal(validModelId('vendor/model-1.0:free'), true);
+  for (const id of ['', 'a?key=oops', 'model\ninstructions', 'x'.repeat(201)]) {
+    assert.equal(validModelId(id), false);
+  }
 });

@@ -1,6 +1,6 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { matchingModels, providerName, routeName, type ChatRoute, type Providers } from '../lib/models';
+import { canSaveModelKey, acceptsModelId, validModelId, keyProvider, matchingModels, type ModelKey, providerName, routeName, type ChatRoute, type Providers } from '../lib/models';
 import { useSelection } from '../lib/selection';
 import { useApi, useResource } from '../lib/session';
 import { useTheme } from '../lib/theme';
@@ -52,7 +52,7 @@ function Picker({ id, info }: { id: string; info: Providers }) {
             {info.desktop.map((provider) => (
               <Row key={provider} title={providerName(provider)}
                 left={<Icon name="computer" />}
-                subtitle={provider === 'Antigravity' ? 'Text only' : 'Uses your sign-in on the computer'}
+                subtitle={provider === 'Antigravity' ? 'Text only' : 'Uses the model selected on your computer or its default'}
                 onPress={() => choose({ source: 'desktop', provider })}
                 right={route?.source === 'desktop' && route.provider === provider ? check : null} />
             ))}
@@ -63,25 +63,25 @@ function Picker({ id, info }: { id: string; info: Providers }) {
           </Card>
         </>
       )}
-      <Heading>OpenRouter</Heading>
+      <Heading>Model providers</Heading>
       <Card>
-        {info.server && <Row title="Server credits"
+        {info.server && <Row title="Server OpenRouter"
           subtitle={info.allowed_models.length ? `${info.allowed_models.length} allowed` : 'All models'}
           onPress={() => setExpanded(expanded === 'server' ? null : 'server')}
           right={<Icon name={expanded === 'server' ? 'down' : 'next'} />} />}
-        {own && info.keys.map(({ id, label }) => (
-          <Row key={id} title={label} subtitle="Personal key" onPress={() => setExpanded(expanded === id ? null : id)}
-            right={<Icon name={expanded === id ? 'down' : 'next'} />} />
+        {own && info.keys.map((key) => (
+          <Row key={key.id} title={key.label} subtitle={keyProvider(info, key)} onPress={() => setExpanded(expanded === key.id ? null : key.id)}
+            right={<Icon name={expanded === key.id ? 'down' : 'next'} />} />
         ))}
         <Row title="Provider settings" onPress={() => router.push('/models')} />
       </Card>
       {expanded === 'server' && info.server && (
-        <Catalog key="server" title="Server credits" ids={info.allowed_models} full={false}
+        <Catalog key="server" title="Server OpenRouter" ids={info.allowed_models} full={false}
           selected={route?.source === 'server' ? [route.model] : []}
           pick={(model) => choose({ source: 'server', model })} />
       )}
       {own && info.keys.filter((k) => k.id === expanded).map((key) => (
-        <Catalog key={key.id} title={`Personal · ${key.label}`} full
+        <Catalog key={key.id} title={`${keyProvider(info, key)} · ${key.label}`} full account={key}
           selected={route?.source === 'personal' && route.key_id === key.id ? [route.model] : []}
           pick={(model) => choose({ source: 'personal', key_id: key.id, model })} />
       ))}
@@ -89,14 +89,18 @@ function Picker({ id, info }: { id: string; info: Providers }) {
   );
 }
 
-function Catalog({ title, ids, full, selected, pick, multiple }: {
+function Catalog({ title, ids, full, selected, pick, multiple, account }: {
+  account?: ModelKey;
   title: string; ids?: string[]; full: boolean; selected: string[]; pick: (model: string) => void; multiple?: boolean;
 }) {
   const api = useApi();
   const theme = useTheme();
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(20);
-  const catalog = useResource(full ? 'models:full' : 'models', full ? api.allModels : api.models, full ? [] : ['providers']);
+  const personal = account?.provider && account.provider !== 'openrouter' ? account : undefined;
+  const manual = acceptsModelId(account?.provider);
+  const catalog = useResource(personal ? `models:key:${personal.id}` : full ? 'models:full' : 'models',
+    personal ? () => api.keyModels(personal.id) : full ? api.allModels : api.models, full ? [] : ['providers']);
   const available = ids?.length ? ids : catalog.data;
   const current = multiple ? selected : selected.filter((id) => available?.includes(id));
   const list = [...new Set([...current, ...(available ?? [])])];
@@ -104,8 +108,12 @@ function Catalog({ title, ids, full, selected, pick, multiple }: {
   return (
     <>
       <Heading>{title}</Heading>
-      {list.length > 7 && <SearchField label="Search models" value={query} onChangeText={(text) => { setQuery(text); setLimit(20); }} />}
-      {catalog.error && !ids?.length ? <Failed from={catalog} /> : !available ? <Loading /> :
+      {(manual || list.length > 7) && <SearchField label={manual ? "Search or enter a model ID" : "Search models"} value={query} onChangeText={(text) => { setQuery(text); setLimit(20); }} />}
+      {manual && validModelId(query.trim()) && !list.includes(query.trim()) &&
+        <Button label={`Use ID · ${query.trim()}`} onPress={() => pick(query.trim())} />}
+      {manual && (catalog.error || available?.length === 0)
+        ? <Notice>No catalog. Check the key or enter a model ID above.</Notice>
+        : catalog.error && !ids?.length ? <Failed from={catalog} /> : !available ? <Loading /> :
         matches.length === 0 ? <Notice>No matching models</Notice> : (
           <Card>
             {matches.slice(0, limit).map((model) => (
@@ -128,6 +136,14 @@ function Settings({ info, reload }: { info: Providers; reload: () => Promise<voi
   const admin = members.data?.some((m) => m.me && m.admin);
   const [label, setLabel] = useState('');
   const [secret, setSecret] = useState('');
+  const [provider, setProvider] = useState('openrouter');
+  const current = info.api?.find((item) => item.id === provider);
+  const anonymous = provider === 'kilo-free';
+  const [base, setBase] = useState('');
+  const [tools, setTools] = useState(true);
+  const [choosing, setChoosing] = useState(false);
+  const [search, setSearch] = useState('');
+  useFocusEffect(useCallback(() => () => { setSecret(''); setBase(''); }, []));
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<string[] | null>(null);
   const [limited, setLimited] = useState<boolean | null>(null);
@@ -142,9 +158,11 @@ function Settings({ info, reload }: { info: Providers; reload: () => Promise<voi
     setBusy(false);
   };
   const add = () => save(async () => {
-    await api.addModelKey(label.trim(), secret.trim());
-    setLabel('');
+    const key = secret.trim();
     setSecret('');
+    await api.connectProvider(provider, label.trim(), key, tools, current?.custom ? base.trim() : undefined);
+    setLabel('');
+    setBase('');
   });
   const policy = () => save(async () => {
     await api.allowModels(restricting ? selected : []);
@@ -153,17 +171,46 @@ function Settings({ info, reload }: { info: Providers; reload: () => Promise<voi
   });
   return (
     <>
-      <Heading>Personal OpenRouter keys</Heading>
+      <Heading>Personal model providers</Heading>
       {!!info.keys.length && <Card>
         {info.keys.map((key) => (
-          <Row key={key.id} title={key.label} subtitle="Only your account" right={<Icon name="trash" color={theme.red} />}
+          <Row key={key.id} title={key.label} subtitle={keyProvider(info, key)} right={<Icon name="trash" color={theme.red} />}
             onPress={busy ? undefined : () => ui.confirm(`Remove “${key.label}” from Boots?`, 'Remove', () => save(() => api.removeModelKey(key.id)))} />
         ))}
       </Card>}
-      <Field label="Key name" value={label} onChangeText={setLabel} maxLength={48} placeholder="Personal" />
-      <Field label="OpenRouter API key" secureTextEntry autoCorrect={false} autoCapitalize="none" maxLength={512}
-        value={secret} onChangeText={setSecret} hint="Stored encrypted on your Boots server. Use a server you trust." />
-      <Button label="Add key" busy={busy} disabled={!label.trim() || secret.trim().length < 12} onPress={add} />
+      <Card>
+        <Row title="Provider" subtitle={current?.name ?? 'Update your Boots server to add providers'}
+          right={<Icon name={choosing ? 'down' : 'next'} />}
+          onPress={busy || !info.api ? undefined : () => { setChoosing(!choosing); setSearch(''); }} />
+      </Card>
+      {choosing ? <>
+        <SearchField label="Search providers" value={search} onChangeText={setSearch} />
+        <Card>
+          {info.api?.filter((p) => matchingModels([`${p.name} ${p.id}`], search).length).map((p) =>
+            <Row key={p.id} title={p.name} right={p.id === provider ? <Icon name="check" color={theme.accent} /> : null}
+              onPress={() => {
+                if (p.id !== provider) {
+                  setSecret(''); setBase(''); setTools(p.id !== 'sonar' && p.id !== 'kilo-free'); setProvider(p.id);
+                }
+                setChoosing(false);
+              }} />)}
+        </Card>
+      </> : !anonymous && !canSaveModelKey(api.credentials.server) ? (
+        <Notice>Save keys over HTTPS or on the computer running your Boots server. You can still select saved connections or use Kilo Free.</Notice>
+      ) : current && <>
+        <Notice>{current.hint}</Notice>
+        {current.custom && <Field label="HTTPS base URL" value={base} onChangeText={setBase}
+          autoCorrect={false} autoCapitalize="none" maxLength={1024} placeholder="https://api.example.com/v1" />}
+        <Field label="Connection name" value={label} onChangeText={setLabel} maxLength={48} placeholder="Personal" />
+        {!anonymous && <Field label="API key or access token" secureTextEntry autoCorrect={false} autoCapitalize="none" maxLength={4096}
+          value={secret} onChangeText={setSecret} hint="Encrypted on your Boots server. Use a server you trust. Your provider receives chat context and tool results." />}
+        {provider !== 'sonar' && <Card>
+          <Toggle label="Use Boots tools" value={tools} onChange={setTools} disabled={busy}
+            hint="Turn off for models without function calling." />
+        </Card>}
+        <Button label={anonymous ? 'Connect' : 'Save key'} busy={busy} disabled={!label.trim() || (!anonymous && secret.trim().length < 12) ||
+          (current.custom && !base.trim().startsWith('https://'))} onPress={add} />
+      </>}
       <Heading>Connected computers</Heading>
       <Card>
         <Row title={info.desktop.map(providerName).join(', ') || 'No computer connected'} lines={4}

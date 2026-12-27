@@ -1,8 +1,12 @@
-export type DesktopProvider = 'Codex' | 'Claude' | 'Antigravity';
+export type DesktopProvider = 'Codex' | 'Claude' | 'Antigravity' | 'Copilot' | 'OpenCode' | 'Ollama' | 'LmStudio';
+export type ApiProvider = { id: string; name: string; hint: string; custom: boolean };
+export type ModelKey = { id: string; label: string; provider?: string };
+
 export type Providers = {
+  api?: ApiProvider[];
   server: boolean;
   allowed_models: string[];
-  keys: { id: string; label: string }[];
+  keys: ModelKey[];
   desktop: DesktopProvider[];
 };
 
@@ -12,7 +16,34 @@ export type ChatRoute =
   | { source: 'desktop'; provider: DesktopProvider };
 
 export function providerName(name: DesktopProvider) {
-  return name === 'Claude' ? 'Claude Code' : name;
+  const names: Partial<Record<DesktopProvider, string>> = {
+    Claude: 'Claude Code', LmStudio: 'LM Studio', Copilot: 'GitHub Copilot', OpenCode: 'OpenCode CLI',
+  };
+  return names[name] ?? name;
+}
+
+export function keyProvider(info: Providers, key: ModelKey) {
+  return info.api?.find((p) => p.id === key.provider)?.name ??
+    (!key.provider || key.provider === 'openrouter' ? 'OpenRouter' : 'Unknown provider');
+}
+
+export function canSaveModelKey(server: string) {
+  try {
+    const url = new URL(server);
+    return !url.username && !url.password && !url.search && !url.hash &&
+      (url.protocol === 'https:' ||
+        (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)));
+  } catch {
+    return false;
+  }
+}
+
+export function acceptsModelId(provider?: string) {
+  return !!provider && !['openrouter', 'opencode', 'opencode-go', 'commandcode', 'cline-pass', 'kilo-free'].includes(provider);
+}
+
+export function validModelId(id: string) {
+  return /^[a-zA-Z0-9_./:~-]{1,200}$/.test(id);
 }
 
 export function routeName(route?: ChatRoute, info?: Providers) {
@@ -23,6 +54,7 @@ export function routeName(route?: ChatRoute, info?: Providers) {
   }
   if (route.source === 'server') return 'Server · ' + route.model;
   const key = info?.keys.find((k) => k.id === route.key_id);
+  if (info && key?.provider) return keyProvider(info, key) + ' · ' + key.label + ' · ' + route.model;
   return 'Personal · ' + (key ? key.label + ' · ' : '') + route.model;
 }
 
@@ -36,5 +68,6 @@ export function routeError(route: ChatRoute, status: number): string | undefined
     if (status === 503) return 'Your computer is offline or busy. Check Boots on your computer or choose another model.';
     if (status === 422 && route.provider === 'Antigravity') return 'Antigravity supports text only. Remove photos or choose another model.';
   }
+  if (route.source === 'personal' && status === 422) return 'This provider cannot use that model. Open Models to refresh the list.';
   if (status === 404 || status === 403 || status === 503) return 'This choice is unavailable. Open Models and choose another provider.';
 }

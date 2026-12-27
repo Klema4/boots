@@ -1,5 +1,5 @@
 import { fetch as streamingFetch } from 'expo/fetch';
-import { routeError, type Providers, type ChatRoute } from './models';
+import { canSaveModelKey, routeError, type Providers, type ChatRoute } from './models';
 import { LineReader } from './protocol';
 import type {
   Bot, Catalog, Computer, Connector, Desktop, Discord, Member, Memory, MessagePage, Picture,
@@ -187,8 +187,30 @@ export class Api {
   saveProfile = (name: string, avatar: string) => this.call<null>('PUT', 'members', { name, avatar });
   instructions = () => this.call<string>('GET', 'settings/instructions');
   saveInstructions = (text: string) => this.call<null>('PUT', 'settings/instructions', text);
-  providers = () => this.call<Providers>('GET', 'models/providers');
-  addModelKey = (label: string, key: string) => this.call<null>('POST', 'models/keys', { label, key });
+  providers = () => this.call<Providers>('GET', 'models/providers?multi=true');
+  keyModels = (id: string) => this.call<string[]>('GET', `models/keys/${encodeURIComponent(id)}/models`);
+  connectProvider = async (provider: string, label: string, key: string, tools: boolean, base?: string) => {
+    const { server } = this.credentials;
+    if (!canSaveModelKey(server) && (provider !== 'kilo-free' || key || base)) {
+      throw new ApiError(0, 'Save keys over HTTPS or on the computer running your Boots server.');
+    }
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 15_000);
+    try {
+      const response = await streamingFetch(`${server}/v1/models/connections`, {
+        method: 'POST', redirect: 'error', signal: abort.signal,
+        headers: { ...this.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, label, key, tools, base }),
+      });
+      if (!response.ok) throw new ApiError(response.status, response.status === 409
+        ? 'That connection name is already in use.' : 'Check the provider, endpoint, key and name.');
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw new ApiError(0, 'Could not save this connection. Check your Boots server.');
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   removeModelKey = (id: string) => this.call<null>('DELETE', `models/keys/${encodeURIComponent(id)}`);
   allowModels = (ids: string[]) => this.call<null>('PUT', 'models/allowed', ids);
   allModels = () => this.call<string[]>('GET', 'models/catalog?full=true');

@@ -90,7 +90,7 @@ export default function Settings() {
         <Row
           left={<Swatch color={theme.recessed} selected size={44}><Icon name="gear" size={23} color={theme.text} /></Swatch>}
           title="Models"
-          subtitle="Personal OpenRouter keys and connected computers"
+          subtitle="Personal AI providers and connected computers"
           lines={2}
           onPress={() => router.push('/models')}
         />
