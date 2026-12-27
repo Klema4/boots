@@ -22,6 +22,9 @@ import history from '@expo/material-symbols/history.xml';
 import image from '@expo/material-symbols/image.xml';
 import camera from '@expo/material-symbols/photo_camera.xml';
 import computer from '@expo/material-symbols/desktop_windows.xml';
+import vault from '@expo/material-symbols/key.xml';
+import show from '@expo/material-symbols/visibility.xml';
+import hide from '@expo/material-symbols/visibility_off.xml';
 import brain from '@expo/material-symbols/bookmark.xml';
 import trash from '@expo/material-symbols/delete.xml';
 import reply from '@expo/material-symbols/reply.xml';
@@ -44,7 +47,7 @@ import type {
 } from './native.types';
 
 const XML: Record<IconName, number> = {
-  back, next, down, plus, close, send, stop, check, chat, clock, plug, gear, history, image, camera, computer, brain, trash, reply, copy, play, pause, keyboard, search, link, palette,
+  back, next, down, plus, close, send, stop, check, chat, clock, plug, gear, history, image, camera, computer, vault, show, hide, brain, trash, reply, copy, play, pause, keyboard, search, link, palette,
 };
 
 function Host(props: ComponentProps<typeof ComposeHost>) {

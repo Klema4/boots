@@ -14,6 +14,7 @@ import { botColor, makeStyles, useLook, type Tones } from '../../../lib/theme';
 import { shortTime } from '../../../lib/time';
 import type { Picture, Question } from '../../../lib/types';
 import { Avatar } from '../../../ui/Avatar';
+import { Vault } from '../../../ui/Vault';
 import { Bubble } from '../../../ui/Bubble';
 import { ChatHeader, useChatInset } from '../../../ui/ChatHeader';
 import { Icon } from '../../../ui/icons';
@@ -84,6 +85,8 @@ export default function Chat() {
   const writer = useMemo(() => ({ shape, color, id, index }), [shape, color, id, index]);
 
   const last = chat.lines?.[chat.lines.length - 1];
+  const [vault, setVault] = useState<{ title?: string; password?: boolean; seq?: number } | null>(null);
+  useEffect(() => setVault(null), [session, bot?.shared]);
   const question = !chat.replying && last?.role === 'assistant' ? last.question : null;
   useEffect(() => setChosen([]), [last?.seq]);
 
@@ -209,6 +212,7 @@ export default function Chat() {
             { label: 'Memories', hint: `What ${bot.name} remembers`, icon: 'brain' as const, onPress: () => router.push(`/bot/${id}/memories`) },
           ] : []),
           ...(bot?.owned && !bot.shared ? [
+            { label: 'Vault', hint: 'Passwords and API keys', icon: 'vault' as const, onPress: () => setVault({}) },
             { label: 'Computer', hint: `See what ${bot.name} is doing`, icon: 'computer' as const, onPress: () => router.push(`/bot/${id}/computer`) },
           ] : []),
         ])
@@ -272,6 +276,9 @@ export default function Chat() {
             renderItem={({ item, index: row }) => (
               <Bubble
                 line={item}
+                onVault={row === 0 && !chat.replying && bot?.owned && !bot.shared
+                  ? (call) => setVault({ title: call.summary, password: call.tool === 'request_password', seq: item.seq })
+                  : undefined}
                 tones={t}
                 writer={writer}
                 above={together(data[row + 1], item)}
@@ -355,6 +362,14 @@ export default function Chat() {
       {headerInset > 0 && (
         // iOS does not fade an upside down list under its bar.
         <View pointerEvents="none" style={[styles.fade, { height: headerInset + 12 }]} />
+      )}
+      {vault && bot?.owned && !bot.shared && (
+        <Vault bot={id} request={vault} close={(resume) => {
+          setVault(null);
+          if (resume && last?.seq === vault.seq && !chat.replying) {
+            void chat.send('The requested credential is ready in Vault. Continue the task.', []);
+          }
+        }} />
       )}
       <PhotoViewer uri={preview} onClose={() => setPreview(null)} />
     </View>
