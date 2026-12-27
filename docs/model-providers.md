@@ -4,9 +4,11 @@ Choose a provider for each private bot on each device. A personal connection wor
 
 ## Connect on desktop or mobile
 
-1. Open **Settings → Models → Personal model providers**. Choose **Provider** and search by name.
+1. On desktop, open **Settings → Models → Personal model providers** and choose **Provider**. On your phone, tap **+ → Models → Add provider** in your own private chat, or **Settings → Models → Add provider**. Search by name and select the provider.
 2. Name the connection, enter the provider's API key or token and choose **Save key**. For a first chat without a key, choose **Kilo Free**, give it a name and choose **Connect**.
-3. Open a private chat. Click the icon beside Send on desktop or tap **+ → Models** on mobile. Open the connection, search for a model and select it. Send a short message to check your access.
+3. If you started in a chat on your phone, the model list opens after saving. Otherwise, open a private chat, click the icon beside Send on desktop or tap **+ → Models** on mobile, then open the connection. Select a model and send a short message to check your access.
+
+If the provider list is missing, check that your Boots server is running version 0.2.0 or later. To use Claude with an API key on your phone, choose **Anthropic**. For Claude Code, Codex or Antigravity, enable **Use on my phone** on the connected computer, then choose the provider under **On your computer** in the phone’s model picker.
 
 Saving a key stores it without making a billable test request. Some catalogs are public and include models that your plan cannot use. For most single-protocol APIs, you can enter an exact model or deployment ID if the catalog is missing or incomplete. Use the published IDs for mixed gateways and subscription routes. Image support depends on the selected model.
 

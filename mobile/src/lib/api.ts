@@ -187,7 +187,12 @@ export class Api {
   saveProfile = (name: string, avatar: string) => this.call<null>('PUT', 'members', { name, avatar });
   instructions = () => this.call<string>('GET', 'settings/instructions');
   saveInstructions = (text: string) => this.call<null>('PUT', 'settings/instructions', text);
-  providers = () => this.call<Providers>('GET', 'models/providers?multi=true');
+  providers = () => this.call<Providers>('GET', 'models/providers?multi=true').catch((error) => {
+    if (error instanceof ApiError && error.status === 404) {
+      throw new ApiError(404, 'Personal providers need Boots server 0.2.0 or later. Update the server, then retry.');
+    }
+    throw error;
+  });
   keyModels = (id: string) => this.call<string[]>('GET', `models/keys/${encodeURIComponent(id)}/models`);
   connectProvider = async (provider: string, label: string, key: string, tools: boolean, base?: string) => {
     const { server } = this.credentials;

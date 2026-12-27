@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canSaveModelKey, acceptsModelId, validModelId, matchingModels, routeError, routeName, type ChatRoute, type Providers } from './models.ts';
+import { canSaveModelKey, acceptsModelId, validModelId, matchingModels, matchingProviders, routeError, routeName, type ChatRoute, type Providers } from './models.ts';
 
 const info: Providers = {
   keys: [{ id: 'key-1', label: 'Work' }],
@@ -21,6 +21,19 @@ test('the model search keeps the allowed set and order', () => {
   assert.deepEqual(matchingModels(info.allowed_models, ''), info.allowed_models);
   assert.deepEqual(matchingModels(info.allowed_models, 'TWO small'), ['small/two']);
   assert.deepEqual(matchingModels(info.allowed_models, 'opus'), []);
+});
+
+test('phone connections use only offered APIs and keep desktop sign-ins separate', () => {
+  const api = ['groq', 'kilo-free', 'anthropic', 'openrouter', 'gemini', 'openai']
+    .map((id) => ({ id, name: id, hint: '', custom: false }));
+  const ids = (q: string) => matchingProviders(api, q).map((p) => p.id);
+  assert.deepEqual(ids(''), ['openrouter', 'openai', 'anthropic', 'gemini', 'kilo-free', 'groq']);
+  assert.equal(api[0].id, 'groq');
+  assert.deepEqual(ids('Open Router'), ['openrouter']);
+  assert.deepEqual(ids('CLAUDE api'), ['anthropic']);
+  assert.deepEqual(ids('no key'), ['kilo-free']);
+  for (const q of ['Codex', 'Claude Code', 'Antigravity', 'deepseek']) assert.deepEqual(ids(q), []);
+  assert.deepEqual(matchingProviders([], ''), []);
 });
 
 test('a desktop request explains an unavailable computer or text-only provider', () => {

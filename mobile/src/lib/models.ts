@@ -63,6 +63,26 @@ export function matchingModels(ids: string[], query: string) {
   return ids.filter((id) => words.every((word) => id.toLowerCase().includes(word)));
 }
 
+const suggested = ['openrouter', 'openai', 'anthropic', 'gemini', 'kilo-free', 'opencode-go', 'deepseek'];
+
+export function providerSubtitle(id: string) {
+  if (id === 'anthropic') return 'Claude API';
+  if (id === 'kilo-free') return 'No key needed';
+  if (id === 'openai') return 'GPT API';
+  return undefined;
+}
+
+/** The server decides which connections exist. Desktop logins are a separate route. */
+export function matchingProviders(providers: ApiProvider[], query: string) {
+  const rank = (id: string) => {
+    const index = suggested.indexOf(id);
+    return index < 0 ? suggested.length : index;
+  };
+  return providers
+    .filter((p) => matchingModels([`${p.name} ${p.id} ${providerSubtitle(p.id) ?? ''}`], query).length)
+    .sort((a, b) => rank(a.id) - rank(b.id));
+}
+
 export function routeError(route: ChatRoute, status: number): string | undefined {
   if (route.source === 'desktop') {
     if (status === 503) return 'Your computer is offline or busy. Check Boots on your computer or choose another model.';
