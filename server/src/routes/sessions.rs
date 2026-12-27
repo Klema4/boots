@@ -695,6 +695,9 @@ pub(super) async fn run_turn(
         tools.definitions.push(memory::definition());
         tools.definitions.push(crate::questions::definition());
         if !shared {
+            if body.place.is_none() && owner == principal.as_bytes() {
+                crate::vault::attach(&state, &mut tools).await;
+            }
             // The desktop client attaches this turn's images to every generation.
             if (!local || images.is_empty())
                 && let Err(error) = crate::bot_messages::attach(&state.pool, &mut tools).await

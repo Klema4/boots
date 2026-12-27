@@ -9,6 +9,8 @@ vm-runner/worker
 .env
 **/.env
 secrets.env
+vault.key
+**/vault.key
 **/secrets.env
 
 website

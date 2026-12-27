@@ -1,3 +1,4 @@
+pub mod vault;
 use serde::Deserialize;
 
 /// Display metadata only. Tool arguments and response payloads stay out of chat history.

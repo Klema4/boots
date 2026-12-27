@@ -29,6 +29,7 @@ pub fn api_v1() -> Router<AppState> {
         .merge(connectors::routes())
         .merge(crate::discord::routes())
         .merge(memories::routes())
+        .merge(crate::vault::routes())
         .merge(sessions::routes())
         .merge(models::routes())
         .merge(settings::routes())

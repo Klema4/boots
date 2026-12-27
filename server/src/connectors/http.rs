@@ -111,6 +111,20 @@ pub fn model_client() -> Client {
     CLIENT.clone()
 }
 
+/// Credentials may only go to the exact endpoint selected by the owner.
+pub fn vault_client() -> &'static Client {
+    static CLIENT: LazyLock<Client> = LazyLock::new(|| {
+        client_builder()
+            .https_only(true)
+            .no_proxy()
+            .dns_resolver(Arc::new(PublicResolver))
+            .redirect(Policy::none())
+            .build()
+            .expect("vault HTTP client")
+    });
+    &CLIENT
+}
+
 struct PublicResolver;
 
 impl reqwest::dns::Resolve for PublicResolver {

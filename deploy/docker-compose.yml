@@ -13,6 +13,7 @@ services:
       # Not passed on at all unless .env sets them.
       BOOTS_ALLOW_REGISTRATION:
       BOOTS_JOIN_PASSWORD:
+      BOOTS_VAULT_KEY_FILE: /etc/boots/vault.key
     volumes:
       - boots-data:/var/lib/boots
       - boots-config:/etc/boots

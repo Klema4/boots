@@ -230,12 +230,13 @@ type Props = {
   showAuthor: boolean;
   /** Written just now, not loaded with the chat. */
   fresh: boolean;
+  onVault?: (request: Activity) => void;
   onHold: (line: Line) => void;
   onReply: (line: Line) => void;
   onImage: (uri: string) => void;
 };
 
-export const Bubble = memo(function Bubble({ line, tones, writer, above, below, writing, showAuthor, fresh, onHold, onReply, onImage }: Props) {
+export const Bubble = memo(function Bubble({ line, tones, writer, above, below, writing, showAuthor, fresh, onVault, onHold, onReply, onImage }: Props) {
   const { theme, tint } = useLook();
   const styles = useStyles();
   const mine = line.role === 'user';
@@ -248,6 +249,8 @@ export const Bubble = memo(function Bubble({ line, tones, writer, above, below, 
   const text = said === '[Image]' && line.images.length ? '' : said;
   // A reply may still grow into a sentence.
   const large = !writing && !quote && onlyEmoji(text);
+  const credential = !mine && line.tools.find((t) => t.connector === 'Vault' && t.done && t.ok &&
+    (t.tool === 'request_password' || t.tool === 'request_api_key'));
   const waiting = writing && !text && !line.tools.some((t) => !t.done);
   return (
     <Swipe enabled={!writing && !!(text || line.images.length)} color={tones.mine} ink={tones.onMine} onSwipe={() => onReply(line)}>
@@ -269,7 +272,21 @@ export const Bubble = memo(function Bubble({ line, tones, writer, above, below, 
             Routine · {line.routine.title}
           </T>
         )}
-        {line.tools.length > 0 && <Tools tools={line.tools} />}
+        {credential ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={!onVault}
+            onPress={() => onVault?.(credential)}
+            style={{ backgroundColor: theme.card, flexDirection: 'row', gap: 12, alignItems: 'center', borderRadius: 20, padding: 14, maxWidth: '98%' }}
+          >
+            <Icon name="vault" size={20} />
+            <View style={{ flexShrink: 1, gap: 3 }}>
+              <T bold numberOfLines={2}>{credential.summary}</T>
+              <T size="small" color={theme.secondary}>{onVault ? 'Vault · Secure form' : 'Vault · Credential request'}</T>
+            </View>
+            {!!onVault && <T bold color={theme.accent}>Open</T>}
+          </Pressable>
+        ) : line.tools.length > 0 && <Tools tools={line.tools} />}
         {!!line.dialogue && <Exchange dialogue={line.dialogue} />}
         {line.images.length > 0 && (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: mine ? 'flex-end' : 'flex-start' }}>

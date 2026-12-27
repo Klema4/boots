@@ -170,3 +170,12 @@ test('a reply quotes the message like the desktop app', () => {
   assert.equal([...splitQuote(withQuote('🎉'.repeat(300), 'ok')).quote!].length, 221);
   for (const text of ['ahoj', '> jen citát', '>bez mezery\n\nx', 'a\n> b\n\nc']) assert.deepEqual(splitQuote(text), { quote: null, text });
 });
+
+test('a Vault form is the same when streamed and reopened', () => {
+  const request = { connector: 'Vault', tool: 'request_password', summary: 'Staging', ok: true };
+  const live = applyEvent(toLine(empty), { type: 'tool.completed', ...request });
+  const saved = toLine({ ...empty, tool_results: [request] });
+  assert.deepEqual(live.tools, saved.tools);
+  assert.equal(saved.content, '');
+  assert.equal(saved.tools[0].done, true);
+});

@@ -16,6 +16,7 @@ mod routines;
 mod secrets;
 mod setup;
 mod state;
+mod vault;
 
 use anyhow::Context;
 use axum::{Router, routing::get};
