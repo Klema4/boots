@@ -1026,13 +1026,6 @@ impl BootsApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.connector_drag.is_some() {
-            if self.overlay == Overlay::Connectors && event.pressed_button == Some(MouseButton::Left) {
-                self.drag_connector_scroll(event.position.y.as_f32(), cx);
-                return;
-            }
-            self.connector_drag = None;
-        }
         let Some(drag) = self.resize_drag else {
             return;
         };
@@ -1051,7 +1044,6 @@ impl BootsApp {
     }
 
     fn on_root_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        self.connector_drag = None;
         if self.resize_drag.take().is_some() {
             self.prefs.save();
             cx.notify();
@@ -4528,6 +4520,7 @@ pub fn init(cx: &mut App) {
                 cx.observe_window_activation(window, |app, window, cx| {
                     if !window.is_window_active() {
                         app.bot_menu = None;
+                        app.connector_drag = None;
                         app.release_desktop();
                         app.hide_vault_secret(cx);
                     }

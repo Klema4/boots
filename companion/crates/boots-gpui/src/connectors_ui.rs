@@ -621,6 +621,7 @@ impl BootsApp {
         self.close_connector_form(cx);
         self.connector_confirm_delete_id = None;
         self.overlay = Overlay::Connectors;
+        self.connector_drag = None;
         self.connector_scroll = Default::default();
         self.connected_tab = false;
         self.expanded_connector_id = None;
@@ -1375,7 +1376,7 @@ impl BootsApp {
         cx.notify();
     }
 
-    pub(crate) fn drag_connector_scroll(&mut self, y: f32, cx: &mut Context<Self>) {
+    fn drag_connector_scroll(&mut self, y: f32, cx: &mut Context<Self>) {
         let Some(drag) = &mut self.connector_drag else {
             return;
         };
@@ -1389,16 +1390,18 @@ impl BootsApp {
                 }
             }
             ScrollDrag::Cards {
+                index,
                 start,
                 initial,
                 moved,
+                ..
             } => {
                 let dy = y - *start;
                 if !*moved && dy.abs() < 5. {
                     return;
                 }
                 *moved = true;
-                let handle = &self.connector_scroll[usize::from(self.connected_tab)];
+                let handle = &self.connector_scroll[*index];
                 let offset = px(*initial + dy).clamp(-handle.max_offset().y, px(0.));
                 handle.set_offset(gpui::point(px(0.), offset));
             }
@@ -1407,9 +1410,12 @@ impl BootsApp {
     }
 
     fn grab_cards(&mut self, ev: &gpui::MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
-        let handle = &self.connector_scroll[usize::from(self.connected_tab)];
+        let index = usize::from(self.connected_tab);
+        let handle = &self.connector_scroll[index];
         if handle.max_offset().y > px(0.) {
             self.connector_drag = Some(ScrollDrag::Cards {
+                index,
+                button: ev.button,
                 start: ev.position.y.as_f32(),
                 initial: handle.offset().y.as_f32(),
                 moved: false,
@@ -1441,10 +1447,21 @@ impl BootsApp {
             .items_center()
             .justify_center()
             .p(px(16.))
+            // The modal occludes the root, so keep tracking over the whole
+            // backdrop even when the pointer leaves the narrow scrollbar.
+            .on_mouse_move(cx.listener(|app, ev: &gpui::MouseMoveEvent, _, cx| {
+                let Some(drag) = &app.connector_drag else { return };
+                if ev.pressed_button == Some(drag.button()) && app.overlay == Overlay::Connectors {
+                    app.drag_connector_scroll(ev.position.y.as_f32(), cx);
+                } else {
+                    app.connector_drag = None;
+                }
+            }))
             .capture_any_mouse_up(cx.listener(|app, ev: &gpui::MouseUpEvent, _, cx| {
-                if ev.button == gpui::MouseButton::Left
-                    && matches!(app.connector_drag.take(), Some(ScrollDrag::Cards { moved: true, .. }))
-                {
+                let Some(drag) = app.connector_drag.take_if(|drag| drag.button() == ev.button) else {
+                    return;
+                };
+                if matches!(drag, ScrollDrag::Cards { moved: true, .. }) {
                     cx.stop_propagation();
                 }
             }))
@@ -1457,6 +1474,17 @@ impl BootsApp {
             .child(frame.panel(
                 div()
                     .id("connectors-modal")
+                    // Route wheel events over the header, cards and track to
+                    // one handle. Keep pixel deltas intact on trackpads.
+                    .on_scroll(cx.listener(move |app, ev: &gpui::ScrollEvent, _, cx| {
+                        cx.stop_propagation();
+                        let handle = &app.connector_scroll[index];
+                        let next = wheel_offset(handle.offset().y, handle.max_offset().y, &ev.delta);
+                        if next != handle.offset().y {
+                            handle.set_offset(gpui::point(px(0.), next));
+                            cx.notify();
+                        }
+                    }))
                     .track_focus(&focus)
                     .size_full()
                     .max_w(px(860.))
@@ -1524,7 +1552,10 @@ impl BootsApp {
                                 .id(["catalog-scroll", "connected-scroll", "connector-form-scroll"][index])
                                 .size_full()
                                 .track_scroll(&scroll)
-                                .overflow_y_scroll()
+                                .overflow_hidden()
+                                .when(!editing, |list| list.on_mouse_down(
+                                    gpui::MouseButton::Middle, cx.listener(Self::grab_cards),
+                                ))
                                 .px(px(22.))
                                 .pb(px(22.))
                                 .child(body))
@@ -3000,10 +3031,37 @@ pub(crate) enum ScrollDrag {
         grab: f32,
     },
     Cards {
+        index: usize,
+        button: gpui::MouseButton,
         start: f32,
         initial: f32,
         moved: bool,
     },
+}
+
+impl ScrollDrag {
+    fn button(&self) -> gpui::MouseButton {
+        match self {
+            Self::Thumb { .. } => gpui::MouseButton::Left,
+            Self::Cards { button, .. } => *button,
+        }
+    }
+}
+
+fn wheel_offset(offset: gpui::Pixels, max: gpui::Pixels, delta: &gpui::ScrollDelta) -> gpui::Pixels {
+    (offset + delta.pixel_delta(px(28.)).y).clamp(-max, px(0.))
+}
+
+#[test]
+fn connector_wheel_moves_once_and_clamps_at_both_ends() {
+    use gpui::{ScrollDelta, point};
+    let wheel = ScrollDelta::Lines(point(0., -3.));
+    let trackpad = ScrollDelta::Pixels(point(px(8.), px(12.5)));
+    assert_eq!(wheel_offset(px(0.), px(500.), &wheel), px(-84.));
+    assert_eq!(wheel_offset(px(-480.), px(500.), &wheel), px(-500.));
+    assert_eq!(wheel_offset(px(-40.), px(500.), &trackpad), px(-27.5));
+    assert_eq!(wheel_offset(px(-8.), px(500.), &trackpad), px(0.));
+    assert_eq!(wheel_offset(px(0.), px(0.), &wheel), px(0.));
 }
 
 // Use the same geometry for painting, track clicks and dragging.
