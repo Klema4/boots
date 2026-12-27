@@ -135,7 +135,7 @@ jobs:
           New-Item -ItemType Directory -Path $env:BOOTS_TABLER_DIR
           tar -xzf "$assets/tabler-icons-$version.tar.gz" -C $env:BOOTS_TABLER_DIR
           Copy-Item "$assets/TABLER_ICONS_LICENSE" $env:BOOTS_TABLER_DIR
-          foreach ($icon in 'layout-sidebar-right', 'x', 'settings', 'search') {
+          foreach ($icon in 'layout-sidebar-right', 'x', 'settings', 'search', 'minus', 'square', 'copy') {
             if (!(Test-Path "$env:BOOTS_TABLER_DIR/$icon.svg")) { throw "Missing $icon.svg" }
           }
           cargo build --locked --release -p boots-gpui
