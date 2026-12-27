@@ -9,7 +9,7 @@ import { reveal, useMotion } from "./motionTools";
 
 function opening() {
   gsap.timeline({ defaults: { ease: "power2.out", duration: 1.24 } })
-    .from("header .wordmark, nav a, .menu-toggle, .github", { y: -7, stagger: .045, duration: .6, clearProps: "transform" }, 0)
+    .from("header .wordmark, nav a, .menu-toggle, .header-download", { y: -7, stagger: .045, duration: .6, clearProps: "transform" }, 0)
     .from(".headline-line > span", { yPercent: 105, rotation: 4, transformOrigin: "0 100%", stagger: .115 }, 0)
     .from(".hero p", { y: 17, opacity: 0 }, .23)
     .from(".hero-actions .button", { y: 12, scale: .97, stagger: .08, duration: .76, clearProps: "transform" }, .37)

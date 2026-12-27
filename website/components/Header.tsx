@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { IconBrandGithubFilled, IconMenu2, IconX } from "@tabler/icons-react";
+import { IconDownload, IconMenu2, IconX } from "@tabler/icons-react";
 import { Wordmark } from "./Avatar";
 
 export function Header() {
@@ -27,10 +27,11 @@ export function Header() {
         <Link href="/connectors/">Connectors</Link>
         <Link href="/#faq">FAQ</Link>
         <Link href="/docs/">Docs</Link>
+        <a href="https://github.com/Klema4/boots">GitHub</a>
       </nav>
-      <a className="button github" href="https://github.com/Klema4/boots">
-        <IconBrandGithubFilled size={21} /> GitHub
-      </a>
+      <Link className="button header-download" href="/#downloads">
+        <IconDownload size={20} /> Download
+      </Link>
     </header>
   );
 }

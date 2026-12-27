@@ -4,6 +4,7 @@ import { Sky } from "../components/Sky";
 import { Demo } from "../components/Demo";
 import { Features } from "../components/Features";
 import { Connectors } from "../components/Connectors";
+import { Downloads } from "../components/Downloads";
 import { Faq } from "../components/Faq";
 import { Start } from "../components/Start";
 import { Hosting, StudioIntro } from "../components/Explore";
@@ -40,6 +41,7 @@ export default function Home() {
         <StudioIntro />
         <Connectors />
         <Hosting />
+        <Downloads />
         <Faq />
         <Start />
       </main>

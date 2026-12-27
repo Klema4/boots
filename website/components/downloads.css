@@ -1,0 +1,38 @@
+.downloads {
+  width: var(--width);
+  margin: 60px auto;
+  text-align: center;
+}
+.downloads > p { margin: 14px auto 36px; font-size: 19px; color: var(--muted); text-wrap: balance; }
+.download-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  text-align: left;
+}
+.download-grid article {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  background: #f4f5f8;
+  border-radius: 28px;
+  padding: clamp(20px, 2vw, 30px);
+}
+.download-grid article:last-child { background: #cceaff; }
+.download-grid h3 { margin: 22px 0 7px; font-size: 30px; }
+.download-grid p { margin-bottom: 24px; color: #414654; }
+.download-files { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; }
+.download-files .button { min-height: 44px; padding: 0 14px; gap: 6px; font-size: 15px; }
+.download-grid article:last-child .button { padding: 0 8px; gap: 4px; font-size: 14px; }
+.download-guide { display: inline-flex; gap: 4px; align-items: center; margin-top: 16px; font-size: 15px; font-weight: 560; }
+.download-guide:hover { text-decoration: underline; text-underline-offset: 4px; }
+@media (max-width: 340px) {
+  .download-grid article:last-child .button { padding-inline: 6px; }
+}
+@media (max-width: 1090px) {
+  .download-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 730px) {
+  .download-grid { grid-template-columns: 1fr; }
+  .downloads { max-width: 480px; }
+}
