@@ -17,14 +17,14 @@ function Board() {
         <rect y="6" x="-6" width="128" height="90" rx="8" fill="#087360"/>
         <rect width="128" height="90" rx="8" fill="url(#pcb)" stroke="#98ffd2" strokeWidth="1.5"/>
         <g fill="none" stroke="#048665" strokeWidth="1.2">
-          {[0, 4, 8, 12, 16, 20].map(n => <path key={n} d={`M12 ${40+n}h16l10 -10h42l18 18h20`} />)}
-          <path d="M66 4v56l14 14h25M72 4v52l14 14h20"/>
+          {[0, 4, 8, 12, 16, 20].map(n => <path key={n} d={`M12 ${37+n}h16l10 -10h42l18 18h20`} />)}
+          <path d="M66 20v40l14 14h25M72 20v36l14 14h20"/>
         </g>
         {[[8,8],[8,82],[120,8],[120,82]].map(([x,y]) =>
           <circle key={x+y} cx={x} cy={y} r="4" fill="#16383c" stroke="#fee496" strokeWidth="2"/>)}
-        <rect x="18" y="6" width="82" height="10" rx="2" fill="#25364b" />
+        <rect x="19" y="8" width="82" height="10" rx="2" fill="#25364b" />
         {Array.from({ length: 16 }, (_, i) =>
-          <path key={i} d={`M${21+i*5} 12l5 -5`} stroke="#ffdc72" strokeWidth="2.6" strokeLinecap="round" />)}
+          <path key={i} d={`M${22+i*5} 14l5 -5`} stroke="#ffdc72" strokeWidth="2.6" strokeLinecap="round" />)}
         <rect x="37" y="26" width="36" height="36" rx="4" fill="#0b2836" />
         <rect x="41" y="22" width="36" height="36" rx="4" fill="#304458" stroke="#192635" />
         <rect x="46" y="27" width="26" height="26" rx="3" fill="#bdcde2"/>
@@ -32,21 +32,15 @@ function Board() {
         <path d="M18 26h11v33H18zM44 69h28v8H44zM80 20h10v23H80z" fill="#243746"/>
         <circle cx="18" cy="72" r="3" fill="#eaff71" />
       </g>
-      {[0, 1, 2].map(i => <g key={i} transform={`translate(${96+i*24} ${116-i*12.5})`}>
-        <path d="M0 0v-24l24 -13 21 11v24L21 11Z" fill="#95a7be" />
-        <path d="M0 -24l24 -13 21 11-24 13Z" fill="#edf4ff"/>
-        <path d="M21 -13l24 -13v24L21 11Z" fill="#c6d9eb"/>
-        <g transform="matrix(1 -.54 0 1 24 -11)">
-          <rect width="18" height="17" rx="1" fill="#1e2539"/>
-          {i === 0 ? <path d="M3 3h12v8h-3v3H6v-3H3z" fill="#485774"/> :
-            <path d="M2 5h14M2 12h14" stroke="#4aacff" strokeWidth="3" />}
+      <g transform="translate(145 99)">
+        <path d="M0 0v-21l29 -15 20 10v21L20 10Z" fill="#92a5bd"/>
+        <path d="M0 -21l29 -15 20 10-29 15Z" fill="#eef5ff"/>
+        <path d="M20 -11l29 -15v21L20 10Z" fill="#c6d9eb"/>
+        <g transform="matrix(1 -.52 0 1 24 -10)">
+          <rect width="21" height="15" rx="1.5" fill="#13243c"/>
+          <path d="M3 3h15v6h-4v3H7V9H3z" fill="#445874"/>
+          <path d="M5 3v3m3 -3v3m3 -3v3m3 -3v3m3 -3v3" stroke="#ffcd73" strokeWidth="1.5"/>
         </g>
-      </g>)}
-      <g transform="matrix(1 .52 0 1 32 91)">
-        <rect width="22" height="13" rx="3" fill="#c4d1e4"/>
-        <rect x="3" y="3" width="16" height="7" rx="3.5" fill="#182137" />
-        <rect x="29" width="18" height="13" rx="2" fill="#c4d1e4"/>
-        <rect x="32" y="3" width="12" height="7" rx="2" fill="#182137" />
       </g>
     </svg>
   );
