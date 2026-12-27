@@ -438,6 +438,9 @@ impl BootsApp {
             .enumerate()
             .map(|(i, b)| (b.id.as_str(), i))
             .collect();
+        // Filter only the tiles actually shown (including automatic pins).
+        // Keep original slots for drag insertion and include pins in searches.
+        let tiles = self.pinned_bots_list();
         let mut rows = Vec::new();
         for (group, section) in self.groups().groups.iter().enumerate() {
             let all = query.is_empty() || section.name.to_lowercase().contains(query);
@@ -451,6 +454,9 @@ impl BootsApp {
                 let Some(&index) = indices.get(id.as_str()) else {
                     continue;
                 };
+                if query.is_empty() && tiles.iter().any(|(tile, _)| *tile == index) {
+                    continue;
+                }
                 let bot = &self.bots[index];
                 if !all
                     && !bot.name.to_lowercase().contains(query)
@@ -466,7 +472,9 @@ impl BootsApp {
                     });
                 }
             }
-            if count == 0 && !query.is_empty() && !all {
+            if count == 0 && ((!query.is_empty() && !all)
+                || (query.is_empty() && !tiles.is_empty() && self.groups().groups.len() == 1
+                    && self.sidebar_drag.is_none())) {
                 rows.pop();
             } else {
                 rows[start].entry = Entry::Header(count);
@@ -557,7 +565,7 @@ impl BootsApp {
                     )
             }))
             .when(
-                rows.is_empty() || self.bots.is_empty() && self.groups().groups.len() == 1,
+                (rows.is_empty() && !query.is_empty()) || self.bots.is_empty() && self.groups().groups.len() == 1,
                 |el| {
                     el.child(
                         div()

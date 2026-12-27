@@ -66,13 +66,13 @@ async fn serve(
                 None => return Ok(()),
             },
             Some(request) = requests.recv() => {
-                ensure_private(&pool, session, owner).await?;
+                ensure_access(&pool, session, owner, request.shared).await?;
                 let data = json!({"type":"provider.generate","text":request.prompt,"computer_jpeg":request.screen});
                 timeout(Duration::from_secs(15), ws.send(Message::Text(data.to_string().into()))).await??;
                 let reply = timeout(Duration::from_secs(200), read(ws)).await??;
                 anyhow::ensure!(reply.len() <= 1024 * 1024, "Reply too large");
                 // Sharing or archiving a bot while the CLI runs invalidates the turn.
-                ensure_private(&pool, session, owner).await?;
+                ensure_access(&pool, session, owner, request.shared).await?;
                 let _ = request.answer.send(reply);
                 continue;
             }
@@ -85,20 +85,22 @@ async fn serve(
     }
 }
 
-pub(super) async fn ensure_private(
+pub(super) async fn ensure_access(
     pool: &sqlx::SqlitePool,
     session: uuid::Uuid,
-    owner: uuid::Uuid,
+    viewer: uuid::Uuid,
+    shared: bool,
 ) -> anyhow::Result<()> {
     let allowed: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM sessions JOIN bot_scope ON bot=bot_id
-         WHERE id=? AND owner=? AND NOT shared)",
+         WHERE id=? AND shared=? AND bot_id IN (SELECT bot FROM bot_access WHERE viewer=?))",
     )
     .bind(session)
-    .bind(owner)
+    .bind(shared)
+    .bind(viewer)
     .fetch_one(pool)
     .await?;
-    anyhow::ensure!(allowed, "Desktop providers require a private bot");
+    anyhow::ensure!(allowed, "Chat access changed during generation");
     Ok(())
 }
 
@@ -139,6 +141,67 @@ mod tests {
         let app = crate::routes::api_v1().with_state(state.clone());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Ok((state, base, owner, other, server))
+    }
+
+    #[tokio::test]
+    async fn reactions_follow_the_selected_desktop_and_can_be_ignored() -> anyhow::Result<()> {
+        let (state, base, owner, _, server) = test_server().await?;
+        let api =
+            BootsClient::new(&base).with_token(issue_device_token(&state, &owner.to_string())?);
+        let bot = api
+            .create_bot(&CreateBotRequest {
+                name: "Anna".into(),
+                ..Default::default()
+            })
+            .await?;
+        let chat = api.create_session(&bot.id).await?;
+        let sid = &chat.session_id;
+        let turn = api
+            .post_desktop_message(
+                sid,
+                &chat.continuation_token,
+                "I did it!",
+                vec![],
+                |prompt| async move {
+                    assert!(prompt.contains("[react:🎉]"));
+                    Ok("[react:🎉] Well done!".into())
+                },
+            )
+            .await?;
+        let _: Vec<_> = turn.try_collect().await?;
+        let page = api.list_messages(sid, 100).await?;
+        assert_eq!(page.messages[0].reactions, ["🎉"]);
+        assert_eq!(page.messages[1].content, "Well done!");
+        let seq = page.messages[1].seq;
+        for (emoji, answer, count) in [("❤️", "[ignore]", 2), ("😂", "Thanks!", 3)] {
+            let toggle = api.toggle_reaction(sid, seq, emoji).await?;
+            assert!(toggle.added);
+            let before = api.list_messages(sid, 100).await?;
+            let reply = api
+                .post_desktop_visual(
+                    sid,
+                    &before.continuation_token,
+                    "",
+                    vec![],
+                    false,
+                    Some((seq, emoji.into())),
+                    move |prompt, _| async move {
+                        assert!(prompt.contains(&format!("reacted with {emoji}")));
+                        assert!(!prompt.contains("Available functions"));
+                        Ok(answer.to_string())
+                    },
+                )
+                .await?;
+            let _: Vec<_> = reply.try_collect().await?;
+            let saved = api.list_messages(sid, 100).await?;
+            assert_eq!(saved.messages.len(), count);
+            assert!(!api.toggle_reaction(sid, seq, emoji).await?.added);
+        }
+        let saved = api.list_messages(sid, 100).await?;
+        assert_eq!(saved.messages[2].content, "Thanks!");
+        assert_eq!(saved.messages[2].role, "assistant");
+        server.abort();
+        Ok(())
     }
 
     #[tokio::test]
@@ -488,20 +551,24 @@ mod tests {
                 .iter()
                 .all(|m| m.role == "user")
         );
-        for user in [owner, other] {
-            let denied = client(user)
-                .post_desktop_message(sid, &saved.continuation_token, "blocked", vec![], reject)
-                .await?;
-            assert!(
-                denied
-                    .try_collect::<Vec<_>>()
-                    .await
-                    .unwrap_err()
-                    .to_string()
-                    .contains("403")
-            );
+        for (user, model) in [(owner, "model A"), (other, "model B")] {
+            let client = client(user);
+            let before = client.list_messages(sid, 100).await?;
+            let reply = client.post_desktop_message(sid, &before.continuation_token, "Hello", vec![],
+                move |prompt| async move {
+                    assert!(!prompt.contains("Private instructions"));
+                    assert!(!prompt.contains("save_memory"));
+                    Ok(model.to_owned())
+                }).await?;
+            let _: Vec<_> = reply.try_collect().await?;
+            let after = api.list_messages(sid, 100).await?;
+            assert_eq!(after.messages.last().unwrap().content, model);
+            assert_eq!(after.messages[after.messages.len()-2].author_id, Some(user.to_string()));
         }
-        assert_eq!(api.list_messages(sid, 100).await?.messages.len(), 4);
+        let sid_uuid = uuid::Uuid::parse_str(sid)?;
+        sqlx::query("DELETE FROM bot_members WHERE bot_id=?").bind(bot_id).execute(&pool).await?;
+        assert!(super::ensure_access(&pool, sid_uuid, other, true).await.is_err());
+        assert!(super::ensure_access(&pool, sid_uuid, owner, true).await.is_err());
         server.abort();
         Ok(())
     }
@@ -598,6 +665,11 @@ mod tests {
                 ..Default::default()
             })
             .await?;
+        sqlx::query("INSERT INTO bot_members(bot_id,member) VALUES (?,?)")
+            .bind(bot.id.parse::<uuid::Uuid>()?)
+            .bind(other)
+            .execute(&state.pool)
+            .await?;
         for provider in [
             Provider::Codex,
             Provider::Claude,
@@ -641,6 +713,14 @@ mod tests {
             })
             .await?;
             assert!(client(other).providers().await?.desktop.is_empty());
+            // Both members can read this chat, but only one paired a computer.
+            let guest = client(other);
+            let page = guest.list_messages(sid, 100).await?;
+            let denied = guest.post_routed_message(
+                sid, &page.continuation_token, "Use someone else's computer", vec![], Some(route.clone()),
+            ).await;
+            assert!(denied.is_err());
+            assert!(phone.list_messages(sid, 100).await?.messages.is_empty());
             let mut images = vec![boots_client::MessageImage {
                 name: "phone.png".into(),
                 mime_type: "image/png".into(),
@@ -783,12 +863,12 @@ mod tests {
             .bind(other)
             .execute(&state.pool)
             .await?;
-        for route in [
-            json!({"source":"personal","key_id":key_id,"model":"personal/one"}),
-            json!({"source":"desktop","provider":"Claude"}),
+        for (route, status) in [
+            (json!({"source":"personal","key_id":key_id,"model":"personal/one"}), 403),
+            (json!({"source":"desktop","provider":"Claude"}), 503),
         ] {
             call(&app,"POST",&format!("sessions/{}/routed",session["session_id"].as_str().unwrap()),&token,
-                json!({"route":route,"continuation_token":session["continuation_token"],"message":"Hello"}),403).await;
+                json!({"route":route,"continuation_token":session["continuation_token"],"message":"Hello"}),status).await;
         }
         assert!(requests.try_recv().is_err());
         fixture.abort();

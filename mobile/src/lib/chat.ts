@@ -18,6 +18,8 @@ export function useChat(session: string | undefined, onError: (text: string) => 
   const [lines, setLines] = useState<Line[] | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [replying, setReplying] = useState(false);
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
   const token = useRef('');
   const abort = useRef<AbortController | null>(null);
   const loadingOlder = useRef(false);
@@ -101,7 +103,7 @@ export function useChat(session: string | undefined, onError: (text: string) => 
 
   /** Returns false when the message was not accepted and should stay in the input. */
   const send = useCallback(
-    async (text: string, images: Picture[], route?: ChatRoute): Promise<boolean> => {
+    async (text: string, images: Picture[], route?: ChatRoute, reaction_to?: [number, string]): Promise<boolean> => {
       if (!session || abort.current) return false;
       const controller = new AbortController();
       abort.current = controller;
@@ -113,7 +115,7 @@ export function useChat(session: string | undefined, onError: (text: string) => 
       });
       const question: Line = { ...draft(last + 1, 'user', text), images };
       let reply = draft(last + 2, 'assistant', '');
-      setLines((current) => [...(current ?? []), question, reply]);
+      if (!reaction_to) setLines((current) => [...(current ?? []), question, reply]);
       setReplying(true);
 
       let accepted = false;
@@ -121,6 +123,7 @@ export function useChat(session: string | undefined, onError: (text: string) => 
       let frame: number | null = null;
       const paint = () => {
         frame = null;
+        if (reaction_to) return;
         const next = reply;
         setLines((current) => current && [...current.slice(0, -1), next]);
       };
@@ -135,7 +138,7 @@ export function useChat(session: string | undefined, onError: (text: string) => 
         }
       };
       try {
-        const body = { continuation_token: token.current, message: text, images, route };
+        const body = { continuation_token: token.current, message: text, images, route, reaction_to };
         for await (const events of api.reply(session, body, controller.signal)) {
           accepted = true;
           events.forEach(apply);
@@ -183,16 +186,20 @@ export function useChat(session: string | undefined, onError: (text: string) => 
   }, [api, session]);
 
   const react = useCallback(
-    async (seq: number, emoji: string) => {
+    async (seq: number, emoji: string, route?: ChatRoute) => {
       if (!session) return;
       try {
-        const { reactions } = await api.react(session, seq, emoji);
+        const { reactions, added } = await api.react(session, seq, emoji);
+        if (sessionRef.current !== session) return;
         setLines((current) => current && current.map((l) => (l.seq === seq ? { ...l, reactions } : l)));
+        if (added && !replying && lines?.some((l) => l.seq === seq && l.role === 'assistant')) {
+          await send('', [], route, [seq, emoji]);
+        }
       } catch (e) {
         report.current(message(e));
       }
     },
-    [api, session],
+    [api, session, lines, replying, send],
   );
 
   return { lines, hasMore, replying, send, stop, react, loadOlder };

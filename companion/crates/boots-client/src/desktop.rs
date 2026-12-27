@@ -26,6 +26,7 @@ impl BootsClient {
             message,
             images,
             false,
+            None,
             move |prompt, _| generate(prompt),
         )
         .await
@@ -38,6 +39,7 @@ impl BootsClient {
         message: &str,
         images: Vec<MessageImage>,
         computer_images: bool,
+        reaction_to: Option<(i64, String)>,
         mut generate: F,
     ) -> anyhow::Result<MessageStream>
     where
@@ -49,6 +51,7 @@ impl BootsClient {
             .await
             .context("Desktop providers need a current Boots server with WebSockets")?;
         let body = serde_json::to_string(&PostMessageBody {
+            reaction_to,
             route: None,
             computer_images,
             timezone: iana_time_zone::get_timezone().ok(),

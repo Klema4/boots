@@ -3,7 +3,6 @@ use gpui::{
     StyledText, TextLayout, Window, div, prelude::*,
 };
 use std::{ops::Range, rc::Rc};
-use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{icons::IconName, line_input, theme};
 use gpui::{MouseDownEvent, px};
@@ -206,11 +205,7 @@ impl BubbleSelection {
                             s.anchor = Some(at);
                             at..at
                         }
-                        2 => hit
-                            .text
-                            .split_word_bound_indices()
-                            .find(|(i, part)| at < i + part.len())
-                            .map_or(at..at, |(i, part)| i..i + part.len()),
+                        2 => line_input::word_at(&hit.text, at),
                         _ => 0..len,
                     };
                     cx.notify();

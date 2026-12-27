@@ -19,7 +19,7 @@ New members get their own private bot. They can also see bots shared with **Ever
 
 Each code works once. The join password is only for signing up. Devices stay signed in for 90 days. Before you sign out, get a new code or keep another device signed in.
 
-Set a spending limit for the shared OpenRouter key. In **Settings → Models**, admins can restrict which models use it. People can also [add personal keys](features.md#openrouter-keys-and-server-models) or [connect their computer to a phone](features.md#answers-from-your-subscription) for private chats.
+Set a spending limit for the shared OpenRouter key. In **Settings → Models**, admins can restrict which models use it. People can also [add personal keys](features.md#openrouter-keys-and-server-models) or [connect their computer to a phone](features.md#answers-from-your-subscription) for their own messages.
 
 ## Share a bot
 
@@ -32,4 +32,4 @@ Open the bot, click the share icon in the header of the chat, or choose **Share 
 - An admin can turn on **Everyone on this server** for their own bot. That includes people who join later.
 - Others see your message once it is saved, and the answer once it is finished. One chat writes one answer at a time.
 
-A shared bot always answers with the model of the server, never with your own subscription.
+Each person can choose a model beside Send on their own computer. For example, you can use Codex and a friend can use Claude in the same chat. Your subscription answers your messages only. The selected provider receives the shared conversation and everyone in the chat sees the replies. Desktop subscriptions in shared chats receive no private instructions, memory context or Boots tools. Personal API keys remain limited to private chats.

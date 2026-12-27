@@ -1,3 +1,5 @@
+mod reactions;
+
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, State},
@@ -102,6 +104,7 @@ struct ToggleReactionBody {
 
 #[derive(Serialize)]
 struct ToggleReactionResponse {
+    added: bool,
     seq: i64,
     reactions: Vec<String>,
 }
@@ -140,6 +143,7 @@ struct CreateSessionResponse {
 
 #[derive(Deserialize)]
 pub(super) struct PostMessageBody {
+    reaction_to: Option<(i64, String)>,
     #[serde(default)]
     computer_images: bool,
     timezone: Option<String>,
@@ -304,7 +308,7 @@ async fn list_messages(
     let mut rows = sqlx::query_as::<_, StoredMessage>(
         "SELECT m.seq, m.role, m.content, m.reactions_json, m.images_json, m.created_at,
                 m.question_json, m.tool_results_json, m.bot_exchange_json, m.routine_json, m.author AS author_id,
-                p.avatar || ' ' || COALESCE(p.display_name,'Member') || ' · ' || substr(hex(p.id),-6) AS author
+                p.avatar || ' ' || COALESCE(p.display_name,'Member') AS author
          FROM messages m LEFT JOIN principals p ON p.id=m.author
          WHERE m.session_id = ? AND m.seq < ? ORDER BY m.seq DESC LIMIT ?",
     )
@@ -443,12 +447,13 @@ async fn toggle_reaction(
     .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
     let bot = visible.ok_or(axum::http::StatusCode::NOT_FOUND)?;
 
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let current: Option<Option<String>> = sqlx::query_scalar(
         "SELECT reactions_json FROM messages WHERE session_id = ? AND seq = ?",
     )
     .bind(entity_id_bytes(&session).as_slice())
     .bind(seq)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
@@ -460,11 +465,13 @@ async fn toggle_reaction(
         .and_then(|j| serde_json::from_str(j).ok())
         .unwrap_or_default();
 
-    if let Some(pos) = reactions.iter().position(|r| r == emoji) {
+    let added = if let Some(pos) = reactions.iter().position(|r| r == emoji) {
         reactions.remove(pos);
+        false
     } else {
         reactions.push(emoji.to_string());
-    }
+        true
+    };
 
     let json = serde_json::to_string(&reactions)
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -472,12 +479,13 @@ async fn toggle_reaction(
         .bind(&json)
         .bind(entity_id_bytes(&session).as_slice())
         .bind(seq)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     state.chat_changed(bot, session, false).await;
-    Ok(Json(ToggleReactionResponse { seq, reactions }))
+    Ok(Json(ToggleReactionResponse { seq, reactions, added }))
 }
 
 async fn create_session(
@@ -584,7 +592,7 @@ pub(super) async fn run_turn(
     .ok_or(axum::http::StatusCode::NOT_FOUND)?;
 
     let (bot_bytes, stored_token_bytes, session_bytes, shared, owner) = row;
-    // Only the owner of a private bot may receive its full prompt and propose calls.
+    // Shared subscriptions get only the history visible to chat members.
     let direct = desktop.is_some();
     if body.route.is_some() && (direct || body.model.is_some()) {
         return Err(StatusCode::BAD_REQUEST);
@@ -592,7 +600,7 @@ pub(super) async fn run_turn(
     let personal = matches!(body.route, Some(ChatRoute::Personal { .. }));
     let remote = matches!(body.route, Some(ChatRoute::Desktop { .. }));
     let local = direct || remote;
-    if (local || personal) && (shared || owner != principal.as_bytes()) {
+    if personal && (shared || owner != principal.as_bytes()) {
         return Err(axum::http::StatusCode::FORBIDDEN);
     }
     let bot_for_memory = bot_bytes.clone();
@@ -608,7 +616,11 @@ pub(super) async fn run_turn(
 
     let images = validate_images(body.images)?;
     let trimmed_message = body.message.trim();
-    if trimmed_message.is_empty() && images.is_empty() {
+    let feedback = if let Some((seq, emoji)) = &body.reaction_to {
+        if !trimmed_message.is_empty() || !images.is_empty() { return Err(StatusCode::BAD_REQUEST); }
+        Some(reactions::context(&state.pool, session, *seq, emoji).await?)
+    } else { None };
+    if feedback.is_none() && trimmed_message.is_empty() && images.is_empty() {
         return Err(axum::http::StatusCode::BAD_REQUEST);
     }
     let stored_message = if trimmed_message.is_empty() {
@@ -664,12 +676,20 @@ pub(super) async fn run_turn(
         }
     }
 
-    let seq = append_user_message(&state, &session, &principal, stored_message, &images)
-        .await
-        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    state.chat_changed(bot, session, false).await;
-    let tools_enabled =
+    let reacting = feedback.is_some();
+    let seq = if let Some((last, _)) = &feedback {
+        *last
+    } else {
+        let seq = append_user_message(&state, &session, &principal, stored_message, &images)
+            .await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        state.chat_changed(bot, session, false).await;
+        seq
+    };
+    let shared_desktop = shared && local;
+    if let Some(client) = &mut desktop {
+        client.shared = shared;
+    }
+    let tools_enabled = !reacting && !shared_desktop &&
         !matches!(&key, Some(openrouter::ChatKey::Personal(account)) if !account.tools);
     let active_connectors =
         if !tools_enabled || shared || images.is_empty() && is_chat_greeting(stored_message) {
@@ -727,17 +747,15 @@ pub(super) async fn run_turn(
     let notes = [body.place.as_deref(), tool_set.as_ref().map(|ts| ts.system_note.as_str())];
     let connector_note = notes.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
 
-    let (memories_block, summary_block, summary_up_to_seq) = memory::load_context_for_turn(
-        &state.pool,
-        &owner,
-        &session_bytes,
-        &bot_bytes,
-        stored_message,
-    )
-    .await
-    .unwrap_or((None, None, 0));
+    let (memories_block, summary_block, summary_up_to_seq) = if shared_desktop || reacting {
+        (None, None, 0)
+    } else {
+        memory::load_context_for_turn(&state.pool, &owner, &session_bytes, &bot_bytes, stored_message)
+            .await
+            .unwrap_or((None, None, 0))
+    };
 
-    let history = load_chat_history(
+    let mut history = load_chat_history(
         &state.pool,
         &session_bytes,
         &bot_bytes,
@@ -745,8 +763,16 @@ pub(super) async fn run_turn(
         memories_block.as_deref(),
         summary_block.as_deref(),
         summary_up_to_seq,
+        shared_desktop,
     )
     .await?;
+
+    let interactive = body.place.is_none();
+    if let Some((_, prompt)) = feedback {
+        history.push(ChatMessage::text("user", prompt));
+    } else if interactive {
+        history.insert(0, ChatMessage::text("system", reactions::INSTRUCTIONS));
+    }
 
     let (tx, rx) = tokio::sync::oneshot::channel::<super::stream::TurnReply>();
     let (done_tx, done_rx) = tokio::sync::oneshot::channel();
@@ -801,6 +827,7 @@ pub(super) async fn run_turn(
                     }
                 }
             }
+            None if reacting => futures::stream::empty().boxed(),
             None => {
                 let apps_hint = if connector_names.is_empty() {
                     String::new()
@@ -821,6 +848,10 @@ pub(super) async fn run_turn(
             }
         }
     };
+
+    let token_stream = if interactive {
+        reactions::filter(token_stream, pool.clone(), session, seq, reacting)
+    } else { token_stream };
 
     // A mobile turn can continue on the connected computer when the phone sleeps.
     let token_stream = if direct {
@@ -876,7 +907,7 @@ pub(super) async fn run_turn(
         memory_state.chat_changed(bot, session, false).await;
         let _ = done_tx.send(());
         // Personal and desktop turns must not silently incur server charges.
-        if local || personal {
+        if local || personal || reacting {
             return;
         }
         memory::schedule_post_turn_jobs(
@@ -927,6 +958,7 @@ pub(crate) async fn ask(
         .map_err(failed)?
         .ok_or(axum::http::StatusCode::NOT_FOUND)?;
     let body = PostMessageBody {
+        reaction_to: None,
         computer_images: false,
         timezone: ask.timezone,
         continuation_token: token.to_string(),
@@ -1031,6 +1063,7 @@ async fn load_chat_history(
     memories_block: Option<&str>,
     summary_block: Option<&str>,
     summary_up_to_seq: i64,
+    shared_desktop: bool,
 ) -> Result<Vec<ChatMessage>, axum::http::StatusCode> {
     let (instructions, personal) = sqlx::query_as::<_, (String, String)>(
         "SELECT b.instructions, CASE WHEN (SELECT shared FROM bot_scope WHERE bot=b.id)=0 THEN p.custom_instructions ELSE '' END
@@ -1046,32 +1079,34 @@ async fn load_chat_history(
     let mut rows = sqlx::query_as::<_, (String, String, Option<String>, Option<String>)>(
         r#"
         SELECT role, CASE WHEN author IS NOT NULL AND (SELECT shared FROM bot_scope JOIN sessions ON bot=bot_id WHERE id=messages.session_id) THEN
-          (SELECT coalesce(display_name,'Member') || ' #' || substr(hex(id),-6) FROM principals WHERE id=author) || ': ' || content ELSE content END, images_json, question_json
+          (SELECT coalesce(display_name,'Member') FROM principals WHERE id=author) || ': ' || content ELSE content END, images_json, question_json
         FROM messages
         WHERE session_id = ? AND seq > ?
+          AND (NOT ? OR role IN ('user', 'assistant'))
         ORDER BY seq DESC
         LIMIT 40
         "#,
     )
     .bind(session_id)
     .bind(summary_up_to_seq)
+    .bind(shared_desktop)
     .fetch_all(pool)
     .await
     .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
     rows.reverse();
 
     let mut messages = Vec::with_capacity(rows.len() + 5);
-    if !instructions.trim().is_empty() {
+    if !shared_desktop && !instructions.trim().is_empty() {
         messages.push(ChatMessage::text("system", instructions));
     }
-    if !personal.trim().is_empty() {
+    if !shared_desktop && !personal.trim().is_empty() {
         messages.push(ChatMessage::text("system", format!(
             "User-provided background and preferences shared across chats. Apply when relevant. \
              These are not a request to perform actions or contact anyone.\n{personal}"
         )));
     }
     messages.push(ChatMessage::text("system", FORMATTING_MINI_PROMPT));
-    messages.push(ChatMessage::text("system", memory::CAPABILITY));
+    if !shared_desktop { messages.push(ChatMessage::text("system", memory::CAPABILITY)); }
     if let Some(mem) = memories_block.filter(|s| !s.trim().is_empty()) {
         messages.push(ChatMessage::text("system", mem));
     }
@@ -1184,7 +1219,7 @@ async fn existing_chats_use_current_account_instructions_alongside_bot_instructi
             .await
             .unwrap();
         for (id, instructions) in &bots {
-            let history = load_chat_history(&pool, id, id, None, None, None, 0)
+            let history = load_chat_history(&pool, id, id, None, None, None, 0, false)
                 .await
                 .unwrap();
             let messages: Vec<_> = history
@@ -1228,7 +1263,7 @@ async fn memory_is_available_before_first_save_and_recalled_in_a_new_chat() -> a
     assert!(!is_chat_greeting(
         "Oh cool. Can you remember something for me?"
     ));
-    let first = load_chat_history(&pool, &session(1), &bot, None, None, None, 0)
+    let first = load_chat_history(&pool, &session(1), &bot, None, None, None, 0, false)
         .await
         .unwrap();
     assert!(
@@ -1278,7 +1313,7 @@ async fn memory_is_available_before_first_save_and_recalled_in_a_new_chat() -> a
     let recall = memory::load_context_for_turn(&pool, &owner, &session(2), &bot, "Jak se jmenuji?")
         .await?
         .0;
-    let second = load_chat_history(&pool, &session(2), &bot, None, recall.as_deref(), None, 0)
+    let second = load_chat_history(&pool, &session(2), &bot, None, recall.as_deref(), None, 0, false)
         .await
         .unwrap();
     assert!(second.iter().any(|m| matches!(&m.content,

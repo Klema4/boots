@@ -139,7 +139,7 @@ impl BootsApp {
         let Some(bot) = self.selected_bot() else {
             return;
         };
-        if self.streaming || (provider.is_some() && (bot.shared || !bot.owned)) {
+        if self.streaming {
             return;
         }
         let id = bot.id.clone();
@@ -172,7 +172,7 @@ impl BootsApp {
     pub(crate) fn render_providers(&self, accent: Hsla, cx: &Context<Self>) -> impl IntoElement {
         let selection = self.desktop_selection();
         let bot = self.selected_bot();
-        let private = bot.is_some_and(|b| b.owned && !b.shared);
+        let has_bot = bot.is_some();
         let title = match bot {
             Some(bot) => format!("Chat provider for {}", bot.label()),
             None => "Chat provider".into(),
@@ -184,9 +184,9 @@ impl BootsApp {
                 self.effective_chat_model()
             )
         } else {
-            match (private, active) {
-                (false, Some(_)) => "Choose Boots server to continue chatting with this shared bot.".into(),
-                (false, None) => "Choose a private bot to use your own subscription. Shared bots use the server.".into(),
+            match (has_bot, active) {
+                (false, _) => "Select a bot to choose a model.".into(),
+                (true, _) if bot.is_some_and(|b| b.shared) => "Your choice only applies to your messages. Your provider receives shared chat history. Everyone in this chat can see the replies.".into(),
                 (true, None) => "Use your subscription on this device. Your provider receives chat context and tool results. Boots saves chats on your server.".into(),
                 (true, Some(p)) => format!(
                     "{} receives chat context and tool results. Your server stores chats and runs scheduled tasks.{}",
@@ -199,8 +199,8 @@ impl BootsApp {
         let mut rows = panel();
         for provider in std::iter::once(None).chain(Provider::ALL.map(Some)) {
             let selected = active == provider && self.router_selection().is_none();
-            rows = rows.child(self.provider_row(provider, selected, private, accent, cx));
-            if let Some(selection) = selection.filter(|_| selected && private) {
+            rows = rows.child(self.provider_row(provider, selected, has_bot, accent, cx));
+            if let Some(selection) = selection.filter(|_| selected && has_bot) {
                 rows = rows.child(self.provider_model(selection, accent, cx));
             }
         }
@@ -257,7 +257,7 @@ impl BootsApp {
         &self,
         provider: Option<Provider>,
         selected: bool,
-        private: bool,
+        has_bot: bool,
         accent: Hsla,
         cx: &Context<Self>,
     ) -> impl IntoElement {
@@ -285,7 +285,7 @@ impl BootsApp {
             Some(Status::Checking) => "Checking…".into(),
         };
         let ready = matches!(status, None | Some(Status::Ready(_)));
-        let selectable = ready && !selected && !self.streaming && (provider.is_none() || private);
+        let selectable = ready && !selected && !self.streaming && (provider.is_none() || has_bot);
 
         div()
             .id(format!("choose-{name}"))

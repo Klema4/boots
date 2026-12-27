@@ -621,6 +621,7 @@ impl BootsApp {
         self.close_connector_form(cx);
         self.connector_confirm_delete_id = None;
         self.overlay = Overlay::Connectors;
+        self.connector_scroll = Default::default();
         self.connected_tab = false;
         self.expanded_connector_id = None;
         self.connector_category = ConnectorCategory::All;
@@ -1374,6 +1375,48 @@ impl BootsApp {
         cx.notify();
     }
 
+    pub(crate) fn drag_connector_scroll(&mut self, y: f32, cx: &mut Context<Self>) {
+        let Some(drag) = &mut self.connector_drag else {
+            return;
+        };
+        match drag {
+            ScrollDrag::Thumb { index, grab } => {
+                let handle = &self.connector_scroll[*index];
+                if let Some((_, _, travel)) = thumb(handle) {
+                    let ratio =
+                        ((y - handle.bounds().top().as_f32() - *grab) / travel).clamp(0., 1.);
+                    handle.set_offset(gpui::point(px(0.), -handle.max_offset().y * ratio));
+                }
+            }
+            ScrollDrag::Cards {
+                start,
+                initial,
+                moved,
+            } => {
+                let dy = y - *start;
+                if !*moved && dy.abs() < 5. {
+                    return;
+                }
+                *moved = true;
+                let handle = &self.connector_scroll[usize::from(self.connected_tab)];
+                let offset = px(*initial + dy).clamp(-handle.max_offset().y, px(0.));
+                handle.set_offset(gpui::point(px(0.), offset));
+            }
+        }
+        cx.notify();
+    }
+
+    fn grab_cards(&mut self, ev: &gpui::MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
+        let handle = &self.connector_scroll[usize::from(self.connected_tab)];
+        if handle.max_offset().y > px(0.) {
+            self.connector_drag = Some(ScrollDrag::Cards {
+                start: ev.position.y.as_f32(),
+                initial: handle.offset().y.as_f32(),
+                moved: false,
+            });
+        }
+    }
+
     pub(crate) fn render_connectors_modal(
         &mut self,
         frame: crate::motion::Frame,
@@ -1385,6 +1428,8 @@ impl BootsApp {
         let editing = self.connector_form_provider.is_some();
         let focus = self.settings_focus.clone();
         let body = self.render_connectors(accent, cx);
+        let index = if editing { 2 } else { usize::from(managing) };
+        let scroll = self.connector_scroll[index].clone();
 
         let backdrop = div()
             .id("connectors-backdrop")
@@ -1396,6 +1441,13 @@ impl BootsApp {
             .items_center()
             .justify_center()
             .p(px(16.))
+            .capture_any_mouse_up(cx.listener(|app, ev: &gpui::MouseUpEvent, _, cx| {
+                if ev.button == gpui::MouseButton::Left
+                    && matches!(app.connector_drag.take(), Some(ScrollDrag::Cards { moved: true, .. }))
+                {
+                    cx.stop_propagation();
+                }
+            }))
             .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1467,21 +1519,39 @@ impl BootsApp {
                         )
                     })
                     .child(page.content(
-                        div()
-                            .id(if editing {
-                                "connector-form-scroll"
-                            } else if managing {
-                                "connected-scroll"
-                            } else {
-                                "catalog-scroll"
-                            })
-                            .flex_1()
-                            .min_h(px(0.))
-                            .overflow_y_scroll()
-                            .px(px(22.))
-                            .pb(px(22.))
-                            .child(body)),
-                    ),
+                        div().relative().flex_1().min_h(px(0.))
+                            .child(div()
+                                .id(["catalog-scroll", "connected-scroll", "connector-form-scroll"][index])
+                                .size_full()
+                                .track_scroll(&scroll)
+                                .overflow_y_scroll()
+                                .px(px(22.))
+                                .pb(px(22.))
+                                .child(body))
+                            .child(div()
+                                .id("connector-scrollbar")
+                                .absolute().right(px(2.)).top_0().bottom_0().w(px(16.))
+                                .cursor_pointer()
+                                .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |app, ev: &gpui::MouseDownEvent, _, cx| {
+                                    let handle = &app.connector_scroll[index];
+                                    if let Some((top, height, _)) = thumb(handle) {
+                                        let y = ev.position.y.as_f32();
+                                        let grab = y - handle.bounds().top().as_f32() - top;
+                                        let offset = if (0.0..=height).contains(&grab) { grab } else { height / 2. };
+                                        app.connector_drag = Some(ScrollDrag::Thumb { index, grab: offset });
+                                        app.drag_connector_scroll(y, cx);
+                                        cx.stop_propagation();
+                                    }
+                                }))
+                                .child(gpui::canvas(|_, _, _| (), move |bounds, _, window, _| {
+                                    if let Some((top, height, _)) = thumb(&scroll) {
+                                        let rect = gpui::Bounds::new(
+                                            gpui::point(bounds.left() + px(5.), bounds.top() + px(top)),
+                                            gpui::size(px(6.), px(height)),
+                                        );
+                                        window.paint_quad(gpui::fill(rect, theme::text_muted()).corner_radii(px(3.)));
+                                    }
+                                }).size_full())))),
             ));
         frame.surface(backdrop)
     }
@@ -1573,6 +1643,7 @@ impl BootsApp {
                     div()
                         .grid()
                         .grid_cols(2)
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(Self::grab_cards))
                         .items_start()
                         .gap(px(12.))
                         .children(
@@ -1705,6 +1776,7 @@ impl BootsApp {
                             div()
                                 .grid()
                                 .grid_cols(2)
+                                .on_mouse_down(gpui::MouseButton::Left, cx.listener(Self::grab_cards))
                                 .gap(px(12.))
                                 .children(
                                     entries
@@ -1721,7 +1793,8 @@ impl BootsApp {
             })
             .when(total_shown > 0 && category != ConnectorCategory::All, |el| {
                 el.when(!filtered_catalog.is_empty(), |el| {
-                    el.child(div().grid().grid_cols(2).gap(px(12.)).children(
+                    el.child(div().grid().grid_cols(2)
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(Self::grab_cards)).gap(px(12.)).children(
                         filtered_catalog
                             .into_iter()
                             .map(|entry| self.render_catalog_card(entry, accent, cx)),
@@ -1729,7 +1802,8 @@ impl BootsApp {
                 })
                 .when(!filtered_presets.is_empty(), |el| {
                     el.child(settings_group_title("Remote MCP Server Directory"))
-                        .child(div().grid().grid_cols(2).gap(px(12.)).children(
+                        .child(div().grid().grid_cols(2)
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(Self::grab_cards)).gap(px(12.)).children(
                             filtered_presets
                                 .into_iter()
                                 .map(|preset| self.render_preset_card(preset, accent, cx)),
@@ -2918,4 +2992,45 @@ fn provider_logos_render_in_gpui() {
             .to_image_data(renderer.clone())
             .unwrap_or_else(|e| panic!("failed to render logo for {id}: {e}"));
     }
+}
+
+pub(crate) enum ScrollDrag {
+    Thumb {
+        index: usize,
+        grab: f32,
+    },
+    Cards {
+        start: f32,
+        initial: f32,
+        moved: bool,
+    },
+}
+
+// Use the same geometry for painting, track clicks and dragging.
+fn thumb(handle: &gpui::ScrollHandle) -> Option<(f32, f32, f32)> {
+    let viewport = handle.bounds().size.height.as_f32();
+    thumb_geometry(
+        viewport,
+        handle.max_offset().y.as_f32(),
+        -handle.offset().y.as_f32(),
+    )
+}
+
+fn thumb_geometry(viewport: f32, max: f32, offset: f32) -> Option<(f32, f32, f32)> {
+    if max <= 0. || viewport <= 28. {
+        return None;
+    }
+    let height = (viewport * viewport / (viewport + max)).max(28.);
+    let travel = viewport - height;
+    Some(((offset / max).clamp(0., 1.) * travel, height, travel))
+}
+
+#[test]
+fn connector_scrollbar_tracks_the_entire_catalog() {
+    assert_eq!(thumb_geometry(500., 0., 0.), None);
+    assert_eq!(thumb_geometry(500., 1500., 750.), Some((187.5, 125., 375.)));
+    assert_eq!(
+        thumb_geometry(500., 30000., 30000.),
+        Some((472., 28., 472.))
+    );
 }

@@ -173,7 +173,7 @@ async fn serve(
                 _ = receive(ws) => return Ok(()),
                 request = turn.requests.recv() => match request { Some(r) => r, None => break },
             };
-            super::desktop::ensure_private(pool, turn.session, owner).await?;
+            super::desktop::ensure_access(pool, turn.session, owner, request.shared).await?;
             let mut images = turn.images.clone();
             if let Some(data_base64) = request.screen {
                 images.push(MessageImage {
@@ -199,7 +199,7 @@ async fn serve(
                 _ = request.answer.closed() => return Ok(()),
                 reply = timeout(Duration::from_secs(200), receive(ws)) => reply??,
             };
-            super::desktop::ensure_private(pool, turn.session, owner).await?;
+            super::desktop::ensure_access(pool, turn.session, owner, request.shared).await?;
             if reply.is_empty() {
                 break;
             }

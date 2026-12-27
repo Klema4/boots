@@ -8,10 +8,14 @@ use anyhow::ensure;
 use serde::Deserialize;
 use tokio::sync::{mpsc, oneshot};
 
-pub struct Desktop(mpsc::Sender<Generation>);
+pub struct Desktop {
+    requests: mpsc::Sender<Generation>,
+    pub shared: bool,
+}
 
 pub struct Generation {
     pub prompt: String,
+    pub shared: bool,
     pub screen: Option<String>,
     pub answer: oneshot::Sender<String>,
 }
@@ -24,7 +28,7 @@ pub enum Reply {
 impl Desktop {
     pub fn channel() -> (Self, mpsc::Receiver<Generation>) {
         let (tx, rx) = mpsc::channel(1);
-        (Self(tx), rx)
+        (Self { requests: tx, shared: false }, rx)
     }
 
     pub async fn generate(
@@ -37,8 +41,8 @@ impl Desktop {
         let marker = format!("{:016x}", rand::random::<u64>());
         let prompt = prompt(messages, tools, &marker)?;
         let (answer, rx) = oneshot::channel();
-        self.0
-            .send(Generation { prompt, screen, answer })
+        self.requests
+            .send(Generation { prompt, screen, answer, shared: self.shared })
             .await
             .map_err(|_| anyhow::anyhow!("Desktop left the chat"))?;
         parse_reply(rx.await?, tools, &marker)

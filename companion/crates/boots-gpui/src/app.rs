@@ -346,6 +346,8 @@ pub struct BootsApp {
     pub(crate) connector_override_google_oauth: bool,
     pub(crate) connector_fetch: Option<gpui::Task<()>>,
     pub(crate) connector_error: Option<String>,
+    pub(crate) connector_scroll: [gpui::ScrollHandle; 3],
+    pub(crate) connector_drag: Option<crate::connectors_ui::ScrollDrag>,
     pub(crate) connected_tab: bool,
     pub(crate) expanded_connector_id: Option<String>,
     pub(crate) connector_category: ConnectorCategory,
@@ -524,6 +526,8 @@ impl BootsApp {
             connector_override_google_oauth: false,
             connector_fetch: None,
             connector_error: None,
+            connector_scroll: Default::default(),
+            connector_drag: None,
             connected_tab: false,
             expanded_connector_id: None,
             connector_category: ConnectorCategory::All,
@@ -800,6 +804,14 @@ impl BootsApp {
         cx.notify();
     }
 
+    fn refresh_chat(&mut self) {
+        if let (Some(tx), Some(bot_id), Some(session_id)) = (
+            &mut self.routines.chat_refresh, self.selected_bot_id.clone(), self.session_id.clone(),
+        ) {
+            let _ = tx.try_send(boots_client::LiveEvent::Chat { bot_id, session_id, deleted: false });
+        }
+    }
+
     fn toggle_message_reaction(&mut self, idx: usize, emoji: &'static str, cx: &mut Context<Self>) {
         self.react_menu_idx = None;
         let Some(session_id) = self.session_id.clone() else {
@@ -813,6 +825,7 @@ impl BootsApp {
             cx.notify();
             return;
         };
+        let assistant = line.role == Role::Assistant;
         // Optimistic toggle
         if let Some(pos) = line.reactions.iter().position(|r| r == emoji) {
             line.reactions.remove(pos);
@@ -824,24 +837,61 @@ impl BootsApp {
         let Ok(client) = self.client() else {
             return;
         };
-        let emoji_str = emoji.to_string();
+        let request = self.session_request_seq;
+        let continuation = self.continuation_token.clone();
+        let selection = self.desktop_selection().cloned();
+        let route = self.router_selection().cloned();
+        let saved = client.clone();
+        let sid = session_id.clone();
         cx.spawn(async move |this, cx| {
-            match runtime::block_on(client.toggle_reaction(&session_id, seq, &emoji_str)) {
-                Ok(resp) => {
-                    let _ = this.update(cx, |app, cx| {
-                        if let Some(target) =
-                            app.messages.iter_mut().find(|m| m.seq == Some(resp.seq))
-                        {
-                            target.reactions = resp.reactions;
-                            cx.notify();
-                        }
-                    });
+            let result = runtime::run(async move { saved.toggle_reaction(&sid, seq, emoji).await }).await;
+            let turn = this.update(cx, |app, cx| {
+                if app.session_request_seq != request || app.session_id.as_ref() != Some(&session_id) {
+                    return None;
                 }
-                Err(e) => {
-                    let _ = this.update(cx, |app, cx| {
-                        app.show_error(format!("Reaction failed: {e}"), cx);
-                    });
+                let resp = match result {
+                    Ok(resp) => resp,
+                    Err(error) => {
+                        app.refresh_chat();
+                        app.show_error(format!("Reaction failed: {error}"), cx);
+                        return None;
+                    }
+                };
+                let target = app.messages.iter_mut().find(|m| m.seq == Some(resp.seq))?;
+                target.reactions = resp.reactions;
+                cx.notify();
+                if !assistant || !resp.added || app.streaming || app.continuation_token != continuation {
+                    return None;
                 }
+                let token = continuation?;
+                let desktop = selection.is_some();
+                let (events, worker) = runtime::reply_events(
+                    client, session_id, token, String::new(), vec![], selection, route,
+                    Some((seq, emoji.to_owned())),
+                );
+                app.streaming = true;
+                app.desktop_turn = desktop.then_some(worker);
+                Some(events)
+            });
+            let Ok(Some(mut events)) = turn else { return };
+            // A reaction can be ignored. Never insert an empty assistant bubble
+            // or disturb an unsent draft while waiting for the decision.
+            use futures::StreamExt;
+            while let Some(event) = events.next().await {
+                let token = match event {
+                    Ok(StreamItem::TurnCompleted { continuation_token }) => Some(continuation_token),
+                    Err(_) => None,
+                    _ => continue,
+                };
+                let _ = this.update(cx, |app, cx| {
+                    if app.session_request_seq == request && app.streaming {
+                        app.finish_reply();
+                        if token.is_some() { app.continuation_token = token; }
+                        app.refresh_chat();
+                        cx.notify();
+                    }
+                });
+                break;
             }
         })
         .detach();
@@ -976,6 +1026,13 @@ impl BootsApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.connector_drag.is_some() {
+            if self.overlay == Overlay::Connectors && event.pressed_button == Some(MouseButton::Left) {
+                self.drag_connector_scroll(event.position.y.as_f32(), cx);
+                return;
+            }
+            self.connector_drag = None;
+        }
         let Some(drag) = self.resize_drag else {
             return;
         };
@@ -994,6 +1051,7 @@ impl BootsApp {
     }
 
     fn on_root_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        self.connector_drag = None;
         if self.resize_drag.take().is_some() {
             self.prefs.save();
             cx.notify();
@@ -2528,10 +2586,6 @@ impl BootsApp {
         let request = self.session_request_seq;
         let selection = self.desktop_selection().cloned();
         if let Some(selection) = &selection {
-            if !self.selected_bot().is_some_and(|bot| bot.owned && !bot.shared) {
-                self.show_error("Shared bot · Choose Boots server in Settings → Models", cx);
-                return;
-            }
             if selection.provider == crate::providers::Provider::Antigravity
                 && self.attachments.iter().any(|a| matches!(a.kind, AttachmentKind::Image { .. }))
             {
@@ -2546,7 +2600,7 @@ impl BootsApp {
             Some(boots_client::providers::ChatRoute::Personal { .. })
         ) && !self.selected_bot().is_some_and(|b| b.owned && !b.shared)
         {
-            self.show_error("Choose a server model for this shared bot", cx);
+            self.show_error("Choose a desktop subscription or server model for this shared bot", cx);
             return;
         }
         let routed = route.is_some();
@@ -2643,6 +2697,7 @@ impl BootsApp {
             outgoing_images,
             selection,
             route,
+            None,
         );
         self.desktop_turn = desktop.then_some(worker);
         cx.spawn(async move |this, cx| {
@@ -2659,6 +2714,7 @@ impl BootsApp {
                             Ok(StreamItem::TurnCompleted { continuation_token }) => {
                                 app.continuation_token = Some(continuation_token);
                                 app.finish_reply();
+                                app.refresh_chat();
                                 if let Some(id) = app.selected_bot_id.clone() {
                                     if let Some(line) = app.messages.last()
                                         && line.role == Role::Assistant && !line.text.trim().is_empty()
@@ -2972,6 +3028,18 @@ impl Drop for BootsApp {
     }
 }
 
+fn windows_caption(window: &Window) -> bool {
+    cfg!(target_os = "windows") && !window.is_fullscreen()
+}
+
+fn content_size(window: &Window) -> gpui::Size<gpui::Pixels> {
+    let mut size = window.viewport_size();
+    if windows_caption(window) {
+        size.height -= px(crate::widgets::CAPTION_HEIGHT);
+    }
+    size
+}
+
 impl Render for BootsApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let screen = match self.screen {
@@ -2985,7 +3053,15 @@ impl Render for BootsApp {
             Screen::Main if self.desktop.is_some() => self.render_desktop(window, cx).into_any_element(),
             Screen::Main => self.render_main(window, cx).into_any_element(),
         };
-        page.content(div().size_full().child(content))
+        let page = page.content(div().size_full().child(content));
+        if windows_caption(window) {
+            div().size_full().flex().flex_col().bg(theme::app_bg())
+                .child(crate::widgets::windows_caption(window.is_maximized()))
+                .child(div().relative().flex_1().min_h(px(0.)).overflow_hidden().child(page))
+                .into_any_element()
+        } else {
+            page
+        }
     }
 }
 
@@ -3176,7 +3252,7 @@ impl BootsApp {
         let chat_page = Page::switch("conversation", self.session_request_seq as usize, window, cx);
         let search_open = self.search_open;
         let query = search_field.read(cx).text().trim().to_lowercase();
-        let viewport = window.viewport_size();
+        let viewport = content_size(window);
         let sidebar_pref = if self.bot_profile_open {
             self.prefs.sidebar_width.min(viewport.width.as_f32() - 460.)
         } else {
@@ -3307,7 +3383,9 @@ impl BootsApp {
                                     }
                                     cx.notify();
                                 }),
-                            ).on_drag(
+                            ).when(self.selected_bot_id.as_ref() == Some(&bot.id), |tile| {
+                                tile.bg(theme::selected_bg())
+                            }).on_drag(
                                 groups::Moving::Bot(bot.id.clone()),
                                 self.start_drag(bot.label(), Some((shape, color)), cx),
                             )
@@ -4418,8 +4496,8 @@ pub fn init(cx: &mut App) {
             window_min_size: Some(MIN_WINDOW_SIZE),
             titlebar: Some(TitlebarOptions {
                 title: Some("Boots".into()),
-                // Elsewhere the system draws the title bar, because it holds the window buttons.
-                appears_transparent: cfg!(target_os = "macos"),
+                // GPUI maps our Windows caption hitboxes to native system actions.
+                appears_transparent: cfg!(any(target_os = "macos", target_os = "windows")),
                 traffic_light_position: Some(point(px(14.), px(20.))),
             }),
             ..Default::default()

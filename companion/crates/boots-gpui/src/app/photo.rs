@@ -86,7 +86,8 @@ impl BootsApp {
 
     pub(super) fn render_photo(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let photo = self.photo.as_ref()?;
-        let viewport = window.viewport_size();
+        let viewport = super::content_size(window);
+        let caption = (window.viewport_size().height - viewport.height).as_f32();
         let space = (viewport.width.as_f32(), viewport.height.as_f32());
         // It is already decoded for the chat, so its size is known at once.
         let natural = photo.image.clone().get_render_image(window, cx).map(|data| data.size(0));
@@ -94,9 +95,9 @@ impl BootsApp {
         let view = photo.view;
         let (w, h) = (size.0 * view.zoom, size.1 * view.zoom);
         let (left, top) = ((space.0 - w) / 2. + view.x, (space.1 - h) / 2. + view.y);
-        let from_center = move |p: gpui::Point<gpui::Pixels>| (p.x.as_f32() - space.0 / 2., p.y.as_f32() - space.1 / 2.);
+        let from_center = move |p: gpui::Point<gpui::Pixels>| (p.x.as_f32() - space.0 / 2., p.y.as_f32() - caption - space.1 / 2.);
         let inside = move |p: gpui::Point<gpui::Pixels>| {
-            (left..=left + w).contains(&p.x.as_f32()) && (top..=top + h).contains(&p.y.as_f32())
+            (left..=left + w).contains(&p.x.as_f32()) && (top..=top + h).contains(&(p.y.as_f32() - caption))
         };
         let dragging = photo.drag.is_some();
 

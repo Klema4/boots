@@ -237,7 +237,8 @@ impl BootsApp {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let view = self.desktop.as_ref().unwrap();
-        let size = window.viewport_size();
+        let size = super::content_size(window);
+        let caption = window.viewport_size().height - size.height;
         let surface = Surface::fit(size.width.into(), size.height.into());
         let mut screen = div()
             .absolute()
@@ -260,6 +261,7 @@ impl BootsApp {
             screen = screen.child("Starting desktop…");
         }
         if view.control {
+            let surface = Surface { y: surface.y + caption.as_f32(), ..surface };
             for (mouse, button) in [
                 (MouseButton::Left, 1),
                 (MouseButton::Middle, 2),

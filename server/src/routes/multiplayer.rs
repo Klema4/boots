@@ -243,7 +243,7 @@ async fn shared_chats_follow_membership_and_keep_account_data_private() -> anyho
         rows["messages"][0]["author"]
             .as_str()
             .unwrap()
-            .starts_with("🐝 Ada")
+            == "🐝 Ada"
     );
     assert_eq!(rows["messages"][1]["author_id"], owner.to_string());
     assert_eq!(rows["messages"][2]["role"], "assistant");

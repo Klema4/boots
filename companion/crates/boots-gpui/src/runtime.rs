@@ -30,6 +30,7 @@ pub fn reply_events(
     images: Vec<boots_client::MessageImage>,
     selection: Option<crate::providers::Selection>,
     route: Option<boots_client::providers::ChatRoute>,
+    reaction_to: Option<(i64, String)>,
 ) -> (
     futures::channel::mpsc::Receiver<anyhow::Result<boots_client::StreamItem>>,
     tokio::task::AbortHandle,
@@ -61,6 +62,7 @@ pub fn reply_events(
                     &text,
                     images,
                     selection.provider != crate::providers::Provider::Antigravity,
+                    reaction_to,
                     move |prompt, screen| {
                         let selection = selection.clone();
                         let mut images = local_images.clone();
@@ -73,7 +75,7 @@ pub fn reply_events(
                 .await
         } else {
             client
-                .post_routed_message(&session_id, &continuation, &text, images, route)
+                .post_routed_turn(&session_id, &continuation, &text, images, route, reaction_to)
                 .await
         };
         let mut stream = match result {
@@ -150,6 +152,7 @@ mod tests {
             "start".into(),
             "Hi".into(),
             vec![],
+            None,
             None,
             None,
         );

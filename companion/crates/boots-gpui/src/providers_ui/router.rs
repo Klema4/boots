@@ -206,7 +206,7 @@ impl BootsApp {
         }
         div().flex().flex_col().when(any, |el| el
             .child(settings_group_title("Use on my phone"))
-            .child(rows.child(note("Keep Boots open on this computer. Your paired devices can use these accounts for private chats. Enable only on a server you trust."))))
+            .child(rows.child(note("Keep Boots open on this computer. Your paired devices can use these accounts for your messages. Enable only on a server you trust."))))
     }
 
     pub(super) fn load_key_catalog(&mut self, id: &str, cx: &mut Context<Self>) {

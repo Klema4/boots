@@ -69,6 +69,35 @@ pub struct LineInput {
     on_paste_image: Option<Box<dyn Fn(gpui::Image, &mut Window, &mut App) + 'static>>,
 }
 
+// A hit on the right half of the last glyph lands at the next caret.
+pub(crate) fn word_at(text: &str, at: usize) -> Range<usize> {
+    let mut previous = 0..0;
+    for (start, part) in text.split_word_bound_indices() {
+        let end = start + part.len();
+        if at < end {
+            if start == at && !previous.is_empty() && !part.chars().any(char::is_alphanumeric)
+                && text[previous.clone()].chars().any(char::is_alphanumeric)
+            {
+                return previous;
+            }
+            return start..end;
+        }
+        previous = start..end;
+    }
+    previous
+}
+
+#[test]
+fn double_click_selects_unicode_words_at_either_edge() {
+    for at in [5, 6, 11] {
+        assert_eq!(&"Ahoj světe!"[word_at("Ahoj světe!", at)], "světe");
+    }
+    assert_eq!(word_at("", 0), 0..0);
+    assert_eq!(word_at("one two", 7), 4..7);
+    assert_eq!(word_at("one two", 3), 0..3);
+    assert_eq!(word_at("👩‍💻", 0), 0.."👩‍💻".len());
+}
+
 impl LineInput {
     pub fn new(
         initial: impl Into<SharedString>,
@@ -429,10 +458,21 @@ impl LineInput {
         self.is_selecting = true;
         window.focus(&self.focus_handle, cx);
         window.request_virtual_keyboard();
+        let at = self.index_for_mouse_position(event.position);
         if event.modifiers.shift {
-            self.select_to(self.index_for_mouse_position(event.position), window, cx);
+            self.select_to(at, window, cx);
+        } else if event.click_count >= 2 {
+            self.is_selecting = false;
+            self.selected_range = if self.masked || event.click_count > 2 {
+                0..self.content.len()
+            } else {
+                word_at(&self.content, at)
+            };
+            self.selection_reversed = false;
+            window.notify_text_selection_changed(&self.focus_handle);
+            cx.notify();
         } else {
-            self.move_to(self.index_for_mouse_position(event.position), window, cx);
+            self.move_to(at, window, cx);
         }
     }
 

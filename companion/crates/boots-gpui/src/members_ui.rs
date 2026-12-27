@@ -605,15 +605,7 @@ impl BootsApp {
         };
         let member = m.id.clone();
         let id = bot.id.clone();
-        let summary = if m.me {
-            "You".into()
-        } else {
-            let short = member
-                .get(member.len().saturating_sub(6)..)
-                .unwrap_or(&member)
-                .to_uppercase();
-            format!("{} · {short}", if m.admin { "Admin" } else { "Member" })
-        };
+        let summary = if m.me { "You" } else if m.admin { "Admin" } else { "Member" };
         div()
             .flex()
             .items_center()

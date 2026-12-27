@@ -139,6 +139,8 @@ struct ToggleReactionBody<'a> {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ToggleReactionResponse {
+    #[serde(default)]
+    pub added: bool,
     pub seq: i64,
     pub reactions: Vec<String>,
 }
@@ -186,6 +188,8 @@ pub struct CreateSessionResponse {
 
 #[derive(Debug, Serialize)]
 struct PostMessageBody<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reaction_to: Option<(i64, String)>,
     #[serde(skip_serializing_if = "Option::is_none")]
     route: Option<providers::ChatRoute>,
     computer_images: bool,
@@ -735,6 +739,18 @@ impl BootsClient {
         images: Vec<MessageImage>,
         route: Option<providers::ChatRoute>,
     ) -> anyhow::Result<MessageStream> {
+        self.post_routed_turn(session_id, continuation_token, message, images, route, None).await
+    }
+
+    pub async fn post_routed_turn(
+        &self,
+        session_id: &str,
+        continuation_token: &str,
+        message: &str,
+        images: Vec<MessageImage>,
+        route: Option<providers::ChatRoute>,
+        reaction_to: Option<(i64, String)>,
+    ) -> anyhow::Result<MessageStream> {
         let path = if route.is_some() {
             "routed"
         } else {
@@ -746,6 +762,7 @@ impl BootsClient {
             .post(&url)
             .bearer_auth(self.bearer()?)
             .json(&PostMessageBody {
+                reaction_to,
                 route,
                 computer_images: false,
                 timezone: iana_time_zone::get_timezone().ok(),
@@ -1172,21 +1189,7 @@ pub struct Member {
 }
 impl Member {
     pub fn label(&self) -> String {
-        let suffix = self
-            .id
-            .chars()
-            .rev()
-            .take(6)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<String>();
-        format!(
-            "{} {} · {}",
-            self.avatar,
-            self.name,
-            suffix.to_ascii_uppercase()
-        )
+        format!("{} {}", self.avatar, self.name)
     }
 }
 impl Bot {

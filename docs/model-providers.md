@@ -1,6 +1,6 @@
 # Model providers for private chats
 
-Choose a provider for each private bot on each device. A personal connection works without a server OpenRouter key. Shared bots, Discord, scheduled model calls and server task models still use the [server configuration](features.md#openrouter-keys-and-server-models).
+Choose a provider for each private bot on each device. A personal connection works without a server OpenRouter key. Shared chats can use your [desktop subscription](features.md#answers-from-your-subscription). Discord, scheduled model calls and server task models use the [server configuration](features.md#openrouter-keys-and-server-models).
 
 ## Connect on desktop or mobile
 

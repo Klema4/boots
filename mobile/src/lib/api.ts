@@ -141,13 +141,13 @@ export class Api {
       `sessions/${session}/messages?limit=${limit}${before === undefined ? '' : `&before=${before}`}`,
     );
   react = (session: string, seq: number, emoji: string) =>
-    this.call<{ reactions: string[] }>('POST', `sessions/${session}/messages/${seq}/react`, { emoji });
+    this.call<{ reactions: string[]; added?: boolean }>('POST', `sessions/${session}/messages/${seq}/react`, { emoji });
   stop = (session: string) => this.call<null>('POST', `sessions/${session}/stop`);
 
   /** Yields batches of events as they arrive. */
   async *reply(
     session: string,
-    body: { continuation_token: string; message: string; images: Picture[]; route?: ChatRoute },
+    body: { continuation_token: string; message: string; images: Picture[]; route?: ChatRoute; reaction_to?: [number, string] },
     signal: AbortSignal,
   ): AsyncGenerator<StreamEvent[]> {
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;

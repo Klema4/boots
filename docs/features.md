@@ -62,15 +62,19 @@ You can contact one other private bot you own per turn. Try “Have a three-roun
 
 **For private chats.** In **Settings → Models → Personal model providers**, [choose a provider](model-providers.md), name the connection, enter the key and click **Save key**. For Kilo Free, use **Connect**. In the chat, click the logo beside Send or tap **+ → Models** on a phone. Choose the connection by name and select a model. Each device remembers the choice per bot. Personal keys have their own catalog and work even without a server key. A failed request never switches to server credits. Personal turns skip automatic memory extraction and summarization.
 
-The server encrypts personal keys in its database and decrypts them to call the selected provider. Only your account can list and use your keys through Boots. Use a server you trust and set a spending limit on each key. Shared bots, Discord and scheduled jobs use server credits.
+The server encrypts personal keys in its database and decrypts them to call the selected provider. Only your account can list and use your keys through Boots. Use a server you trust and set a spending limit on each key. Discord and scheduled jobs use server credits.
+
+## Chat reactions
+
+Bots can add an emoji to your message as part of a reply. Adding a reaction to a bot reply while the chat is idle lets your selected model respond or stay silent. This can use a model request. Removing a reaction makes no request to the model. Reaction replies have no tools.
 
 ## Answers from your subscription
 
-To use a signed-in provider from a phone, enable it under **Settings → Models → Use on my phone** on the computer. Pair the phone with the same Boots account, open a private chat and tap **+ → Models**. Choose a provider under **On your computer**. Boots uses the model selected for that bot on the computer when the provider matches. Otherwise it uses the provider default.
+To use a signed-in provider from a phone, enable it under **Settings → Models → Use on my phone** on the computer. Pair the phone with the same Boots account, open the chat and tap **+ → Models**. Choose a provider under **On your computer**. Boots uses the model selected for that bot on the computer when the provider matches. Otherwise it uses the provider default.
 
 Keep the computer awake with Boots running. The computer connects out to the server over `/v1/models/desktop/{provider}`. The server relays prompts and answers. CLI credentials stay on the computer. Enable this only on a trusted server, since the connection lets it submit prompts. An offline or busy computer cannot accept a new request. Reconnect or select another model and send again.
 
-Select a private bot and click the logo beside Send. Choose a model under a signed-in provider. The checkmark shows the current choice. Use the effort dropdown beside a model to select a supported level. Boots starts at Medium when available and remembers the chosen model and level per bot. Click a provider heading to collapse its models. The list comes from the installed CLIs or local model servers. Copilot offers Auto and accepts a specific model ID in settings. **Retry** refreshes a failed listing without sending a chat.
+Select a bot and click the logo beside Send. Choose a model under a signed-in provider. The checkmark shows the current choice. Use the effort dropdown beside a model to select a supported level. Boots starts at Medium when available and remembers the chosen model and level per bot. Click a provider heading to collapse its models. The list comes from the installed CLIs or local model servers. Copilot offers Auto and accepts a specific model ID in settings. **Retry** refreshes a failed listing without sending a chat.
 
 For OpenCode, use **Copy login**, run the command in Terminal and click **Refresh**. Where available, use **Sign in** to start the provider's own login. If the browser does not open, go to **Provider settings** (also available in **Settings → Models**), copy the login command with **Copy command**, run it in Terminal and click **Refresh**. To specify a custom model ID, select the provider row in settings and click **Apply** after editing the model field. Clearing it restores the provider default.
 
@@ -88,7 +92,7 @@ Boots supplies the current model ID with each reply, including follow-up tool ca
 
 See [model providers](model-providers.md) for account requirements and model defaults. Use recent official CLI builds. On macOS, Boots prefers the Codex CLI bundled with ChatGPT for both model discovery and replies. Boots also looks on PATH, in `~/.local/bin`, and in common macOS install locations, including Claude Desktop's bundled Claude Code and `~/Library/Application Support/Boots/bin`. A desktop app may require a separate CLI login. Each CLI manages its own credentials, quota, billing and history. Check which account is active and whether it uses paid credits.
 
-The choice is saved per bot on this device. **Boots server** returns to the server model. Signing out of Boots clears local choices and leaves the CLI accounts signed in. Shared bots and scheduled jobs use the server. Simple reminders still work without an OpenRouter key.
+The choice is saved per bot on this device. **Boots server** returns to the server model. Signing out of Boots clears local choices and leaves the CLI accounts signed in. In a [shared chat](people.md), each person chooses independently. Scheduled jobs use the server. Simple reminders still work without an OpenRouter key.
 
 For each local turn the paired server sends chat context, instructions, relevant memories and available tool descriptions over an authenticated WebSocket at `/v1/sessions/{id}/desktop`. The app passes that context and any current attachments to the selected CLI or local model server. Boots runs requested bot tools on the server and returns their results to the selected provider. Keep the app open until the reply finishes. Tool activity appears as it happens, then the final text appears together. Stopping a reply cannot undo completed actions.
 

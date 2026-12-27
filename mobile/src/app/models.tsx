@@ -86,7 +86,7 @@ function Picker({ id, info, reload }: Connections & { id: string }) {
           selected={route?.source === 'personal' && route.key_id === key.id ? [route.model] : []}
           pick={(model) => choose({ source: 'personal', key_id: key.id, model })} />
       ))}
-      {own && (
+      {bot && (
         <>
           <Heading>On your computer</Heading>
           <Card>
@@ -291,7 +291,7 @@ function Settings({ info, reload }: Connections) {
       <Heading>Connected computers</Heading>
       <Card>
         <Row title={info.desktop.map(providerName).join(', ') || 'No computer connected'} lines={4}
-          subtitle="On your computer, enable Use on my phone in Settings → Models. In private chats, tap + and choose Models." />
+          subtitle="On your computer, enable Use on my phone in Settings → Models. In a chat, tap + and choose Models." />
       </Card>
       {admin && info.server && (
         <>

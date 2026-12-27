@@ -91,7 +91,7 @@ impl BootsApp {
             ui.search.update(cx, |f, cx| f.clear(cx));
             ui.expanded = expanded;
         }
-        if opening && self.selected_bot().is_some_and(|b| b.owned && !b.shared) {
+        if opening && self.selected_bot().is_some() {
             self.provider_settings.picker.collapsed.clear();
             self.provider_settings.picker.expanded = None;
 
@@ -425,7 +425,7 @@ impl BootsApp {
             list = list.child(crate::widgets::error_notice("Model no longer allowed. Choose a server model."));
         }
         let mut loading = false;
-        if private {
+        if self.selected_bot().is_some() {
             let picker = &self.provider_settings.picker;
             let mut providers = Provider::ALL;
             providers.sort_by_key(|p| !active.is_some_and(|s| s.provider == *p));
@@ -663,10 +663,10 @@ impl BootsApp {
         if loading {
             list = list.child(message("Loading models…"));
         } else if !available {
-            list = list.child(message(if private {
+            list = list.child(message(if self.selected_bot().is_some() {
                 "Sign in under Provider settings to see models."
             } else {
-                "Shared bots use the server model."
+                "Select a bot to choose a model."
             }));
         }
         let menu = div()

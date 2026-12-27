@@ -279,7 +279,7 @@ pub fn sidebar_top_bar(
         .items_center()
         .justify_end()
         .gap(px(4.))
-        .window_control_area(WindowControlArea::Drag)
+        .when(cfg!(target_os = "macos"), |bar| bar.window_control_area(WindowControlArea::Drag))
         .child(circle_button(
             "sidebar-search-toggle",
             icons::IconName::Search,
@@ -855,7 +855,7 @@ pub fn floating_chat_header(
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .window_control_area(WindowControlArea::Drag)
+                .when(cfg!(target_os = "macos"), |bar| bar.window_control_area(WindowControlArea::Drag))
                 .child(circle_button(
                     "header-new-chat",
                     icons::IconName::MessagePlus,
@@ -1502,7 +1502,8 @@ pub fn chat_message_row(
     let pad_y = px(if compact { 5. } else { 10. });
     let reactions_row = (!reactions.is_empty()).then(|| {
         div()
-            .pt(px(4.))
+            .mt(px(if is_user { -11. } else if compact { -10. } else { -13. }))
+            .mx(px(10.))
             .flex()
             .flex_row()
             .flex_wrap()
@@ -2437,7 +2438,7 @@ pub fn right_rail_top_bar(
         .flex_row()
         .items_center()
         .justify_between()
-        .window_control_area(WindowControlArea::Drag)
+        .when(cfg!(target_os = "macos"), |bar| bar.window_control_area(WindowControlArea::Drag))
         .child(circle_button(
             "rail-settings",
             icons::IconName::Settings,
@@ -3169,4 +3170,68 @@ pub fn stat_tile(label: &'static str, value: String, hint: Option<String>) -> im
                     .child(h),
             )
         })
+}
+
+pub const CAPTION_HEIGHT: f32 = 34.;
+
+// Keep the drag area beside the controls. GPUI handles native Windows
+// hit testing (including snap layouts) and dispatches each action once.
+pub fn windows_caption(maximized: bool) -> impl IntoElement {
+    use icons::IconName;
+    let controls = [
+        ("minimize", WindowControlArea::Min, IconName::Minus),
+        (
+            "maximize",
+            WindowControlArea::Max,
+            if maximized {
+                IconName::Copy
+            } else {
+                IconName::Square
+            },
+        ),
+        ("close", WindowControlArea::Close, IconName::X),
+    ];
+    div()
+        .flex()
+        .flex_shrink_0()
+        .h(px(CAPTION_HEIGHT))
+        .bg(theme::sidebar_bg())
+        .child(
+            div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .pl(px(14.))
+                .gap(px(8.))
+                .font_family("Instrument Sans")
+                .text_size(px(13.))
+                .text_color(theme::text_secondary())
+                .window_control_area(WindowControlArea::Drag)
+                .child(crate::avatars::Avatar::new(
+                    crate::avatars::BlobShape::named("hexagon"),
+                    theme::accent_primary(),
+                    17.,
+                    crate::avatars::AvatarMotion::Static,
+                ))
+                .child("Boots"),
+        )
+        .children(controls.into_iter().map(|(id, area, icon)| {
+            div()
+                .id(id)
+                .w(px(46.))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .window_control_area(area)
+                .hover(move |style| {
+                    style.bg(if id == "close" {
+                        rgb(0xc42b1c).into()
+                    } else {
+                        theme::hover_strong()
+                    })
+                })
+                .child(icons::icon(icon, 15., theme::text_primary()))
+        }))
 }

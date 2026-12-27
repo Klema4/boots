@@ -169,11 +169,11 @@ export default function Chat() {
           },
         ],
         REACTIONS.map((emoji) => ({
-          emoji, selected: line.reactions.includes(emoji), onPress: () => chat.react(line.seq, emoji),
+          emoji, selected: line.reactions.includes(emoji), onPress: () => chat.react(line.seq, emoji, route),
         })),
       );
     },
-    [chat.react, reply, ui],
+    [chat.react, reply, route, ui],
   );
 
   const history = () =>

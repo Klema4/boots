@@ -258,8 +258,13 @@ impl BootsApp {
                                             .child(settings_group_title("Server"))
                                             .child(rail_card(vec![
                                                 settings_row(
-                                                    "This Mac",
-                                                    Some("Boots for Mac"),
+                                                    "This device",
+                                                    Some(match std::env::consts::OS {
+                                                        "windows" => "Boots for Windows",
+                                                        "macos" => "Boots for Mac",
+                                                        "linux" => "Boots for Linux",
+                                                        _ => "Boots Desktop",
+                                                    }),
                                                     false,
                                                     div()
                                                         .px(px(9.))
@@ -1068,7 +1073,7 @@ impl BootsApp {
             .child(settings_group_title("Device"))
             .child(rail_card(vec![settings_row(
                 "Sign out",
-                Some("Disconnect this Mac from your server."),
+                Some("Disconnect this device from your server."),
                 false,
                 danger_button(
                     "acc-sign-out",
