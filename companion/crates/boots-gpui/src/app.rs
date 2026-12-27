@@ -1439,7 +1439,9 @@ impl BootsApp {
         self.live_task = None;
         self.removal = None;
         self.prefs.providers.clear();
-        self.provider_settings.picker = Default::default();
+        self.prefs.routes.clear();
+        self.prefs.phone_providers.clear();
+        self.provider_settings = crate::providers_ui::ProviderSettings::new(cx);
         self.prefs.save();
         self.close_desktop(cx);
         self.photo = None;
@@ -2165,6 +2167,8 @@ impl BootsApp {
                         app.bots.retain(|b| b.id != bot_id);
                         app.prefs.pinned_bot_ids.retain(|id| id != &bot_id);
                         app.prefs.providers.remove(&bot_id);
+                        app.prefs.routes.remove(&bot_id);
+                        app.sync_phone_providers();
                         app.groups_mut().remove(&bot_id);
                         app.prefs.save();
                         app.last_session_by_bot.remove(&bot_id);
@@ -2487,7 +2491,17 @@ impl BootsApp {
             }
         }
         let desktop = selection.is_some();
-        let mut retry_files = desktop.then(|| self.attachments.clone());
+        let route = self.router_selection().cloned();
+        if matches!(
+            route,
+            Some(boots_client::providers::ChatRoute::Personal { .. })
+        ) && !self.selected_bot().is_some_and(|b| b.owned && !b.shared)
+        {
+            self.show_toast("Choose a server model for this shared bot", cx);
+            return;
+        }
+        let routed = route.is_some();
+        let mut retry_files = (desktop || routed).then(|| self.attachments.clone());
         let mut payload = String::new();
         if let Some(quote) = self.reply_preview.take() {
             let short = theme::truncate_preview(&quote, 220);
@@ -2573,7 +2587,13 @@ impl BootsApp {
         cx.notify();
 
         let (events, worker) = runtime::reply_events(
-            client, session_id, continuation, text, outgoing_images, selection,
+            client,
+            session_id,
+            continuation,
+            text,
+            outgoing_images,
+            selection,
+            route,
         );
         self.desktop_turn = desktop.then_some(worker);
         cx.spawn(async move |this, cx| {
@@ -2604,7 +2624,8 @@ impl BootsApp {
                             }
                             Err(error) => {
                                 app.finish_reply();
-                                if desktop || app.selected_bot().is_some_and(|b| b.shared) {
+                                if desktop || routed || app.selected_bot().is_some_and(|b| b.shared)
+                                {
                                     if app.composer_field.read(cx).text().is_empty() {
                                         if app.attachments.is_empty() && let Some(files) = retry_files.take() {
                                             app.attachments = files;
@@ -2753,11 +2774,19 @@ impl BootsApp {
                 format!("{label} · {}", selection.model)
             };
         }
-        self.server_chat_model()
+        match self.router_selection() {
+            Some(boots_client::providers::ChatRoute::Server { model }) => model.clone(),
+            Some(boots_client::providers::ChatRoute::Personal { model, .. }) => {
+                format!("Personal · {model}")
+            }
+            _ => self.server_chat_model(),
+        }
     }
 
     pub(crate) fn server_chat_model(&self) -> String {
-        if let Some(m) = self.selected_bot().and_then(|b| b.chat_model.clone()) {
+        if let Some(m) = self.selected_bot().and_then(|b| b.chat_model.clone())
+            && self.provider_settings.router.allowed(&m)
+        {
             return m;
         }
         if let Some(m) = self
@@ -4326,6 +4355,7 @@ impl BootsApp {
         use boots_client::LiveEvent;
         use futures::StreamExt;
         let Ok(client) = self.client() else { return };
+        self.sync_phone_providers();
         let (events, connection) = runtime::live_events(client.clone());
         let (tx, missed) = futures::channel::mpsc::channel(1);
         self.routines.chat_refresh = Some(tx);
@@ -4333,6 +4363,19 @@ impl BootsApp {
         self.live_task = Some(cx.spawn(async move |this, cx| {
             let _connection = connection;
             while let Some(event) = events.next().await {
+                if event == LiveEvent::Providers {
+                    if this
+                        .update(cx, |app, cx| {
+                            if app.provider_settings.picker.open {
+                                app.refresh_router(false, cx);
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                    continue;
+                }
                 if event == LiveEvent::Routines {
                     if this.update(cx, |app, cx| app.refresh_routines(cx)).is_err() {
                         break;

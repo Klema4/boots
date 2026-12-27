@@ -29,6 +29,7 @@ pub fn reply_events(
     text: String,
     images: Vec<boots_client::MessageImage>,
     selection: Option<crate::providers::Selection>,
+    route: Option<boots_client::providers::ChatRoute>,
 ) -> (
     futures::channel::mpsc::Receiver<anyhow::Result<boots_client::StreamItem>>,
     tokio::task::AbortHandle,
@@ -72,7 +73,7 @@ pub fn reply_events(
                 .await
         } else {
             client
-                .post_message_stream(&session_id, &continuation, &text, images)
+                .post_routed_message(&session_id, &continuation, &text, images, route)
                 .await
         };
         let mut stream = match result {
@@ -150,6 +151,7 @@ mod tests {
             "Hi".into(),
             vec![],
             None,
+            None,
         );
         assert!(events.next().now_or_never().is_none());
         advance.send(()).unwrap();
@@ -191,4 +193,45 @@ impl Drop for LiveConnection {
     fn drop(&mut self) {
         self.0.abort();
     }
+}
+
+pub fn phone_provider(
+    client: boots_client::BootsClient,
+    provider: crate::providers::Provider,
+    choices: tokio::sync::watch::Receiver<
+        std::collections::HashMap<String, crate::providers::Selection>,
+    >,
+) -> LiveConnection {
+    use crate::providers::{Provider, Selection, Status};
+    use boots_client::providers::Provider as Remote;
+    let remote = match provider {
+        Provider::Codex => Remote::Codex,
+        Provider::Claude => Remote::Claude,
+        Provider::Antigravity => Remote::Antigravity,
+    };
+    LiveConnection(runtime().spawn(async move {
+        loop {
+            if matches!(provider.status().await, Status::Ready(_)) {
+                let _ = client
+                    .serve_provider(remote, |request| {
+                        let selection = choices
+                            .borrow()
+                            .get(&request.bot_id)
+                            .filter(|s| s.provider == provider)
+                            .cloned()
+                            .unwrap_or(Selection {
+                                provider,
+                                model: String::new(),
+                                effort: None,
+                            });
+                        async move {
+                            let selection = selection.resolve_default().await;
+                            selection.generate(request.prompt, &request.images).await
+                        }
+                    })
+                    .await;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+    }))
 }

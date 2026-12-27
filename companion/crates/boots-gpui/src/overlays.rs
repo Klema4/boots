@@ -1101,58 +1101,60 @@ impl BootsApp {
             .flex()
             .flex_col()
             .child(self.render_providers(accent, cx))
-            .child(settings_group_title("Server defaults"))
-            .child(
-                panel()
-                    .p(px(14.))
-                    .gap(px(12.))
-                    .child(line_input::labeled_field("Default model", chat_field))
-                    .child(line_input::labeled_field("Helper model", sub_field))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .pt(px(2.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(1.))
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(theme::text_primary())
-                                            .child("Use one model for everything"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .text_color(theme::text_muted())
-                                            .child("Apply the default model to every task"),
-                                    ),
-                            )
-                            .child(toggle_switch(
-                                "mod-one-for-all",
-                                one_for_all,
-                                accent,
-                                cx.listener(|this, _, _, cx| {
-                                    this.toggle_one_model_for_all(cx);
-                                }),
-                            )),
-                    )
-                    .child(div().pt(px(4.)).flex().justify_end().child(compact_button(
-                        "mod-save",
-                        "Save",
-                        Some(accent),
-                        self.settings_view.is_some(),
-                        cx.listener(|this, _, _, cx| {
-                            this.save_model_settings(cx);
-                        }),
-                    ))),
-            )
+            .child(self.router_settings(accent, cx))
+            .when(self.admin(), |el| {
+                el.child(settings_group_title("Server defaults")).child(
+                    panel()
+                        .p(px(14.))
+                        .gap(px(12.))
+                        .child(line_input::labeled_field("Default model", chat_field))
+                        .child(line_input::labeled_field("Helper model", sub_field))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .pt(px(2.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(1.))
+                                        .child(
+                                            div()
+                                                .text_size(px(13.))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(theme::text_primary())
+                                                .child("Use one model for everything"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(12.))
+                                                .text_color(theme::text_muted())
+                                                .child("Apply the default model to every task"),
+                                        ),
+                                )
+                                .child(toggle_switch(
+                                    "mod-one-for-all",
+                                    one_for_all,
+                                    accent,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.toggle_one_model_for_all(cx);
+                                    }),
+                                )),
+                        )
+                        .child(div().pt(px(4.)).flex().justify_end().child(compact_button(
+                            "mod-save",
+                            "Save",
+                            Some(accent),
+                            self.settings_view.is_some(),
+                            cx.listener(|this, _, _, cx| {
+                                this.save_model_settings(cx);
+                            }),
+                        ))),
+                )
+            })
             .child(settings_group_title("Task models"))
             .child(rail_card(if roles.is_empty() {
                 vec![

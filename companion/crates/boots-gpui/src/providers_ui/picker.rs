@@ -5,6 +5,7 @@ use crate::{
     providers::Model,
     theme,
 };
+use boots_client::providers::ChatRoute;
 use gpui::{AnyElement, Context, Focusable, FontWeight, Window, div, prelude::*, px};
 use std::{
     collections::{HashMap, HashSet},
@@ -56,7 +57,11 @@ impl BootsApp {
                     .on_click(cx.listener(|app, _, _, cx| app.toggle_picker(cx)))
             })
             .child(icons::icon(
-                mark(active),
+                if matches!(self.router_selection(), Some(ChatRoute::Personal { .. })) {
+                    IconName::Lock
+                } else {
+                    mark(active)
+                },
                 19.,
                 if self.streaming {
                     theme::text_muted()
@@ -71,13 +76,25 @@ impl BootsApp {
         let opening = !self.provider_settings.picker.open;
         self.prepare_modal();
         self.provider_settings.picker.open = opening;
-        if opening && self.selected_bot().is_some_and(|b| b.owned && !b.shared) {
-            self.provider_settings.picker.collapsed.clear();
-            self.provider_settings.picker.expanded = None;
+        if opening {
             self.provider_settings
                 .picker
                 .scroll
                 .scroll_to_top_of_item(0);
+            self.refresh_router(false, cx);
+            let expanded = match self.router_selection() {
+                Some(ChatRoute::Personal { key_id, .. }) => Some(key_id.clone()),
+                Some(ChatRoute::Server { .. }) => Some("server".into()),
+                _ => None,
+            };
+            let ui = &mut self.provider_settings.router;
+            ui.search.update(cx, |f, cx| f.clear(cx));
+            ui.expanded = expanded;
+        }
+        if opening && self.selected_bot().is_some_and(|b| b.owned && !b.shared) {
+            self.provider_settings.picker.collapsed.clear();
+            self.provider_settings.picker.expanded = None;
+
             for provider in Provider::ALL {
                 // Keep rapid reopenings stable. Failed loads and signed-out
                 // providers are rechecked every time, including after login.
@@ -182,7 +199,173 @@ impl BootsApp {
             .flex_col()
             .gap(px(2.));
 
+        let ui = &self.provider_settings.router;
         let mut available = false;
+        let selection = self.router_selection();
+        if let Some(info) = &ui.info {
+            let query = ui.search.read(cx).text();
+            let server = info
+                .server
+                .then_some(("server".to_string(), "Server OpenRouter".to_string()));
+            let keys = info
+                .keys
+                .iter()
+                .filter(|_| private)
+                .map(|key| (key.id.clone(), format!("Personal · {}", key.label)));
+            for (source, label) in server.into_iter().chain(keys) {
+                available = true;
+                let is_server = source == "server";
+                let models = if is_server && !info.allowed_models.is_empty() {
+                    &info.allowed_models
+                } else {
+                    &ui.catalog
+                };
+                let expanded = ui.expanded.as_ref() == Some(&source)
+                    || (ui.expanded.is_none()
+                        && is_server
+                        && !info.allowed_models.is_empty()
+                        && active.is_none());
+                let key = source.clone();
+                list = list.child(
+                    div()
+                        .id(format!("router-{key}"))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .h(px(33.))
+                        .px(px(9.))
+                        .rounded(theme::radius_md())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme::hover_strong()))
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme::text_secondary())
+                        .child(icons::icon(
+                            if is_server {
+                                IconName::Server
+                            } else {
+                                IconName::Lock
+                            },
+                            16.,
+                            theme::text_secondary(),
+                        ))
+                        .child(div().min_w(px(0.)).flex_1().truncate().child(label))
+                        .child(models.len().to_string())
+                        .child(icons::chevron(
+                            IconName::ChevronRight,
+                            expanded,
+                            14.,
+                            theme::text_secondary(),
+                        ))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.provider_settings.router.expanded =
+                                Some(if expanded { String::new() } else { key.clone() });
+                            app.provider_settings
+                                .router
+                                .search
+                                .update(cx, |f, cx| f.clear(cx));
+                            cx.notify();
+                        })),
+                );
+                if !expanded {
+                    continue;
+                }
+                if models.len() > 7 {
+                    list = list.child(super::router::search_box(&ui.search));
+                }
+                let mut count = 0;
+                let current = match selection {
+                    Some(ChatRoute::Server { model }) if is_server => Some(model),
+                    Some(ChatRoute::Personal { key_id, model }) if key_id == &source => Some(model),
+                    _ => None,
+                };
+                let ordered = current
+                    .filter(|m| models.contains(m))
+                    .into_iter()
+                    .chain(models.iter().filter(|m| Some(*m) != current));
+                for model in ordered.filter(|m| super::router::matches_query(m, &query)) {
+                    count += 1;
+                    let route = if is_server {
+                        ChatRoute::Server {
+                            model: model.clone(),
+                        }
+                    } else {
+                        ChatRoute::Personal {
+                            key_id: source.clone(),
+                            model: model.clone(),
+                        }
+                    };
+                    let chosen = selection == Some(&route);
+                    list = list.child(
+                        div()
+                            .id(format!("router-{source}-{model}"))
+                            .flex_shrink_0()
+                            .h(px(33.))
+                            .px(px(9.))
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .rounded(theme::radius_md())
+                            .cursor_pointer()
+                            .focusable()
+                            .tab_stop(true)
+                            .when(chosen, |el| el.bg(theme::elevated()))
+                            .hover(|s| s.bg(theme::hover_strong()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_size(px(13.5))
+                                    .text_color(theme::text_primary())
+                                    .child(model.clone()),
+                            )
+                            .when(chosen, |el| {
+                                el.child(icons::icon(IconName::Check, 17., theme::text_primary()))
+                            })
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                if app.streaming {
+                                    return;
+                                }
+                                let Some(id) = app.selected_bot_id.clone() else {
+                                    return;
+                                };
+                                app.prefs.providers.remove(&id);
+                                app.prefs.routes.insert(id, route.clone());
+                                app.sync_phone_providers();
+                                app.prefs.save();
+                                app.provider_settings.picker.open = false;
+                                window.focus(&app.composer_field.read(cx).focus_handle(cx), cx);
+                                cx.notify();
+                            })),
+                    );
+                }
+                if count == 0 && ui.error.is_none() {
+                    list = list.child(message(if models.is_empty() {
+                        "Loading models…"
+                    } else {
+                        "No matching models"
+                    }));
+                }
+            }
+        }
+        if let Some(error) = ui.error {
+            list = list.child(message(error));
+        }
+        if let Some(ChatRoute::Personal { key_id, .. }) = selection
+            && ui
+                .info
+                .as_ref()
+                .is_some_and(|i| !i.keys.iter().any(|k| &k.id == key_id))
+        {
+            list = list.child(message("Personal key removed. Choose another model."));
+        }
+        if let Some(ChatRoute::Server { model }) = selection
+            && !ui.allowed(model)
+        {
+            list = list.child(message("Model no longer allowed. Choose a server model."));
+        }
         let mut loading = false;
         if private {
             let picker = &self.provider_settings.picker;
@@ -466,8 +649,8 @@ impl BootsApp {
             .child(self.model_row(
                 None,
                 String::new(),
-                "Boots server".into(),
-                active.is_none(),
+                "Boots server · Default".into(),
+                active.is_none() && selection.is_none(),
                 None,
                 cx,
             ))

@@ -1,4 +1,5 @@
 mod picker;
+mod router;
 
 use crate::{
     app::{BootsApp, SettingsTab},
@@ -13,6 +14,9 @@ use std::collections::HashMap;
 
 pub(crate) struct ProviderSettings {
     pub picker: picker::Picker,
+    pub router: router::RouterUi,
+    relays: HashMap<Provider, runtime::LiveConnection>,
+    choices: tokio::sync::watch::Sender<HashMap<String, Selection>>,
     status: HashMap<Provider, Status>,
     model: Entity<LineInput>,
 }
@@ -24,6 +28,9 @@ impl ProviderSettings {
         Self {
             status: HashMap::new(),
             picker: picker::Picker::default(),
+            router: router::RouterUi::new(cx),
+            relays: Default::default(),
+            choices: tokio::sync::watch::channel(HashMap::new()).0,
             model,
         }
     }
@@ -44,6 +51,7 @@ impl BootsApp {
     }
 
     pub(crate) fn refresh_providers(&mut self, cx: &mut Context<Self>) {
+        self.refresh_router(true, cx);
         let model = self
             .desktop_selection()
             .map(|p| p.model.clone())
@@ -136,6 +144,7 @@ impl BootsApp {
                 self.show_toast(e.to_string(), cx);
                 return;
             }
+            self.prefs.routes.remove(&id);
             self.prefs.providers.insert(
                 id,
                 Selection {
@@ -146,10 +155,12 @@ impl BootsApp {
             );
         } else {
             self.prefs.providers.remove(&id);
+            self.prefs.routes.remove(&id);
         }
         self.provider_settings
             .model
             .update(cx, |f, cx| f.set_content(model, cx));
+        self.sync_phone_providers();
         self.prefs.save();
         cx.notify();
     }
@@ -163,20 +174,27 @@ impl BootsApp {
             None => "Chat provider".into(),
         };
         let active = selection.map(|s| s.provider);
-        let note = match (private, active) {
-            (false, Some(_)) => "Choose Boots server to continue chatting with this shared bot.".into(),
-            (false, None) => "Choose a private bot to use your own subscription. Shared bots use the server.".into(),
-            (true, None) => "Use your subscription on this device. Your provider receives chat context and tool results. Boots saves chats on your server.".into(),
-            (true, Some(p)) => format!(
-                "{} receives chat context and tool results. Your server stores chats and runs scheduled tasks.{}",
-                p.label(),
-                if p == Provider::Antigravity { " Antigravity supports text only." } else { "" },
-            ),
+        let note = if self.router_selection().is_some() {
+            format!(
+                "Selected in the model picker · {}",
+                self.effective_chat_model()
+            )
+        } else {
+            match (private, active) {
+                (false, Some(_)) => "Choose Boots server to continue chatting with this shared bot.".into(),
+                (false, None) => "Choose a private bot to use your own subscription. Shared bots use the server.".into(),
+                (true, None) => "Use your subscription on this device. Your provider receives chat context and tool results. Boots saves chats on your server.".into(),
+                (true, Some(p)) => format!(
+                    "{} receives chat context and tool results. Your server stores chats and runs scheduled tasks.{}",
+                    p.label(),
+                    if p == Provider::Antigravity { " Antigravity supports text only." } else { "" },
+                ),
+            }
         };
 
         let mut rows = panel();
         for provider in std::iter::once(None).chain(Provider::ALL.map(Some)) {
-            let selected = active == provider;
+            let selected = active == provider && self.router_selection().is_none();
             rows = rows.child(self.provider_row(provider, selected, private, accent, cx));
             if let Some(selection) = selection.filter(|_| selected && private) {
                 rows = rows.child(self.provider_model(selection, accent, cx));
@@ -211,6 +229,7 @@ impl BootsApp {
                         IconName::Refresh,
                         "Refresh",
                         cx.listener(|app, _, _, cx| {
+                            app.refresh_router(true, cx);
                             for provider in Provider::ALL {
                                 app.check_provider(provider, false, cx);
                             }
@@ -227,6 +246,7 @@ impl BootsApp {
                     .text_color(theme::text_secondary())
                     .child(note),
             )
+            .child(self.phone_settings(accent, cx))
     }
 
     fn provider_row(
@@ -292,7 +312,9 @@ impl BootsApp {
                     )
                     .child(
                         div()
-                            .when(!matches!(status, Some(Status::Failed(_))), |el| el.truncate())
+                            .when(!matches!(status, Some(Status::Failed(_))), |el| {
+                                el.truncate()
+                            })
                             .text_size(px(theme::CAPTION))
                             .line_height(px(18.))
                             .text_color(theme::text_secondary())
@@ -421,11 +443,14 @@ fn provider_indicator(selected: bool, selectable: bool, accent: Hsla) -> impl In
             })
             .into_any_element()
     } else {
-        circle.border_1().border_color(if selectable {
-            theme::text_muted()
-        } else {
-            theme::border_focus()
-        }).into_any_element()
+        circle
+            .border_1()
+            .border_color(if selectable {
+                theme::text_muted()
+            } else {
+                theme::border_focus()
+            })
+            .into_any_element()
     }
 }
 

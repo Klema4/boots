@@ -113,6 +113,9 @@ pub struct UiPrefs {
     pub display_name: String,
     /// Local chat overrides keyed by bot UUID. No login data lives here.
     pub providers: std::collections::HashMap<String, crate::providers::Selection>,
+    pub routes: std::collections::HashMap<String, boots_client::providers::ChatRoute>,
+    /// Opt-in belongs to this pairing, never to the next signed-in account.
+    pub phone_providers: std::collections::HashMap<String, Vec<crate::providers::Provider>>,
     pub(crate) sidebars: std::collections::HashMap<String, Sidebar>,
     /// Legacy memberships, imported by UUID as bots become available.
     pub bot_groups: std::collections::HashMap<String, String>,
@@ -132,6 +135,8 @@ impl Default for UiPrefs {
             compact_messages: false,
             display_name: "You".into(),
             providers: Default::default(),
+            routes: Default::default(),
+            phone_providers: Default::default(),
             sidebars: Default::default(),
             bot_groups: Default::default(),
             pinned_bot_ids: Vec::new(),
@@ -246,6 +251,26 @@ mod tests {
         assert_eq!(restored.providers["first"].effort.as_deref(), Some("high"));
         assert_eq!(restored.providers["second"].provider, Provider::Antigravity);
         assert_eq!(restored.providers["second"].model, "model-b");
+    }
+
+    #[test]
+    fn phone_sharing_is_opt_in_for_each_pairing() {
+        use crate::providers::Provider;
+        use boots_client::providers::ChatRoute;
+
+        let mut prefs: UiPrefs = serde_json::from_str("{}").unwrap();
+        assert!(prefs.phone_providers.is_empty());
+        assert!(prefs.routes.is_empty());
+        prefs.phone_providers.insert("paired".into(), vec![Provider::Codex]);
+        let route = ChatRoute::Personal {
+            key_id: "key-id".into(),
+            model: "test/model".into(),
+        };
+        prefs.routes.insert("private".into(), route.clone());
+        let restored: UiPrefs = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert_eq!(restored.phone_providers["paired"], [Provider::Codex]);
+        assert!(!restored.phone_providers.contains_key("other"));
+        assert_eq!(restored.routes["private"], route);
     }
 
     #[test]
