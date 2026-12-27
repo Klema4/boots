@@ -232,6 +232,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
+          # Keep Docker build records in Actions, out of the release and its checksums.
+          pattern: "!*.dockerbuild"
           path: files
           merge-multiple: true
       - run: |
