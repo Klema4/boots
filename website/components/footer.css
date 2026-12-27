@@ -1,0 +1,63 @@
+footer { padding-top: clamp(52px, 6vw, 90px); background: #101015; color: white; }
+.directory {
+  width: var(--width);
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 1.5fr repeat(3, 1fr) auto;
+  align-items: start;
+  gap: 30px;
+}
+.directory h3 {
+  font: 500 14px/1.5 ui-monospace, monospace;
+  text-transform: uppercase;
+  letter-spacing: .07em;
+  margin: 9px 0 15px;
+}
+.directory-links a, .to-top {
+  width: fit-content;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  font-size: 15px;
+  color: #b6b8c5;
+  padding: 6px 0;
+  transition: color .35s;
+}
+.to-top { color: white; }
+.directory-links a::before {
+  content: "";
+  width: 10px;
+  height: 6px;
+  margin-top: -5px;
+  border: solid #777986;
+  border-width: 0 0 1px 1px;
+}
+.directory a:hover { color: #ffb765; }
+.horizon {
+  position: relative;
+  height: clamp(102px, 15vw, 246px);
+  display: flex;
+  align-items: end;
+  margin-top: 40px;
+  overflow: hidden;
+}
+.horizon i {
+  flex: 1;
+  background: linear-gradient(transparent, #234a9761 38%, #4986ff 81%, #bedfff);
+  mask-image: linear-gradient(transparent, #000 55%);
+}
+.horizon i + i { border-left: 1px dashed #93baf5; }
+.horizon .glint { left: 36%; bottom: 56%; width: 15px; }
+.horizon .glint:nth-last-child(2) { left: 54%; bottom: 73%; width: 11px; }
+.horizon .glint:last-child { left: 71%; bottom: 44%; width: 19px; }
+@media (max-width: 940px) {
+  .directory { grid-template-columns: repeat(3, 1fr); }
+  .directory-links { grid-row: 2; }
+  .to-top { grid-column: 3; justify-self: end; }
+}
+@media (max-width: 550px) {
+  .directory { grid-template-columns: 1fr 1fr; gap: 22px 10px; }
+  .directory-links { grid-row: auto; }
+  .directory-links a { min-height: 40px; }
+  .to-top { grid-column: 2; grid-row: 1; }
+}
