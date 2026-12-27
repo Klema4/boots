@@ -60,7 +60,7 @@ function chapters(root: HTMLElement, signal: AbortSignal) {
   reveal(".terminal")
     .from(".terminal", { scale: .98, y: 30, duration: 1.5 })
     .from(".steps button", { y: 16, stagger: .16, ease: "back.out(1.1)" }, .09)
-    .from(".steps svg", { rotation: -16, scale: .7, transformOrigin: "center", stagger: .16, ease: "back.out(1.6)" }, .2)
+    .from(".steps img", { rotation: -16, scale: .7, transformOrigin: "center", stagger: .16, ease: "back.out(1.6)" }, .2)
     .from(".shell-bar > svg", { x: -8, ease: "back.out(1.45)" }, .44);
 }
 

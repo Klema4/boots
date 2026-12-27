@@ -1,28 +1,29 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { IconArrowUpRight, IconCheck, IconCopy, IconDeviceDesktop, IconDeviceMobile, IconServer2, IconTerminal2 } from "@tabler/icons-react";
+import Image from "next/image";
+import { IconArrowUpRight, IconCheck, IconCopy, IconTerminal2 } from "@tabler/icons-react";
 import { reveal, useMotion } from "./motionTools";
 import { Guide } from "./Guide";
 import "./start.css";
 
 const steps = [
   {
-    title: "Run the server", icon: IconServer2,
+    title: "Run the server", bot: "hexagon",
     text: "Install Git and Rust 1.100 or newer. For a local test, use http://127.0.0.1:8080 during setup. Save the pairing code and leave the server running.",
     code: "git clone https://github.com/Klema4/boots.git\ncd boots\ncargo run -p boots-server -- setup\ncargo run -p boots-server",
     link: "/docs/start/",
     label: "Server guide",
   },
   {
-    title: "Open the app", icon: IconDeviceDesktop,
+    title: "Open the app", bot: "cat",
     text: "Check the desktop requirements for your OS. Open a second terminal in the boots folder and start the desktop app.",
     code: "cargo run -p boots-gpui",
     link: "https://github.com/Klema4/boots/blob/main/docs/development.md#desktop-app",
     label: "Desktop requirements",
   },
   {
-    title: "Pair devices", icon: IconDeviceMobile,
+    title: "Pair devices", bot: "flower",
     text: "Enter the server address and pairing code in the app. Each code works once and expires in 15 minutes. Run this in the boots folder if you need a new code.",
     code: "cargo run -p boots-server -- pair",
     link: "/docs/devices/",
@@ -59,10 +60,10 @@ export function Start() {
       <p>Boots is free and open source. Here’s how to run it locally.</p>
       <div className="terminal">
         <div className="steps" role="group" aria-label="Installation steps">
-          {steps.map(({title, icon: Icon}, i) =>
+          {steps.map(({title, bot}, i) =>
             <button type="button" key={title} aria-pressed={i === index} aria-controls="setup-instructions"
               onClick={() => { setIndex(i); setFeedback(""); }}>
-              <span><Icon size={28} /></span>
+              <span><Image src={`/${bot}.webp`} width={56} height={56} alt="" /></span>
               <small>Step {i + 1}</small>
               <strong>{title}</strong>
             </button>

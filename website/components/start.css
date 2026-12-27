@@ -36,17 +36,11 @@
   grid-row: span 2;
   width: clamp(42px, 4vw, 54px);
   aspect-ratio: 1;
-  border-radius: 32%;
-  display: grid;
-  place-items: center;
-  align-self: center;
-  background: #ffb659;
-  color: #15151a;
-  transition: scale .74s cubic-bezier(.27, 1.65, .42, 1), rotate .68s;
+  transition: scale .5s var(--ease-out), rotate .5s var(--ease-out);
 }
-.steps button:nth-child(2) span { background: #c4abff; }
-.steps button:nth-child(3) span { background: #93ebc4; }
-.steps [aria-pressed=true] span { scale: 1.06; rotate: -7deg; }
+.steps img { display: block; width: 100%; height: auto; }
+.steps [aria-pressed=true] span { scale: 1.12; rotate: -7deg; }
+.steps button:active span { scale: .97; }
 .steps small { color: #60616d; font-size: 13px; }
 .steps [aria-pressed=true] small { color: #bababf; }
 .steps strong {
@@ -93,8 +87,7 @@
   .terminal { display: block; max-width: min(590px, 93vw); padding: 16px; border-radius: 28px; }
   .steps { grid-template: auto / repeat(3, 1fr); gap: 6px; margin-bottom: 20px; }
   .steps button { display: flex; flex-direction: column; gap: 11px; align-items: center; padding: 14px 5px 12px; text-align: center; border-radius: 16px; }
-  .steps span { width: 35px; }
-  .steps svg { width: 22px; }
+  .steps span { width: 40px; }
   .steps small { display: none; }
   .steps strong { align-self: center; font-size: 15px; text-wrap: balance; }
   .step-text { font-size: 15px; margin: 0 4px 16px; }
