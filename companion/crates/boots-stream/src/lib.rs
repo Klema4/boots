@@ -97,6 +97,7 @@ pub struct RoutineTrigger {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LiveEvent {
     Sync,
+    Providers,
     Bots,
     Members,
     Routines,
@@ -176,3 +177,5 @@ fn legacy_exchange_keeps_multiline_messages() {
     assert_eq!(d.reply.as_deref(), Some("Zelený."));
     assert_eq!(d.sent_at, 123);
 }
+
+pub mod providers;

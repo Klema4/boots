@@ -9,6 +9,9 @@ pub const SETTINGS_KEY_MODELS: &str = "models";
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GlobalModelSettings {
+    /// Empty keeps the unrestricted catalog of existing installations.
+    #[serde(default)]
+    pub allowed_models: Vec<String>,
     #[serde(default)]
     pub chat_model: Option<String>,
     #[serde(default)]
@@ -40,26 +43,25 @@ pub struct ModelSettingsView {
 
 #[derive(Debug, Deserialize)]
 pub struct PatchModelSettingsBody {
-  #[serde(default)]
+    #[serde(default)]
     pub global: Option<GlobalModelSettings>,
 }
 
 pub async fn load_global(pool: &SqlitePool) -> sqlx::Result<GlobalModelSettings> {
-    let row = sqlx::query_scalar::<_, String>(
-        "SELECT value_json FROM server_settings WHERE key = ?",
-    )
-    .bind(SETTINGS_KEY_MODELS)
-    .fetch_optional(pool)
-    .await?;
+    let row =
+        sqlx::query_scalar::<_, String>("SELECT value_json FROM server_settings WHERE key = ?")
+            .bind(SETTINGS_KEY_MODELS)
+            .fetch_optional(pool)
+            .await?;
 
     let Some(json) = row else {
         return Ok(GlobalModelSettings::default());
     };
-    Ok(serde_json::from_str(&json).unwrap_or_default())
+    serde_json::from_str(&json).map_err(|e| sqlx::Error::Decode(Box::new(e)))
 }
 
 pub async fn save_global(pool: &SqlitePool, settings: &GlobalModelSettings) -> sqlx::Result<()> {
-    let json = serde_json::to_string(settings).unwrap_or_else(|_| "{}".into());
+    let json = serde_json::to_string(settings).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
     sqlx::query(
         r#"
         INSERT INTO server_settings (key, value_json, updated_at)
@@ -75,7 +77,10 @@ pub async fn save_global(pool: &SqlitePool, settings: &GlobalModelSettings) -> s
     Ok(())
 }
 
-pub async fn load_bot_overrides(pool: &SqlitePool, bot_id: &[u8]) -> sqlx::Result<BotModelOverrides> {
+pub async fn load_bot_overrides(
+    pool: &SqlitePool,
+    bot_id: &[u8],
+) -> sqlx::Result<BotModelOverrides> {
     let row = sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>)>(
         "SELECT chat_model, sub_agent_model, role_overrides_json FROM bots WHERE id = ?",
     )
@@ -99,6 +104,32 @@ pub async fn load_bot_overrides(pool: &SqlitePool, bot_id: &[u8]) -> sqlx::Resul
     })
 }
 
+impl GlobalModelSettings {
+    pub fn allows(&self, id: &str) -> bool {
+        self.allowed_models.is_empty() || self.allowed_models.iter().any(|m| m == id)
+    }
+
+    /// Previously saved bot overrides and file defaults can outlive a policy change.
+    pub fn server_model(&self, model: String) -> String {
+        if self.allows(&model) {
+            return model;
+        }
+        self.chat_model
+            .as_ref()
+            .filter(|id| self.allows(id))
+            .unwrap_or(&self.allowed_models[0])
+            .clone()
+    }
+}
+
+pub fn valid_model(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 200
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"/-_:~.".contains(&c))
+}
+
 pub fn effective_global_map(
     registry: &ModelRegistry,
     global: &GlobalModelSettings,
@@ -111,7 +142,9 @@ pub fn effective_global_map(
         out.insert("sub_agent".into(), sub.clone());
     }
     for (role, model) in &global.roles {
-        out.insert(role.clone(), model.clone());
+        if role != "chat" && role != "sub_agent" {
+            out.insert(role.clone(), model.clone());
+        }
     }
     if global.use_one_model_for_all {
         if let Some(chat) = global
@@ -125,6 +158,9 @@ pub fn effective_global_map(
             out.insert("sub_agent".into(), chat.clone());
         }
     }
+    for id in out.values_mut() {
+        *id = global.server_model(std::mem::take(id));
+    }
     out
 }
 
@@ -133,10 +169,12 @@ pub fn resolve_chat(
     global: &GlobalModelSettings,
     bot: &BotModelOverrides,
 ) -> String {
-    bot.chat_model
-        .clone()
-        .or_else(|| global.chat_model.clone())
-        .unwrap_or_else(|| registry.get(ModelRole::Chat))
+    global.server_model(
+        bot.chat_model
+            .clone()
+            .or_else(|| global.chat_model.clone())
+            .unwrap_or_else(|| registry.get(ModelRole::Chat)),
+    )
 }
 
 pub fn resolve_sub_agent(
@@ -147,12 +185,14 @@ pub fn resolve_sub_agent(
     if global.use_one_model_for_all {
         return resolve_chat(registry, global, bot);
     }
-    bot.sub_agent_model
-        .clone()
-        .or_else(|| global.sub_agent_model.clone())
-        .or_else(|| global.roles.get("decision").cloned())
-        .or_else(|| global.roles.get(ModelRole::Decision.as_str()).cloned())
-        .unwrap_or_else(|| registry.get(ModelRole::Decision))
+    global.server_model(
+        bot.sub_agent_model
+            .clone()
+            .or_else(|| global.sub_agent_model.clone())
+            .or_else(|| global.roles.get("decision").cloned())
+            .or_else(|| global.roles.get(ModelRole::Decision.as_str()).cloned())
+            .unwrap_or_else(|| registry.get(ModelRole::Decision)),
+    )
 }
 
 pub fn resolve_role(
@@ -162,16 +202,17 @@ pub fn resolve_role(
     role: ModelRole,
 ) -> String {
     if global.use_one_model_for_all {
-        return resolve_chat(registry, global, bot.unwrap_or(&BotModelOverrides::default()));
+        return resolve_chat(
+            registry,
+            global,
+            bot.unwrap_or(&BotModelOverrides::default()),
+        );
     }
 
-    if let Some(bot) = bot {
-        if let Some(model) = bot.role_overrides.get(role.as_str()) {
-            return model.clone();
-        }
-    }
-    if let Some(model) = global.roles.get(role.as_str()) {
-        return model.clone();
-    }
-    registry.get(role)
+    let id = bot
+        .and_then(|b| b.role_overrides.get(role.as_str()))
+        .or_else(|| global.roles.get(role.as_str()))
+        .cloned()
+        .unwrap_or_else(|| registry.get(role));
+    global.server_model(id)
 }

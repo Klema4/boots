@@ -16,6 +16,7 @@ pub struct AppState {
     >,
     /// Ends a running reply early. Dropped together with the turn.
     stops: Arc<std::sync::Mutex<std::collections::HashMap<uuid::Uuid, tokio::sync::oneshot::Sender<()>>>>,
+    pub(crate) relays: Arc<crate::routes::relay::Relays>,
     pub(crate) live: tokio::sync::broadcast::Sender<crate::routes::live::Notice>,
     pub(crate) discord: Arc<crate::discord::Hub>,
     pub(crate) install: Arc<tokio::sync::Mutex<Option<crate::routes::runners::Install>>>,
@@ -24,6 +25,8 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub models: Arc<RwLock<ModelRegistry>>,
     pub global_models: Arc<RwLock<GlobalModelSettings>>,
+    #[cfg(test)]
+    pub(crate) test_chat_endpoint: Option<String>,
 }
 
 impl AppState {
@@ -34,6 +37,7 @@ impl AppState {
         global_models: GlobalModelSettings,
     ) -> Self {
         Self {
+            relays: Default::default(),
             live: tokio::sync::broadcast::channel(256).0,
             discord: Default::default(),
             install: Default::default(),
@@ -44,6 +48,8 @@ impl AppState {
             config: Arc::new(config),
             models: Arc::new(RwLock::new(models)),
             global_models: Arc::new(RwLock::new(global_models)),
+            #[cfg(test)]
+            test_chat_endpoint: None,
         }
     }
 

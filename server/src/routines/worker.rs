@@ -263,7 +263,7 @@ async fn execute(state: &AppState, job: &Job) -> Result<(&'static str, String)> 
     messages.push(ChatMessage::text("user", spec.prompt.clone()));
     let mut stream = openrouter::stream_chat_with_tools(
         crate::connectors::http::model_client(),
-        key,
+        openrouter::ChatKey::Server(key),
         model,
         messages,
         Some(tools),

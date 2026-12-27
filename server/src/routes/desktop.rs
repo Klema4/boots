@@ -85,7 +85,7 @@ async fn serve(
     }
 }
 
-async fn ensure_private(
+pub(super) async fn ensure_private(
     pool: &sqlx::SqlitePool,
     session: uuid::Uuid,
     owner: uuid::Uuid,
@@ -503,6 +503,287 @@ mod tests {
         }
         assert_eq!(api.list_messages(sid, 100).await?.messages.len(), 4);
         server.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn phone_can_stop_a_busy_provider_without_queuing_another_chat() -> anyhow::Result<()> {
+        use boots_client::providers::{ChatRoute, Provider};
+        let (state, base, owner, _, server) = test_server().await?;
+        let phone =
+            BootsClient::new(&base).with_token(issue_device_token(&state, &owner.to_string())?);
+        let bot = phone
+            .create_bot(&CreateBotRequest {
+                name: "Phone".into(),
+                ..Default::default()
+            })
+            .await?;
+        let first = phone.create_session(&bot.id).await?;
+        let second = phone.create_session(&bot.id).await?;
+        let computer = phone.clone();
+        let provider = Provider::Codex;
+        let route = Some(ChatRoute::Desktop { provider });
+        let (tx, mut started) = tokio::sync::mpsc::channel(1);
+        let worker = tokio::spawn(async move {
+            computer
+                .serve_provider(provider, move |_| {
+                    tx.try_send(()).unwrap();
+                    std::future::pending()
+                })
+                .await
+        });
+        let limit = Duration::from_secs(5);
+        timeout(limit, async {
+            while phone.providers().await.unwrap().desktop.is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        let stream = phone
+            .post_routed_message(
+                &first.session_id,
+                &first.continuation_token,
+                "first",
+                vec![],
+                route.clone(),
+            )
+            .await?;
+        assert_eq!(timeout(limit, started.recv()).await?, Some(()));
+        assert!(
+            phone
+                .post_routed_message(
+                    &second.session_id,
+                    &second.continuation_token,
+                    "second",
+                    vec![],
+                    route
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            phone
+                .list_messages(&second.session_id, 100)
+                .await?
+                .messages
+                .is_empty()
+        );
+        phone.stop_reply(&first.session_id).await?;
+        timeout(limit, stream.try_collect::<Vec<_>>()).await??;
+        assert!(timeout(limit, worker).await??.is_err());
+        assert!(phone.providers().await?.desktop.is_empty());
+        assert!(
+            phone
+                .list_messages(&first.session_id, 100)
+                .await?
+                .messages
+                .iter()
+                .all(|m| m.role == "user")
+        );
+        server.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn phone_uses_only_its_own_online_computer() -> anyhow::Result<()> {
+        use boots_client::providers::{ChatRoute, Provider};
+        let (state, base, owner, other, server) = test_server().await?;
+        let client = |id: uuid::Uuid| {
+            BootsClient::new(&base).with_token(issue_device_token(&state, &id.to_string()).unwrap())
+        };
+        let phone = client(owner);
+        let bot = phone
+            .create_bot(&CreateBotRequest {
+                name: "Phone".into(),
+                ..Default::default()
+            })
+            .await?;
+        for provider in [Provider::Codex, Provider::Claude, Provider::Antigravity] {
+            let route = ChatRoute::Desktop { provider };
+            let chat = phone.create_session(&bot.id).await?;
+            let sid = &chat.session_id;
+            let offline = phone
+                .post_routed_message(
+                    sid,
+                    &chat.continuation_token,
+                    "offline",
+                    vec![],
+                    Some(route.clone()),
+                )
+                .await;
+            assert!(offline.is_err());
+            assert!(phone.list_messages(sid, 100).await?.messages.is_empty());
+            let computer = client(owner);
+            let worker = tokio::spawn(async move {
+                computer
+                    .serve_provider(provider, move |request| async move {
+                        assert_eq!(request.provider, provider);
+                        assert!(request.prompt.contains("Phone request"));
+                        if provider != Provider::Antigravity {
+                            assert_eq!(request.images[0].data_base64, "aGk=");
+                        }
+                        Ok(format!("{provider:?} reply"))
+                    })
+                    .await
+            });
+            timeout(Duration::from_secs(3), async {
+                while !phone.providers().await.unwrap().desktop.contains(&provider) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await?;
+            assert!(client(other).providers().await?.desktop.is_empty());
+            let mut images = vec![boots_client::MessageImage {
+                name: "phone.png".into(),
+                mime_type: "image/png".into(),
+                data_base64: "aGk=".into(),
+            }];
+            if provider == Provider::Antigravity {
+                assert!(
+                    phone
+                        .post_routed_message(
+                            sid,
+                            &chat.continuation_token,
+                            "photo",
+                            images.clone(),
+                            Some(route.clone())
+                        )
+                        .await
+                        .is_err()
+                );
+                images.clear();
+            }
+            let stream = phone
+                .post_routed_message(
+                    sid,
+                    &chat.continuation_token,
+                    "Phone request",
+                    images,
+                    Some(route.clone()),
+                )
+                .await?;
+            let events = timeout(Duration::from_secs(5), stream.try_collect::<Vec<_>>()).await??;
+            assert!(matches!(
+                events.last(),
+                Some(StreamItem::TurnCompleted { .. })
+            ));
+            let saved = phone.list_messages(sid, 100).await?;
+            assert_eq!(saved.messages[1].content, format!("{provider:?} reply"));
+            worker.abort();
+        }
+        server.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn private_chat_bills_the_explicit_key_and_never_retries_with_the_server_key()
+    -> anyhow::Result<()> {
+        use crate::routes::multiplayer::call;
+        use axum::{http::HeaderMap, routing::post};
+        use serde_json::Value;
+        let (mut state, _, owner, other, server) = test_server().await?;
+        server.abort();
+        let token = issue_device_token(&state, &owner.to_string())?;
+        let app = crate::routes::api_v1().with_state(state.clone());
+        let bot = call(&app, "POST", "bots", &token, json!({"name":"Private"}), 200).await;
+        let id = bot["id"].as_str().unwrap();
+        let (seen, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let fixture = axum::Router::new().route(
+            "/",
+            post(
+                move |headers: HeaderMap, axum::Json(body): axum::Json<Value>| async move {
+                    let bearer = headers["authorization"].to_str().unwrap().to_string();
+                    seen.send((bearer, body["model"].clone())).unwrap();
+                    if body["model"] == "personal/failed" {
+                        return (
+                            axum::http::StatusCode::UNAUTHORIZED,
+                            "private diagnostics".to_owned(),
+                        );
+                    }
+                    let delta = json!({"choices":[{"delta":{"content":"fixture answer"}}]});
+                    (
+                        axum::http::StatusCode::OK,
+                        format!("data: {delta}\n\ndata: [DONE]\n\n"),
+                    )
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        state.test_chat_endpoint = Some(format!("http://{}/", listener.local_addr()?));
+        let fixture = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
+        let secret = "sk-or-personal-fixture";
+        call(
+            &app,
+            "POST",
+            "models/keys",
+            &token,
+            json!({"key":secret,"label":"Test"}),
+            204,
+        )
+        .await;
+        let info = call(&app, "GET", "models/providers", &token, Value::Null, 200).await;
+        let key_id = &info["keys"][0]["id"];
+        state.global_models.write().await.allowed_models = vec!["server/only".to_owned()];
+        for (model, configured) in [
+            ("personal/one", false),
+            ("personal/failed", true),
+            ("server/only", true),
+        ] {
+            if configured {
+                std::sync::Arc::make_mut(&mut state.config).openrouter_api_key =
+                    Some("server-fixture".into());
+            }
+            let app = crate::routes::api_v1().with_state(state.clone());
+            let session = call(&app, "POST", "sessions", &token, json!({"bot_id":id}), 200).await;
+            let path = format!("sessions/{}", session["session_id"].as_str().unwrap());
+            let (route, expected) = if model == "server/only" {
+                (json!({"source":"server","model":model}), "server-fixture")
+            } else {
+                (
+                    json!({"source":"personal","key_id":key_id,"model":model}),
+                    secret,
+                )
+            };
+            let body = json!({"route":route,"continuation_token":session["continuation_token"],"message":"Hello"});
+            call(&app, "POST", &format!("{path}/routed"), &token, body, 200).await;
+            assert_eq!(
+                requests.try_recv()?,
+                (format!("Bearer {expected}"), json!(model))
+            );
+            assert!(requests.try_recv().is_err());
+            let saved = call(
+                &app,
+                "GET",
+                &format!("{path}/messages"),
+                &token,
+                Value::Null,
+                200,
+            )
+            .await;
+            assert!(!saved.to_string().contains(secret));
+            assert!(!saved.to_string().contains("private diagnostics"));
+            let reply = saved["messages"][1]["content"].as_str().unwrap();
+            if model == "personal/failed" {
+                assert!(reply.contains("OpenRouter request failed"));
+            } else {
+                assert_eq!(reply, "fixture answer");
+            }
+        }
+        let session = call(&app, "POST", "sessions", &token, json!({"bot_id":id}), 200).await;
+        sqlx::query("INSERT INTO bot_members(bot_id,member) VALUES (?,?)")
+            .bind(id.parse::<uuid::Uuid>()?)
+            .bind(other)
+            .execute(&state.pool)
+            .await?;
+        for route in [
+            json!({"source":"personal","key_id":key_id,"model":"personal/one"}),
+            json!({"source":"desktop","provider":"Claude"}),
+        ] {
+            call(&app,"POST",&format!("sessions/{}/routed",session["session_id"].as_str().unwrap()),&token,
+                json!({"route":route,"continuation_token":session["continuation_token"],"message":"Hello"}),403).await;
+        }
+        assert!(requests.try_recv().is_err());
+        fixture.abort();
         Ok(())
     }
 }

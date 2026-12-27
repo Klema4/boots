@@ -181,10 +181,33 @@ struct StreamChunk {
     choices: Vec<StreamChoice>,
 }
 
+pub enum ChatKey {
+    Server(String),
+    Personal(String),
+}
+
+impl ChatKey {
+    fn token(&self) -> &str {
+        match self {
+            Self::Server(key) | Self::Personal(key) => key,
+        }
+    }
+
+    async fn check(&self, state: &AppState, model: &str) -> anyhow::Result<()> {
+        if matches!(self, Self::Server(_)) {
+            anyhow::ensure!(
+                state.global_models.read().await.allows(model),
+                "Server model disabled"
+            );
+        }
+        Ok(())
+    }
+}
+
 enum Backend {
     OpenRouter {
         client: Client,
-        api_key: String,
+        key: ChatKey,
         model: String,
         first: Option<reqwest::Response>,
     },
@@ -201,26 +224,36 @@ impl Backend {
                 crate::desktop::Reply::Text(text) => Ok(text),
                 _ => anyhow::bail!("Expected a text reply"),
             },
-            Self::OpenRouter { client, api_key, model, .. } => {
-                let model = if sender_turn { model.clone() } else {
+            Self::OpenRouter {
+                client, key, model, ..
+            } => {
+                let model = if sender_turn || matches!(key, ChatKey::Personal(_)) {
+                    model.clone()
+                } else {
                     state.chat_model_for_bot(request.id.as_bytes()).await?
                 };
-                complete_messages(client, api_key, &model, &prompt, None, Some(1200)).await
+                key.check(state, &model).await?;
+                complete_messages(client, key.token(), &model, &prompt, None, Some(1200)).await
             }
         }
     }
 }
 
 async fn request_round(
+    state: &AppState,
     client: &Client,
-    api_key: &str,
+    key: &ChatKey,
     model: &str,
     messages: &[ChatMessage],
     tools: Option<&[ToolDefinition]>,
 ) -> anyhow::Result<reqwest::Response> {
+    key.check(state, model).await?;
+    let endpoint = "https://openrouter.ai/api/v1/chat/completions";
+    #[cfg(test)]
+    let endpoint = state.test_chat_endpoint.as_deref().unwrap_or(endpoint);
     let response = client
-        .post("https://openrouter.ai/api/v1/chat/completions")
-        .bearer_auth(api_key)
+        .post(endpoint)
+        .bearer_auth(key.token())
         .header("HTTP-Referer", "https://github.com/Klema4/boots")
         .header("X-Title", "Boots")
         .json(&ChatRequest {
@@ -236,8 +269,7 @@ async fn request_round(
 
     if !response.status().is_success() {
         let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        anyhow::bail!("OpenRouter error {status}: {body}");
+        anyhow::bail!("OpenRouter error {status}");
     }
 
     Ok(response)
@@ -247,12 +279,7 @@ async fn request_round(
 // history so switching the model does not leave stale instructions behind.
 fn identify_model(messages: &mut Vec<ChatMessage>, model: &str) {
     // A client may supply a model override. Only a model ID belongs in a system message.
-    if model.is_empty()
-        || model.len() > 200
-        || !model
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "/-_:.".contains(c))
-    {
+    if !crate::model_settings::valid_model(model) {
         return;
     }
     let position = messages.iter().take_while(|m| m.role == "system").count();
@@ -271,7 +298,7 @@ fn identify_model(messages: &mut Vec<ChatMessage>, model: &str) {
 
 pub async fn stream_chat_with_tools(
     client: Client,
-    api_key: String,
+    key: ChatKey,
     model: String,
     mut messages: Vec<ChatMessage>,
     tool_set: Option<ActiveToolSet>,
@@ -282,11 +309,11 @@ pub async fn stream_chat_with_tools(
         .as_ref()
         .map(|ts| ts.definitions.as_slice())
         .filter(|defs| !defs.is_empty());
-    let first = request_round(&client, &api_key, &model, &messages, tools).await?;
+    let first = request_round(&state, &client, &key, &model, &messages, tools).await?;
     Ok(stream_turn(
         Backend::OpenRouter {
             client,
-            api_key,
+            key,
             model,
             first: Some(first),
         },
@@ -342,7 +369,7 @@ fn stream_turn(
                         break;
                     }
                 },
-                Backend::OpenRouter { client, api_key, model, first } => {
+                Backend::OpenRouter { client, key, model, first } => {
                     // Supply just this round's guest frame. It is never chat history.
                     let has_screen = screen.is_some();
                     if let Some(jpeg) = screen.take() {
@@ -353,7 +380,7 @@ fn stream_turn(
                     }
                     let resp = match first.take() {
                         Some(r) => r,
-                        None => match request_round(client, api_key, model, &messages, tools).await {
+                        None => match request_round(&state, client, key, model, &messages, tools).await {
                             Ok(r) => r,
                             Err(e) => {
                                 tracing::warn!(%e, "openrouter follow-up request failed");
@@ -743,8 +770,7 @@ pub async fn complete_messages(
 
     if !response.status().is_success() {
         let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        anyhow::bail!("OpenRouter completion error {status}: {body}");
+        anyhow::bail!("OpenRouter completion error {status}");
     }
 
     let parsed: CompletionResponse = response.json().await?;
@@ -802,7 +828,7 @@ pub async fn embedding_vec(
 }
 
 /// The list is large and rarely changes, so it is kept for ten minutes.
-pub async fn model_catalog(api_key: &str) -> anyhow::Result<Arc<Vec<String>>> {
+pub async fn model_catalog() -> anyhow::Result<Arc<Vec<String>>> {
     type Cached = Option<(Instant, Arc<Vec<String>>)>;
     static CACHE: LazyLock<tokio::sync::Mutex<Cached>> = LazyLock::new(Default::default);
     let mut cache = CACHE.lock().await;
@@ -811,16 +837,15 @@ pub async fn model_catalog(api_key: &str) -> anyhow::Result<Arc<Vec<String>>> {
     {
         return Ok(ids.clone());
     }
-    let ids = Arc::new(fetch_model_catalog(api_key).await?);
+    let ids = Arc::new(fetch_model_catalog().await?);
     *cache = Some((Instant::now(), ids.clone()));
     Ok(ids)
 }
 
-async fn fetch_model_catalog(api_key: &str) -> anyhow::Result<Vec<String>> {
+async fn fetch_model_catalog() -> anyhow::Result<Vec<String>> {
     let response = model_client()
         .get("https://openrouter.ai/api/v1/models")
         .timeout(Duration::from_secs(10))
-        .bearer_auth(api_key)
         .send()
         .await?;
     if !response.status().is_success() {
@@ -953,7 +978,7 @@ async fn router_accepts_a_single_delegation_and_rejects_sibling_calls() -> anyho
         let response = axum::http::Response::new(reqwest::Body::from(format!("data: {delta}\n")));
         let backend = Backend::OpenRouter {
             client: Client::builder().https_only(true).build()?,
-            api_key: String::new(),
+            key: ChatKey::Server(String::new()),
             model: "fixture".into(),
             first: Some(response.into()),
         };

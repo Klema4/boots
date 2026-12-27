@@ -124,6 +124,7 @@ pub async fn run_setup(opts: SetupOptions) -> anyhow::Result<()> {
     db::run_migrations(&pool).await?;
 
     let mut global = GlobalModelSettings {
+        allowed_models: crate::model_settings::load_global(&pool).await?.allowed_models,
         chat_model: Some(chat_model.clone()),
         sub_agent_model: Some(registry.get(ModelRole::Decision)),
         use_one_model_for_all: use_one_model,

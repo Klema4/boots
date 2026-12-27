@@ -5,8 +5,6 @@ use crate::ids::parse_entity_id;
 use crate::model_settings::{
     ModelSettingsView, PatchModelSettingsBody, effective_global_map, load_global, save_global,
 };
-use crate::openrouter;
-use crate::secrets::Secrets;
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
@@ -58,18 +56,11 @@ async fn get_models(
         .await
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
     let registry = state.models.read().await;
-    let mut catalog = "https://openrouter.ai/models".to_string();
-    if let Some(key) = Secrets::openrouter_key(&state.config)
-        && let Ok(ids) = openrouter::model_catalog(&key).await
-    {
-        catalog = format!("{catalog} ({} OpenRouter models reachable)", ids.len());
-    }
-
     Ok(Json(ModelSettingsView {
         effective_global: effective_global_map(&registry, &global),
         file_defaults: registry.file_defaults_map(),
         config_path: registry.config_path().display().to_string(),
-        openrouter_catalog: catalog,
+        openrouter_catalog: "https://openrouter.ai/models".into(),
         global,
     }))
 }
@@ -93,12 +84,14 @@ async fn patch_models(
         }
     }
 
-    save_global(&state.pool, &global)
-        .await
-        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-
     {
+        // Only the dedicated policy endpoint changes this list. Older clients
+        // can still update defaults without accidentally removing restrictions.
         let mut guard = state.global_models.write().await;
+        global.allowed_models.clone_from(&guard.allowed_models);
+        save_global(&state.pool, &global)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         *guard = global;
     }
 

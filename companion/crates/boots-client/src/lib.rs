@@ -110,12 +110,7 @@ pub struct SessionSummary {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MessageImage {
-    pub name: String,
-    pub mime_type: String,
-    pub data_base64: String,
-}
+pub use boots_stream::providers::MessageImage;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct MessageRecord {
@@ -190,6 +185,8 @@ pub struct CreateSessionResponse {
 
 #[derive(Debug, Serialize)]
 struct PostMessageBody<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    route: Option<providers::ChatRoute>,
     computer_images: bool,
     timezone: Option<String>,
     continuation_token: &'a str,
@@ -725,12 +722,30 @@ impl BootsClient {
         message: &str,
         images: Vec<MessageImage>,
     ) -> anyhow::Result<MessageStream> {
-        let url = format!("{}/v1/sessions/{session_id}/messages", self.base_url);
+        self.post_routed_message(session_id, continuation_token, message, images, None)
+            .await
+    }
+
+    pub async fn post_routed_message(
+        &self,
+        session_id: &str,
+        continuation_token: &str,
+        message: &str,
+        images: Vec<MessageImage>,
+        route: Option<providers::ChatRoute>,
+    ) -> anyhow::Result<MessageStream> {
+        let path = if route.is_some() {
+            "routed"
+        } else {
+            "messages"
+        };
+        let url = format!("{}/v1/sessions/{session_id}/{path}", self.base_url);
         let resp = self
             .http
             .post(&url)
             .bearer_auth(self.bearer()?)
             .json(&PostMessageBody {
+                route,
                 computer_images: false,
                 timezone: iana_time_zone::get_timezone().ok(),
                 continuation_token,
@@ -1282,6 +1297,7 @@ impl BootsClient {
 }
 
 mod desktop;
+pub mod providers;
 pub mod runners;
 mod live;
 

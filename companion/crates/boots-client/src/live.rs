@@ -4,8 +4,8 @@ use futures::{SinkExt, StreamExt};
 use std::time::Duration;
 use tokio::time::timeout;
 use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{Message, client::IntoClientRequest},
+    connect_async_with_config,
+    tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig},
 };
 
 pub(super) type Socket =
@@ -26,7 +26,15 @@ impl BootsClient {
             "authorization",
             format!("Bearer {}", self.bearer()?).parse()?,
         );
-        let (socket, _) = timeout(Duration::from_secs(12), connect_async(request)).await??;
+        // Four base64-encoded phone photos can exceed the default 16 MiB frame.
+        let config = path
+            .starts_with("/v1/models/desktop/")
+            .then(|| WebSocketConfig::default().max_frame_size(Some(32 * 1024 * 1024)));
+        let (socket, _) = timeout(
+            Duration::from_secs(12),
+            connect_async_with_config(request, config, false),
+        )
+        .await??;
         Ok(socket)
     }
 

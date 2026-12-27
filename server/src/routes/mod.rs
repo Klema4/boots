@@ -1,5 +1,6 @@
 mod bots;
 mod desktop;
+pub(crate) mod relay;
 pub(crate) mod live;
 mod connectors;
 mod memories;
@@ -18,6 +19,7 @@ use crate::state::AppState;
 
 pub fn api_v1() -> Router<AppState> {
     Router::new()
+        .route("/v1/models/desktop/{provider}", get(relay::upgrade))
         .route("/v1/live", get(live::upgrade))
         .route("/v1/info", get(info))
         .merge(pairing::routes())

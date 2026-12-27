@@ -75,12 +75,27 @@ pub(super) async fn upgrade(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Result<Response, StatusCode> {
+    let (viewer, expires) = authenticated_device(&state, &headers).await?;
+    // Subscribe before the initial snapshot so writes during reconnect aren't lost.
+    let rx = state.live.subscribe();
+    Ok(ws
+        // Clients send almost nothing here. The default takes 128 kB for each open app.
+        .read_buffer_size(1024)
+        .max_message_size(1024)
+        .max_frame_size(1024)
+        .on_upgrade(move |socket| serve(socket, viewer, expires, rx)))
+}
+
+pub(super) async fn authenticated_device(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(Uuid, i64), StatusCode> {
     let token = headers
         .get("authorization")
         .and_then(|h| h.to_str().ok())
         .and_then(|h| h.strip_prefix("Bearer "))
         .ok_or(StatusCode::UNAUTHORIZED)?;
-    let claims = verify_device_token(&state, token).map_err(|_| StatusCode::UNAUTHORIZED)?;
+    let claims = verify_device_token(state, token).map_err(|_| StatusCode::UNAUTHORIZED)?;
     let viewer = parse_entity_id(&claims.sub).map_err(|_| StatusCode::UNAUTHORIZED)?;
     if claims.exp <= now_unix()
         || sqlx::query("SELECT 1 FROM principals WHERE id=?")
@@ -92,14 +107,7 @@ pub(super) async fn upgrade(
     {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    // Subscribe before the initial snapshot so writes during reconnect aren't lost.
-    let rx = state.live.subscribe();
-    Ok(ws
-        // Clients send almost nothing here. The default takes 128 kB for each open app.
-        .read_buffer_size(1024)
-        .max_message_size(1024)
-        .max_frame_size(1024)
-        .on_upgrade(move |socket| serve(socket, viewer, claims.exp, rx)))
+    Ok((viewer, claims.exp))
 }
 
 async fn serve(

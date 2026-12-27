@@ -81,6 +81,26 @@ struct UpdateBotBody {
     avatar_shape: Option<String>,
 }
 
+async fn check_models(
+    state: &AppState,
+    chat: Option<&str>,
+    helper: Option<&str>,
+    roles: Option<&HashMap<String, String>>,
+) -> Result<(), axum::http::StatusCode> {
+    let policy = state.global_models.read().await;
+    for id in chat.into_iter().chain(helper).chain(
+        roles
+            .into_iter()
+            .flat_map(|r| r.values().map(String::as_str)),
+    ) {
+        let id = id.trim();
+        if !id.is_empty() && !policy.allows(id) {
+            return Err(axum::http::StatusCode::FORBIDDEN);
+        }
+    }
+    Ok(())
+}
+
 fn normalize_hex_color(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
@@ -133,7 +153,12 @@ async fn list_bots(
         .await
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    Ok(Json(rows.into_iter().filter_map(|r| r.into_bot_row().ok()).collect()))
+    let global = state.global_models.read().await;
+    Ok(Json(
+        rows.into_iter()
+            .filter_map(|r| r.into_bot_row(&global).ok())
+            .collect(),
+    ))
 }
 
 async fn get_bot(
@@ -170,6 +195,13 @@ async fn create_bot(
         .sub_agent_model
         .as_deref()
         .and_then(normalize_optional_field);
+    check_models(
+        &state,
+        chat_model.as_deref(),
+        sub_agent_model.as_deref(),
+        body.role_overrides.as_ref(),
+    )
+    .await?;
     let accent_color = body
         .accent_color
         .as_deref()
@@ -237,6 +269,13 @@ async fn update_bot(
         Some("") => Err(bad_request),
         value => Ok(value.map(str::to_owned)),
     };
+    check_models(
+        &state,
+        body.chat_model.as_deref(),
+        body.sub_agent_model.as_deref(),
+        body.role_overrides.as_ref(),
+    )
+    .await?;
     let name = required(&body.name)?;
     let instructions = required(&body.instructions)?;
     let color = match &body.accent_color {
@@ -350,7 +389,8 @@ async fn fetch_bot(
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(axum::http::StatusCode::NOT_FOUND)?;
 
-    row.into_bot_row()
+    let global = state.global_models.read().await;
+    row.into_bot_row(&global)
         .map(Json)
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)
 }
@@ -380,12 +420,21 @@ struct BotDbRow {
 }
 
 impl BotDbRow {
-    fn into_bot_row(self) -> anyhow::Result<BotRow> {
+    fn into_bot_row(
+        mut self,
+        policy: &crate::model_settings::GlobalModelSettings,
+    ) -> anyhow::Result<BotRow> {
+        self.chat_model = self.chat_model.filter(|id| policy.allows(id));
+        self.default_model = self.default_model.filter(|id| policy.allows(id));
+        self.sub_agent_model = self.sub_agent_model.filter(|id| policy.allows(id));
         let id = entity_id_to_string(&self.id)?;
-        let role_overrides = self
+        let mut role_overrides = self
             .role_overrides_json
             .as_deref()
             .and_then(|j| serde_json::from_str::<HashMap<String, String>>(j).ok());
+        if let Some(roles) = &mut role_overrides {
+            roles.retain(|_, id| policy.allows(id));
+        }
         Ok(BotRow {
             id,
             owned: self.owned,

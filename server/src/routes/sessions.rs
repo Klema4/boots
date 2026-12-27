@@ -1,9 +1,11 @@
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, State},
+    http::StatusCode,
     routing::{delete, get},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use boots_stream::providers::ChatRoute;
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -41,6 +43,12 @@ pub fn routes() -> Router<AppState> {
                 .post(post_message)
                 .layer(DefaultBodyLimit::max(MAX_MESSAGE_BODY_BYTES)),
         )
+        // Older servers ignore unknown JSON fields. A distinct path prevents
+        // a personal turn from silently using server credits on downgrade.
+        .route(
+            "/v1/sessions/{session_id}/routed",
+            axum::routing::post(post_routed).layer(DefaultBodyLimit::max(MAX_MESSAGE_BODY_BYTES)),
+        )
         .route("/v1/sessions/{session_id}/stop", axum::routing::post(stop_reply))
         .route(
             "/v1/sessions/{session_id}/messages/{seq}/react",
@@ -65,12 +73,7 @@ struct SessionSummary {
     created_at: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct MessageImage {
-    pub name: String,
-    pub mime_type: String,
-    pub data_base64: String,
-}
+pub use boots_stream::providers::MessageImage;
 
 #[derive(Serialize)]
 struct MessageRow {
@@ -147,6 +150,7 @@ pub(super) struct PostMessageBody {
     images: Vec<MessageImage>,
     #[serde(default)]
     model: Option<String>,
+    route: Option<ChatRoute>,
     /// Tells the bot where the user is when the message does not come from a Boots app.
     #[serde(skip)]
     place: Option<String>,
@@ -529,6 +533,18 @@ async fn create_session(
     }))
 }
 
+async fn post_routed(
+    State(state): State<AppState>,
+    auth: AuthPrincipal,
+    Path(session_id): Path<String>,
+    Json(body): Json<PostMessageBody>,
+) -> Result<axum::response::Response, StatusCode> {
+    if body.route.is_none() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    run_turn(state, auth, session_id, body, None).await
+}
+
 async fn post_message(
     State(state): State<AppState>,
     auth: AuthPrincipal,
@@ -569,8 +585,14 @@ pub(super) async fn run_turn(
 
     let (bot_bytes, stored_token_bytes, session_bytes, shared, owner) = row;
     // Only the owner of a private bot may receive its full prompt and propose calls.
-    let local = desktop.is_some();
-    if local && (shared || owner != principal.as_bytes()) {
+    let direct = desktop.is_some();
+    if body.route.is_some() && (direct || body.model.is_some()) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let personal = matches!(body.route, Some(ChatRoute::Personal { .. }));
+    let remote = matches!(body.route, Some(ChatRoute::Desktop { .. }));
+    let local = direct || remote;
+    if (local || personal) && (shared || owner != principal.as_bytes()) {
         return Err(axum::http::StatusCode::FORBIDDEN);
     }
     let bot_for_memory = bot_bytes.clone();
@@ -595,12 +617,51 @@ pub(super) async fn run_turn(
         trimmed_message
     };
 
+    let bot = Uuid::from_slice(&bot_bytes).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    // Reject forged, unavailable or stale choices before writing the user's message.
+    let mut desktop = desktop;
+    let mut computer_images = body.computer_images;
+    let mut selected = body.model;
+    let key = match &body.route {
+        Some(ChatRoute::Personal { key_id, .. }) => {
+            let id = parse_entity_id(key_id).map_err(|_| StatusCode::BAD_REQUEST)?;
+            Some(openrouter::ChatKey::Personal(
+                Secrets::personal_key(&state, principal, id).await?,
+            ))
+        }
+        _ if local => None,
+        _ => Secrets::openrouter_key(&state.config).map(openrouter::ChatKey::Server),
+    };
+    match body.route {
+        Some(ChatRoute::Desktop { provider }) => {
+            desktop = Some(
+                state
+                    .relays
+                    .reserve(principal, provider, session, bot, &images)?,
+            );
+            computer_images = provider != boots_stream::providers::Provider::Antigravity;
+        }
+        Some(ChatRoute::Personal { model, .. } | ChatRoute::Server { model }) => {
+            if key.is_none() {
+                return Err(StatusCode::SERVICE_UNAVAILABLE);
+            }
+            selected = Some(model);
+        }
+        None => {}
+    }
+    if let Some(id) = &selected {
+        if !crate::model_settings::valid_model(id) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        if !personal && !state.global_models.read().await.allows(id) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+    }
+
     let seq = append_user_message(&state, &session, &principal, stored_message, &images)
         .await
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let bot = Uuid::from_slice(&bot_bytes)
-        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
     state.chat_changed(bot, session, false).await;
     let active_connectors = if shared || images.is_empty() && is_chat_greeting(stored_message) {
         Vec::new()
@@ -633,7 +694,12 @@ pub(super) async fn run_turn(
             }
             crate::routes::runners::attach(&state, &mut tools, stored_message);
             if !stored_message.starts_with("/run local ") {
-                crate::routes::runners::terminal::attach(&state, &mut tools, !local || body.computer_images).await;
+                crate::routes::runners::terminal::attach(
+                    &state,
+                    &mut tools,
+                    !local || computer_images,
+                )
+                .await;
             }
             crate::routines::attach(&mut tools, body.timezone.as_deref());
             // Replies in a Discord chat are posted there anyway.
@@ -682,8 +748,8 @@ pub(super) async fn run_turn(
     let token_stream = if let Some(desktop) = desktop {
         openrouter::stream_desktop(desktop, history, tool_set, state.clone())
     } else {
-        let model = if let Some(m) = body.model.as_deref().filter(|_| !shared) {
-            m.to_string()
+        let model = if let Some(m) = selected {
+            m
         } else if !images.is_empty() {
             state
                 .role_model_for_bot(&bot_bytes, ModelRole::Vision)
@@ -695,7 +761,7 @@ pub(super) async fn run_turn(
                 .await
                 .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
         };
-        match Secrets::openrouter_key(&state.config) {
+        match key {
             Some(api_key) => {
                 match openrouter::stream_chat_with_tools(
                     model_client(),
@@ -709,11 +775,14 @@ pub(super) async fn run_turn(
                 {
                     Ok(s) => s,
                     Err(e) => {
-                        tracing::error!(%e, "openrouter failed, falling back to mock");
-                        openrouter::mock_stream(format!(
-                            "(OpenRouter error — mock reply) You said: {}",
-                            stored_message
-                        ))
+                        tracing::warn!(%e, "openrouter request failed");
+                        futures::stream::once(async {
+                            openrouter::TurnEvent::Failed(
+                                "OpenRouter request failed. Check the key, credits and model."
+                                    .into(),
+                            )
+                        })
+                        .boxed()
                     }
                 }
             }
@@ -738,8 +807,8 @@ pub(super) async fn run_turn(
         }
     };
 
-    // A desktop turn depends on that app's connection, so it has nothing to continue with.
-    let token_stream = if local {
+    // A mobile turn can continue on the connected computer when the phone sleeps.
+    let token_stream = if direct {
         token_stream
     } else {
         token_stream.take_until(state.on_stop(session)).boxed()
@@ -791,8 +860,8 @@ pub(super) async fn run_turn(
         drop(turn);
         memory_state.chat_changed(bot, session, false).await;
         let _ = done_tx.send(());
-        // A desktop turn must not silently incur OpenRouter memory work.
-        if local {
+        // Personal and desktop turns must not silently incur server charges.
+        if local || personal {
             return;
         }
         memory::schedule_post_turn_jobs(
@@ -809,7 +878,7 @@ pub(super) async fn run_turn(
         tx,
         done_rx,
         new_token.to_string(),
-        !local,
+        !direct,
     ))
 }
 
@@ -849,6 +918,7 @@ pub(crate) async fn ask(
         message: ask.text,
         images: ask.images,
         model: None,
+        route: None,
         place: Some(ask.place),
     };
     let auth = AuthPrincipal { principal_id: user.to_string() };

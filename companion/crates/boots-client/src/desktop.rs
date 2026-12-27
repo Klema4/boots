@@ -49,6 +49,7 @@ impl BootsClient {
             .await
             .context("Desktop providers need a current Boots server with WebSockets")?;
         let body = serde_json::to_string(&PostMessageBody {
+            route: None,
             computer_images,
             timezone: iana_time_zone::get_timezone().ok(),
             continuation_token,
@@ -102,14 +103,14 @@ impl BootsClient {
     }
 }
 
-fn check_reply(reply: &str) -> anyhow::Result<()> {
+pub(super) fn check_reply(reply: &str) -> anyhow::Result<()> {
     ensure!(!reply.trim().is_empty(), "Provider returned an empty reply");
     ensure!(reply.len() <= 1024 * 1024, "Provider reply is too long");
     Ok(())
 }
 
 // Keep idle proxies alive and drop the child as soon as the server leaves.
-async fn wait_for_reply(
+pub(super) async fn wait_for_reply(
     ws: &mut super::live::Socket,
     pending: impl Future<Output = anyhow::Result<String>>,
 ) -> anyhow::Result<String> {
