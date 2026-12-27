@@ -836,6 +836,7 @@ dependencies = [
  "boots-credentials",
  "boots-pairing",
  "chrono",
+ "embed-resource",
  "futures",
  "gpui",
  "gpui_platform",
@@ -850,6 +851,7 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "which",
+ "windows 0.62.2",
 ]
 
 [[package]]

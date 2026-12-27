@@ -115,7 +115,8 @@ actions!(
         SendMessage,
         SendMessageCmd,
         PairSubmit,
-        CancelOverlay
+        CancelOverlay,
+        Quit
     ]
 );
 
@@ -4307,14 +4308,27 @@ fn sync_motion_preference(cx: &mut App) {
     cx.set_reduce_motion(workspace.accessibilityDisplayShouldReduceMotion());
 }
 
+#[cfg(windows)]
+fn sync_motion_preference(cx: &mut App) {
+    use windows::UI::ViewManagement::UISettings;
+    if let Ok(enabled) = UISettings::new().and_then(|settings| settings.AnimationsEnabled()) {
+        cx.set_reduce_motion(!enabled);
+    }
+}
+
 pub fn init(cx: &mut App) {
     cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(
         include_bytes!("../assets/InstrumentSans.ttf"),
     )]).expect("load Instrument Sans");
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     sync_motion_preference(cx);
     line_input::register_line_input_bindings(cx);
+    cx.on_action(|_: &Quit, cx| cx.quit());
     cx.bind_keys([
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-q", Quit, None),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("alt-f4", Quit, None),
         KeyBinding::new("tab", FormTab, None),
         KeyBinding::new("shift-tab", FormTabPrev, None),
         KeyBinding::new("enter", SendMessage, Some("ComposerInput")),
@@ -4322,6 +4336,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", PairSubmit, Some("PairingInput")),
         KeyBinding::new("escape", CancelOverlay, None),
     ]);
+    #[cfg(target_os = "macos")]
+    cx.set_menus([gpui::Menu::new("Boots").items([gpui::MenuItem::action("Quit Boots", Quit)])]);
 
     let prefs = UiPrefs::load();
     let bounds = Bounds::centered(None, prefs.window_size.max(&MIN_WINDOW_SIZE), cx);
@@ -4366,7 +4382,7 @@ pub fn init(cx: &mut App) {
                         app.hide_vault_secret(cx);
                     }
                     cx.notify();
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", windows))]
                     if window.is_window_active() {
                         sync_motion_preference(cx);
                     }
