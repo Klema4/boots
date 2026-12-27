@@ -28,15 +28,17 @@ function opening() {
     .from(".window", { transformPerspective: 1450, transformOrigin: "50% 0%", rotationX: 6,
       scale: .961, y: 10, ease: "power1.out" }, 0);
 
-  reveal("#demo")
-    .from(".lights i", { scale: 0, stagger: .12 }, .12)
-    .from(".toolbar .tool, .chat-head > *", { y: 10, opacity: 0, stagger: .15 }, .15)
-    .from(".pinned button", { y: 15, scale: .87, opacity: 0, stagger: .11 }, .24)
-    .from(".roster > button", { x: -12, opacity: 0, stagger: .12 }, .41);
+  // The demo can already be in the first viewport. Its controls and text
+  // stay legible even before the first scroll or while restoring a tab.
+  gsap.timeline({ defaults: { duration: 1.18, ease: "power2.out" } })
+    .from(".lights i", { scale: .8, stagger: .12 }, .12)
+    .from(".toolbar .tool, .chat-head > *", { y: 5, stagger: .15 }, .15)
+    .from(".pinned button", { y: 6, scale: .95, stagger: .11 }, .24)
+    .from(".roster > button", { x: -5, stagger: .12 }, .41);
   reveal(".composer")
-    .from(".composer, .mobile-topic", { y: 14, opacity: 0, stagger: .16 })
-    .from(".composer > span", { rotation: -35, scale: .65 }, .15)
-    .from(".hint", { opacity: 0, y: 10 }, .24)
+    .from(".composer, .mobile-topic", { y: 7, stagger: .16 })
+    .from(".composer > span", { rotation: -22, scale: .9 }, .15)
+    .from(".hint", { y: 7 }, .24)
     .from(".hint svg", { rotation: -23, transformOrigin: "center" }, .4);
 }
 

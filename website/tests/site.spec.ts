@@ -287,3 +287,24 @@ test("the hero reveals the crew in order and leaves deep links ready", async ({ 
   await expect(page.locator("html")).toHaveClass(/live/);
   expect(await opacities()).toEqual([1, 1, 1, 1]);
 });
+
+test("the entire demo stays legible before, during and after its entrance", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 1228, height: 620 });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveClass(/live/);
+  const dimmed = await page.evaluate(async () => {
+    const targets = document.querySelectorAll("#demo :is(button, .bubble, .schedule li, .chat-head span, .details p)");
+    for (const top of [0, 360, 1130, 0, 360]) {
+      scrollTo({ top, behavior: "instant" });
+      await new Promise(requestAnimationFrame);
+      for (const target of targets) {
+        if (getComputedStyle(target).opacity !== "1") return target.className;
+      }
+    }
+    return null;
+  });
+  expect(dimmed).toBeNull();
+  await page.getByRole("button", { name: "Library" }).click();
+  await expect(page.locator(".memory-note")).toHaveCSS("opacity", "1");
+});

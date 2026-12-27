@@ -4,7 +4,8 @@ import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 import { IconArrowUp, IconBrain, IconClock, IconLayoutSidebarRight,
   IconMessage, IconPlayerPause, IconPlayerPlay, IconRefresh, IconSearch, IconX,
   IconPointer, IconChevronRight } from "@tabler/icons-react";
-import { reveal, useMotion } from "./motionTools";
+import { gsap } from "gsap";
+import { useMotion } from "./motionTools";
 import { Avatar } from "./Avatar";
 import { crew } from "./crew";
 import "./demo.css";
@@ -36,18 +37,18 @@ export function Demo() {
   }, [sent, selected, topic]);
 
   useMotion(thread, pane => {
-    const chat = reveal(pane)
-      .from(sent ? ".follow-up" : ".bubble", { opacity: .15, y: 14, duration: .94, stagger: .28 });
+    const chat = gsap.timeline({ defaults: { ease: "power2.out" } })
+      .from(sent ? ".follow-up" : ".bubble", { y: 8, scale: .984, duration: .94, stagger: .28 });
     if (!sent && pane.querySelector(".schedule")) {
-      chat.from(".schedule li", { opacity: 0, x: -9, duration: .86, stagger: .15 }, .45);
+      chat.from(".schedule li", { x: -6, duration: .86, stagger: .15 }, .45);
     }
   }, [sent, selected, topic]);
 
-  useMotion(workspace, pane => {
+  useMotion(workspace, () => {
     if (!side) return;
-    reveal(pane)
-      .from(".demo-tabs button, .details > p, .routine", { opacity: .25, y: 10, stagger: .13 })
-      .from(".memory-note, .thread-link", { x: 10, opacity: 0, stagger: .18 }, .14);
+    gsap.timeline({ defaults: { ease: "power2.out", duration: 1.05 } })
+      .from(".demo-tabs button, .details > p, .routine", { y: 5, stagger: .13 })
+      .from(".memory-note, .thread-link", { x: 6, stagger: .18 }, .14);
   }, [side, library, selected]);
 
   return (
