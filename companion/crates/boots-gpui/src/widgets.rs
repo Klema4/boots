@@ -2385,7 +2385,30 @@ pub fn composer_prompts_popover(
     frame.surface(menu)
 }
 
-pub fn floating_toast(message: SharedString, visible: bool, left: f32, right: f32) -> impl IntoElement {
+#[derive(Clone)]
+pub(crate) enum Toast {
+    Info(SharedString),
+    Error(SharedString),
+}
+
+pub(crate) fn error_notice(message: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(12.))
+        .py(px(9.))
+        .rounded(theme::radius_md())
+        .bg(theme::danger_bg())
+        .text_color(theme::danger_text())
+        .text_size(px(theme::CAPTION))
+        .line_height(px(18.))
+        .child(icons::icon(icons::IconName::AlertCircle, 17., theme::danger_text()))
+        .child(div().min_w_0().flex_1().child(message.into()))
+}
+
+pub fn floating_toast(toast: Toast, visible: bool, left: f32, right: f32) -> impl IntoElement {
     div()
         .absolute()
         .top(px(62.))
@@ -2394,8 +2417,9 @@ pub fn floating_toast(message: SharedString, visible: bool, left: f32, right: f3
         .px(px(theme::GUTTER))
         .flex()
         .justify_center()
-        .child(
-            div()
+        .child(match toast {
+            Toast::Error(message) => error_notice(message).flex_shrink_1().max_w(px(520.)),
+            Toast::Info(message) => div()
                 .min_w(px(0.))
                 .max_w(px(520.))
                 .text_center()
@@ -2408,7 +2432,7 @@ pub fn floating_toast(message: SharedString, visible: bool, left: f32, right: f3
                 .text_size(px(12.5))
                 .text_color(theme::text_primary())
                 .child(message),
-        )
+        })
         .with_spring(
             "toast-visibility",
             motion::response(visible).from(0.),

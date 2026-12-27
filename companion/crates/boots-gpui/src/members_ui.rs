@@ -136,12 +136,12 @@ impl BootsApp {
                     }
                     Err(_) if sharing => {
                         app.start_load_bots(cx);
-                        app.show_toast(
+                        app.show_error(
                             "Couldn’t update access. Check your connection and permissions.",
                             cx,
                         );
                     }
-                    Err(e) => app.show_toast(format!("Couldn't save changes: {e}"), cx),
+                    Err(e) => app.show_error(format!("Couldn't save changes: {e}"), cx),
                 }
             });
         })
@@ -168,7 +168,7 @@ impl BootsApp {
                             cx,
                         );
                     }
-                    Err(e) => app.show_toast(format!("Couldn’t create code: {e}"), cx),
+                    Err(e) => app.show_error(format!("Couldn’t create code: {e}"), cx),
                 }
             });
         })
@@ -235,7 +235,7 @@ impl BootsApp {
                             setting.public = public;
                         }
                     }
-                    Err(e) => app.show_toast(format!("Couldn't change registration: {e}"), cx),
+                    Err(e) => app.show_error(format!("Couldn't change registration: {e}"), cx),
                 }
                 app.load_members(cx);
             });

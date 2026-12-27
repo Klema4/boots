@@ -380,7 +380,8 @@ pub struct BootsApp {
     pub(crate) memory_search: Entity<LineInput>,
     pub(crate) status_line: SharedString,
     pub(crate) health_status: Option<SharedString>,
-    pub(crate) toast_message: Option<SharedString>,
+    pub(crate) toast_message: Option<crate::widgets::Toast>,
+    pairing_error: bool,
     pub(crate) toast_seq: u64,
     pub(crate) toast_visible: bool,
     pub(crate) bots: Vec<Bot>,
@@ -560,6 +561,7 @@ impl BootsApp {
             },
             health_status: None,
             toast_message: None,
+            pairing_error: false,
             toast_seq: 0,
             toast_visible: false,
             bots: Vec::new(),
@@ -618,14 +620,26 @@ impl BootsApp {
     }
 
     pub(crate) fn show_toast(&mut self, msg: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.notify_user(crate::widgets::Toast::Info(msg.into()), cx);
+    }
+
+    pub(crate) fn show_error(&mut self, msg: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.notify_user(crate::widgets::Toast::Error(msg.into()), cx);
+    }
+
+    fn notify_user(&mut self, toast: crate::widgets::Toast, cx: &mut Context<Self>) {
+        let duration = match toast {
+            crate::widgets::Toast::Info(_) => Duration::from_millis(2400),
+            crate::widgets::Toast::Error(_) => Duration::from_secs(5),
+        };
         self.toast_seq = self.toast_seq.wrapping_add(1);
         let seq = self.toast_seq;
-        self.toast_message = Some(msg.into());
+        self.toast_message = Some(toast);
         self.toast_visible = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(2400))
+                .timer(duration)
                 .await;
             if !matches!(this.update(cx, |app, cx| {
                 if app.toast_seq != seq {
@@ -758,7 +772,7 @@ impl BootsApp {
                 self.show_toast("Reading aloud…", cx);
             }
             Err(e) => {
-                self.show_toast(format!("Speech unavailable: {e}"), cx);
+                self.show_error(format!("Speech unavailable: {e}"), cx);
             }
         }
         cx.notify();
@@ -803,7 +817,7 @@ impl BootsApp {
                 }
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
-                        app.show_toast(format!("Reaction failed: {e}"), cx);
+                        app.show_error(format!("Reaction failed: {e}"), cx);
                     });
                 }
             }
@@ -816,7 +830,7 @@ impl BootsApp {
             image.format,
             ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Webp | ImageFormat::Gif
         ) {
-            self.show_toast("Unsupported image format", cx);
+            self.show_error("Unsupported image format", cx);
             return;
         }
         let current_images = self
@@ -825,14 +839,14 @@ impl BootsApp {
             .filter(|a| matches!(a.kind, AttachmentKind::Image { .. }))
             .count();
         if current_images >= MAX_IMAGES_PER_MESSAGE {
-            self.show_toast(
+            self.show_error(
                 format!("Up to {MAX_IMAGES_PER_MESSAGE} images per message"),
                 cx,
             );
             return;
         }
         if image.bytes.len() > MAX_IMAGE_BYTES {
-            self.show_toast("Image is too large (max 5 MB)", cx);
+            self.show_error("Image is too large (max 5 MB)", cx);
             return;
         }
         let name = format!("image-{}.{}", current_images + 1, image.format.extension());
@@ -906,7 +920,7 @@ impl BootsApp {
                         };
                         app.show_toast(msg, cx);
                     } else if let Some(notice) = skipped_notice {
-                        app.show_toast(notice, cx);
+                        app.show_error(notice, cx);
                     }
                     cx.notify();
                 });
@@ -1031,7 +1045,7 @@ impl BootsApp {
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
                         app.status_line = format!("Failed to load bots: {e}").into();
-                        app.show_toast(format!("Failed to load bots: {e}"), cx);
+                        app.show_error(format!("Failed to load bots: {e}"), cx);
                         cx.notify();
                     });
                 }
@@ -1093,7 +1107,7 @@ impl BootsApp {
                             return;
                         }
                         app.status_line = format!("Failed to load chats: {e}").into();
-                        app.show_toast(format!("Failed to load chats: {e}"), cx);
+                        app.show_error(format!("Failed to load chats: {e}"), cx);
                         cx.notify();
                     });
                 }
@@ -1196,7 +1210,7 @@ impl BootsApp {
                             app.chat_scroll.scroll_to_top_of_item(row + header);
                         }
                     }
-                    Err(e) => app.show_toast(format!("Failed to load messages: {e}"), cx),
+                    Err(e) => app.show_error(format!("Failed to load messages: {e}"), cx),
                 }
                 cx.notify();
             });
@@ -1213,7 +1227,7 @@ impl BootsApp {
             if let Err(e) = runtime::run(async move { client.stop_reply(&session).await }).await {
                 let _ = this.update(cx, |app, cx| {
                     if app.streaming {
-                        app.show_toast(format!("Could not stop the reply: {e}"), cx);
+                        app.show_error(format!("Could not stop the reply: {e}"), cx);
                     }
                 });
             }
@@ -1263,7 +1277,7 @@ impl BootsApp {
                         {
                             return;
                         }
-                        app.show_toast(format!("Failed to load messages: {e}"), cx);
+                        app.show_error(format!("Failed to load messages: {e}"), cx);
                     });
                 }
             }
@@ -1312,7 +1326,7 @@ impl BootsApp {
                             return;
                         }
                         app.status_line = format!("Session error: {e}").into();
-                        app.show_toast(format!("Session error: {e}"), cx);
+                        app.show_error(format!("Session error: {e}"), cx);
                         cx.notify();
                     });
                 }
@@ -1368,7 +1382,7 @@ impl BootsApp {
                 }
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
-                        app.show_toast(format!("Delete failed: {e}"), cx);
+                        app.show_error(format!("Delete failed: {e}"), cx);
                     });
                 }
             }
@@ -1383,7 +1397,8 @@ impl BootsApp {
         let url = self.url_field.read(cx).text().trim().to_string();
         let code = self.code_field.read(cx).text().to_string();
         let register = self.register;
-        if url.is_empty() || (!register && code.trim().len() < 4) {
+        self.pairing_error = url.is_empty() || (!register && code.trim().len() < 4);
+        if self.pairing_error {
             self.status_line = if register {
                 "Enter the server address."
             } else {
@@ -1427,6 +1442,7 @@ impl BootsApp {
                         app.fetch_connectors(cx);
                     }
                     Err(e) => {
+                        app.pairing_error = true;
                         app.status_line = e.to_string().into();
                     }
                 }
@@ -1438,7 +1454,7 @@ impl BootsApp {
 
     pub(crate) fn sign_out(&mut self, cx: &mut Context<Self>) {
         if let Err(e) = boots_pairing::clear_paired() {
-            self.show_toast(format!("Failed to clear credentials: {e}"), cx);
+            self.show_error(format!("Failed to clear credentials: {e}"), cx);
             return;
         }
         self.stop_speaking();
@@ -1556,7 +1572,7 @@ impl BootsApp {
         if !layout.groups.iter().any(|g| g.name == name)
             && let Err(message) = layout.edit("", Some(name))
         {
-            self.show_toast(message, cx);
+            self.show_error(message, cx);
             return;
         }
         if layout.group_of(id).is_some_and(|group| group.name != name) {
@@ -1621,7 +1637,7 @@ impl BootsApp {
 
     fn edit_group(&mut self, old: &str, new: Option<&str>, cx: &mut Context<Self>) {
         if let Err(message) = self.groups_mut().edit(old, new) {
-            self.show_toast(message, cx);
+            self.show_error(message, cx);
             return;
         }
         if old.is_empty() {
@@ -1829,7 +1845,7 @@ impl BootsApp {
         }
         let name = self.create_name_field.read(cx).text().trim().to_string();
         if name.is_empty() {
-            self.show_toast("Enter a name for your bot", cx);
+            self.show_error("Enter a name for your bot", cx);
             return;
         }
         let instructions_raw = self
@@ -1872,7 +1888,7 @@ impl BootsApp {
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
                         app.creating_bot = false;
-                        app.show_toast(format!("Create bot failed: {e}"), cx);
+                        app.show_error(format!("Create bot failed: {e}"), cx);
                         cx.notify();
                     });
                 }
@@ -1969,7 +1985,7 @@ impl BootsApp {
                             app.edit_shape =
                                 BlobShape::from_bot(prev_shape.as_deref(), &bot_id, idx);
                         }
-                        app.show_toast(format!("Failed to save avatar shape: {e}"), cx);
+                        app.show_error(format!("Failed to save avatar shape: {e}"), cx);
                         cx.notify();
                     });
                 }
@@ -2035,7 +2051,7 @@ impl BootsApp {
                                 theme::bot_accent_hex_for_index(idx, prev_color.as_deref());
                             app.sync_composer_theme(cx);
                         }
-                        app.show_toast(format!("Failed to save color: {e}"), cx);
+                        app.show_error(format!("Failed to save color: {e}"), cx);
                         cx.notify();
                     });
                 }
@@ -2053,7 +2069,7 @@ impl BootsApp {
         };
         let name = self.edit_name_field.read(cx).text().trim().to_string();
         if name.is_empty() {
-            self.show_toast("Bot name cannot be empty", cx);
+            self.show_error("Bot name cannot be empty", cx);
             return;
         }
         let instructions = self
@@ -2106,7 +2122,7 @@ impl BootsApp {
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
                         app.saving_bot = false;
-                        app.show_toast(format!("Update failed: {e}"), cx);
+                        app.show_error(format!("Update failed: {e}"), cx);
                         cx.notify();
                     });
                 }
@@ -2156,11 +2172,11 @@ impl BootsApp {
         let valid = self.bots.iter().any(|b| b.id == bot_id && b.owned && b.name == request.name);
         self.dismiss_removal(window, cx);
         if !valid || self.streaming || self.saving_bot {
-            self.show_toast("Bot state changed. Please try again.", cx);
+            self.show_error("Bot state changed. Please try again.", cx);
             return;
         }
         let Ok(client) = self.client() else {
-            self.show_toast("Could not connect to the server", cx);
+            self.show_error("Could not connect to the server", cx);
             return;
         };
         let verb = if permanent { "Delete" } else { "Archive" };
@@ -2211,7 +2227,7 @@ impl BootsApp {
                 }
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
-                        app.show_toast(format!("{verb} failed: {e}"), cx);
+                        app.show_error(format!("{verb} failed: {e}"), cx);
                     });
                 }
             }
@@ -2330,7 +2346,7 @@ impl BootsApp {
                 }
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
-                        app.show_toast(format!("Save failed: {e}"), cx);
+                        app.show_error(format!("Save failed: {e}"), cx);
                     });
                 }
             }
@@ -2363,7 +2379,7 @@ impl BootsApp {
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
                         app.health_status = Some(format!("Offline: {e}").into());
-                        app.show_toast(format!("Couldn't reach server: {e}"), cx);
+                        app.show_error(format!("Couldn't reach server: {e}"), cx);
                         cx.notify();
                     });
                 }
@@ -2427,7 +2443,7 @@ impl BootsApp {
                 match result {
                     Ok(()) if cleared => app.show_toast("Custom instructions cleared", cx),
                     Ok(()) => app.show_toast("Custom instructions saved", cx),
-                    Err(_) => app.show_toast("Couldn’t save custom instructions. Try again.", cx),
+                    Err(_) => app.show_error("Couldn’t save custom instructions. Try again.", cx),
                 }
                 cx.notify();
             });
@@ -2438,7 +2454,7 @@ impl BootsApp {
     pub(crate) fn save_display_name(&mut self, cx: &mut Context<Self>) {
         let name = self.display_name_field.read(cx).text().trim().to_string();
         if name.is_empty() {
-            self.show_toast("Display name cannot be empty", cx);
+            self.show_error("Display name cannot be empty", cx);
             return;
         }
         self.update_members(
@@ -2484,20 +2500,20 @@ impl BootsApp {
             return;
         };
         let Ok(client) = self.client() else {
-            self.show_toast("Not connected", cx);
+            self.show_error("Not connected", cx);
             return;
         };
         let request = self.session_request_seq;
         let selection = self.desktop_selection().cloned();
         if let Some(selection) = &selection {
             if !self.selected_bot().is_some_and(|bot| bot.owned && !bot.shared) {
-                self.show_toast("Shared bot · Choose Boots server in Settings → Models", cx);
+                self.show_error("Shared bot · Choose Boots server in Settings → Models", cx);
                 return;
             }
             if selection.provider == crate::providers::Provider::Antigravity
                 && self.attachments.iter().any(|a| matches!(a.kind, AttachmentKind::Image { .. }))
             {
-                self.show_toast("Antigravity supports text only. Remove images or switch provider.", cx);
+                self.show_error("Antigravity supports text only. Remove images or switch provider.", cx);
                 return;
             }
         }
@@ -2508,7 +2524,7 @@ impl BootsApp {
             Some(boots_client::providers::ChatRoute::Personal { .. })
         ) && !self.selected_bot().is_some_and(|b| b.owned && !b.shared)
         {
-            self.show_toast("Choose a server model for this shared bot", cx);
+            self.show_error("Choose a server model for this shared bot", cx);
             return;
         }
         let routed = route.is_some();
@@ -2649,7 +2665,7 @@ impl BootsApp {
                                         app.open_existing_session(&sid, cx);
                                     }
                                 }
-                                app.show_toast(format!("Reply failed: {error}"), cx);
+                                app.show_error(format!("Reply failed: {error}"), cx);
                                 break;
                             }
                             Ok(event) => {
@@ -2692,7 +2708,7 @@ impl BootsApp {
             let _ = this.update(cx, |app, cx| {
                 if app.session_request_seq == request && app.streaming {
                     app.finish_reply();
-                    app.show_toast("Reply interrupted", cx);
+                    app.show_error("Reply interrupted", cx);
                 }
             });
         })
@@ -2707,7 +2723,7 @@ impl BootsApp {
         let title = self.prompt_title_field.read(cx).text().trim().to_string();
         let body = self.prompt_body_field.read(cx).text().trim().to_string();
         if title.is_empty() || body.is_empty() {
-            self.show_toast("Enter both a title and prompt text", cx);
+            self.show_error("Enter both a title and prompt text", cx);
             return;
         }
         let id = format!("p-{}", chrono::Utc::now().timestamp_millis());
@@ -3053,6 +3069,7 @@ impl BootsApp {
                         !self.pairing,
                         cx.listener(|app, _, _, cx| {
                             app.register = !app.register;
+                            app.pairing_error = false;
                             app.code_field.update(cx, |f, cx| f.clear(cx));
                             app.status_line = if app.register {
                                 "Leave the password blank if the server doesn't require one."
@@ -3071,13 +3088,15 @@ impl BootsApp {
                             this.pair(cx);
                         }),
                     ))
-                    .child(
+                    .child(if self.pairing_error {
+                        crate::widgets::error_notice(self.status_line.clone())
+                    } else {
                         div()
                             .text_size(px(theme::CAPTION))
                             .text_center()
                             .text_color(theme::text_secondary())
-                            .child(self.status_line.clone()),
-                    ),
+                            .child(self.status_line.clone())
+                    }),
             )
     }
 

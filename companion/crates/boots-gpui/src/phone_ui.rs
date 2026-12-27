@@ -68,7 +68,7 @@ impl BootsApp {
                     Ok(pairing) => app.phone = Some(pairing),
                     Err(e) => {
                         app.phone = None;
-                        app.show_toast(format!("Couldn’t create code: {e}"), cx);
+                        app.show_error(format!("Couldn’t create code: {e}"), cx);
                     }
                 }
                 cx.notify();

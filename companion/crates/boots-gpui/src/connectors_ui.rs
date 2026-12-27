@@ -903,7 +903,7 @@ impl BootsApp {
                 }
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
-                        app.show_toast(format!("Failed to clear: {e}"), cx);
+                        app.show_error(format!("Failed to clear: {e}"), cx);
                     });
                 }
             },
@@ -1166,14 +1166,14 @@ impl BootsApp {
                         if status == "connected" {
                             app.show_toast(format!("{name} is healthy"), cx);
                         } else {
-                            app.show_toast(
+                            app.show_error(
                                 format!("{name}: {}", err.unwrap_or_else(|| "check failed".into())),
                                 cx,
                             );
                         }
                     }
                     Err(e) => {
-                        app.show_toast(format!("Test failed: {e}"), cx);
+                        app.show_error(format!("Test failed: {e}"), cx);
                     }
                 }
                 cx.notify();
@@ -1215,7 +1215,7 @@ impl BootsApp {
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
                         app.fetch_connectors(cx);
-                        app.show_toast(format!("Update failed: {e}"), cx);
+                        app.show_error(format!("Update failed: {e}"), cx);
                     });
                 }
             }
@@ -1261,7 +1261,7 @@ impl BootsApp {
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
                         app.fetch_connectors(cx);
-                        app.show_toast(format!("Update failed: {e}"), cx);
+                        app.show_error(format!("Update failed: {e}"), cx);
                     });
                 }
             }
@@ -1291,7 +1291,7 @@ impl BootsApp {
                 }
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| {
-                        app.show_toast(format!("Disconnect failed: {e}"), cx);
+                        app.show_error(format!("Disconnect failed: {e}"), cx);
                     });
                 }
             },
@@ -1321,7 +1321,7 @@ impl BootsApp {
             {
                 let _ = this.update(cx, |app, cx| {
                     app.fetch_connectors(cx);
-                    app.show_toast(format!("Update failed: {e}"), cx);
+                    app.show_error(format!("Update failed: {e}"), cx);
                 });
             }
         })

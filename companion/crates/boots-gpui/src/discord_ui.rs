@@ -42,7 +42,7 @@ impl BootsApp {
                 app.discord_saving = false;
                 match result {
                     Ok(saved) => app.discord = Some(saved),
-                    Err(e) => app.show_toast(format!("{e}"), cx),
+                    Err(e) => app.show_error(format!("{e}"), cx),
                 }
                 cx.notify();
             });
@@ -72,7 +72,7 @@ impl BootsApp {
             url.map(|url| {
                 compact_button(id, label, None, true, cx.listener(move |app, _, _, cx| {
                     if let Err(e) = open_url_in_browser(&url) {
-                        app.show_toast(format!("Could not open the browser: {e}"), cx);
+                        app.show_error(format!("Could not open the browser: {e}"), cx);
                     }
                 }))
             })

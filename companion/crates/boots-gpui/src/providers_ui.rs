@@ -145,7 +145,7 @@ impl BootsApp {
         let id = bot.id.clone();
         if let Some(provider) = provider {
             if let Err(e) = validate_model(&model) {
-                self.show_toast(e.to_string(), cx);
+                self.show_error(e.to_string(), cx);
                 return;
             }
             self.prefs.routes.remove(&id);
@@ -327,7 +327,11 @@ impl BootsApp {
                             })
                             .text_size(px(theme::CAPTION))
                             .line_height(px(18.))
-                            .text_color(theme::text_secondary())
+                            .text_color(if matches!(status, Some(Status::Failed(_))) {
+                                theme::danger_text()
+                            } else {
+                                theme::text_secondary()
+                            })
                             .child(description),
                     ),
             )

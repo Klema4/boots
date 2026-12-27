@@ -376,24 +376,24 @@ impl BootsApp {
                     );
                 }
                 if count == 0 && (separate_catalog || ui.error.is_none()) {
-                    list = list.child(message(
-                        if separate_catalog && models.is_empty() && catalog.is_some() {
-                            if manual {
-                                "No catalog. Check the key or enter a model ID."
-                            } else {
-                                "Catalog unavailable. Reopen to retry."
-                            }
-                        } else if models.is_empty() {
+                    if separate_catalog && models.is_empty() && catalog.is_some() {
+                        list = list.child(crate::widgets::error_notice(if manual {
+                            "No catalog. Check the key or enter a model ID."
+                        } else {
+                            "Catalog unavailable. Reopen to retry."
+                        }));
+                    } else {
+                        list = list.child(message(if models.is_empty() {
                             "Loading models…"
                         } else {
                             "No matching models"
-                        },
-                    ));
+                        }));
+                    }
                 }
             }
         }
         if let Some(error) = ui.error {
-            list = list.child(message(error));
+            list = list.child(crate::widgets::error_notice(error));
         }
         if let Some(ChatRoute::Personal { key_id, .. }) = selection
             && ui
@@ -401,12 +401,12 @@ impl BootsApp {
                 .as_ref()
                 .is_some_and(|i| !i.keys.iter().any(|k| &k.id == key_id))
         {
-            list = list.child(message("Connection removed. Choose another model."));
+            list = list.child(crate::widgets::error_notice("Connection removed. Choose another model."));
         }
         if let Some(ChatRoute::Server { model }) = selection
             && !ui.allowed(model)
         {
-            list = list.child(message("Model no longer allowed. Choose a server model."));
+            list = list.child(crate::widgets::error_notice("Model no longer allowed. Choose a server model."));
         }
         let mut loading = false;
         if private {
@@ -476,7 +476,7 @@ impl BootsApp {
                         ),
                     );
                     if let Some(Catalog::Failed(reason)) = catalog {
-                        list = list.child(message(reason.to_owned()));
+                        list = list.child(crate::widgets::error_notice(reason.to_owned()));
                     }
                     continue;
                 };

@@ -565,7 +565,7 @@ impl BootsApp {
             let _ = this.update(cx, |app, cx| {
                 app.routines.busy = false;
                 if res.is_err() {
-                    app.show_toast(
+                    app.show_error(
                         "Couldn’t change routine. Check its schedule or running status.",
                         cx,
                     );
@@ -619,7 +619,7 @@ impl BootsApp {
                         .py(px(10.))
                         .text_size(px(theme::CAPTION))
                         .line_height(px(18.))
-                        .text_color(theme::text_secondary())
+                        .text_color(if self.routines.error { theme::danger_text() } else { theme::text_secondary() })
                         .child(hint),
                 )
             })

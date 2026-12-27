@@ -173,7 +173,7 @@ impl BootsApp {
             .text_color(theme::text_secondary());
         let mut buttons = div().flex().flex_wrap().gap(px(5.));
         if let Some(message) = &ui.error {
-            detail = detail.child(message.clone())
+            detail = detail.child(crate::widgets::error_notice(message.clone()))
         }
         if let Some(v) = &ui.status {
             let mode = if v.runtime == "kvm" {

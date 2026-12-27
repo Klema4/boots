@@ -3,10 +3,10 @@ use crate::{
     icons::{self, IconName},
     line_input::LineInput,
     theme,
-    widgets::{compact_button, panel, settings_group_title, toggle_switch},
+    widgets::{compact_button, error_notice, panel, settings_group_title, toggle_switch},
 };
 use boots_client::providers::{ChatRoute, Providers};
-use gpui::{Context, Entity, Hsla, div, prelude::*, px};
+use gpui::{Context, Entity, Focusable, Hsla, div, prelude::*, px};
 use std::collections::HashMap;
 
 pub(crate) struct RouterUi {
@@ -91,6 +91,16 @@ fn note(text: impl Into<gpui::SharedString>) -> gpui::Div {
         .line_height(px(18.))
         .text_color(theme::text_secondary())
         .child(text.into())
+}
+
+fn provider_error(status: Option<reqwest::StatusCode>) -> &'static str {
+    use reqwest::StatusCode;
+    match status {
+        Some(StatusCode::NOT_FOUND) => "Personal providers need Boots server 0.2.0 or later. Update the server, then retry.",
+        Some(StatusCode::UNAUTHORIZED) => "Your session expired. Pair this device again to load providers.",
+        Some(StatusCode::FORBIDDEN) => "Access denied. Check your account permissions with the server owner.",
+        _ => "Couldn’t load providers. Check your connection to the Boots server and retry.",
+    }
 }
 
 pub(super) fn search_box(field: &Entity<LineInput>) -> gpui::Div {
@@ -258,10 +268,16 @@ impl BootsApp {
                 {
                     return None;
                 }
-                let Ok(info) = result else {
-                    ui.error = Some("Cannot load providers. Check your Boots server.");
-                    cx.notify();
-                    return None;
+                let info = match result {
+                    Ok(info) => info,
+                    Err(error) => {
+                        ui.info = None;
+                        ui.error = Some(provider_error(
+                            error.downcast_ref::<reqwest::Error>().and_then(reqwest::Error::status),
+                        ));
+                        cx.notify();
+                        return None;
+                    }
                 };
                 if editing {
                     ui.draft = info.allowed_models.clone();
@@ -378,7 +394,7 @@ impl BootsApp {
                             cx,
                         );
                     }
-                    Err(e) => app.show_toast(e.to_string(), cx),
+                    Err(e) => app.show_error(e.to_string(), cx),
                 }
                 cx.notify();
             });
@@ -388,6 +404,32 @@ impl BootsApp {
 
     pub(crate) fn router_settings(&self, accent: Hsla, cx: &Context<Self>) -> impl IntoElement {
         let ui = &self.provider_settings.router;
+        let section = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .child(settings_group_title("Personal model providers"));
+        // An unavailable provider directory is different from an empty search.
+        // Don't ask for a secret when there is no provider to save it to.
+        if ui.info.as_ref().is_none_or(|info| info.api.is_empty()) {
+            let error = if ui.info.is_some() {
+                Some("Update your Boots server to connect personal providers.")
+            } else {
+                ui.error
+            };
+            return section.child(match error {
+                Some(reason) => error_notice(reason).child(provider_action(
+                    "retry-providers",
+                    IconName::Refresh,
+                    "Retry",
+                    cx.listener(|app, _, _, cx| {
+                        app.refresh_router(true, cx);
+                        cx.notify();
+                    }),
+                )),
+                None => note("Loading providers…").p(px(12.)),
+            });
+        }
         let mut keys = panel().text_color(theme::text_primary()).p(px(14.)).gap(px(10.))
             .child(note("Keys are encrypted on your Boots server. Use a server you trust. Choose a key in a private chat to send context and tool results to that provider."));
         for (info, key) in ui
@@ -470,10 +512,13 @@ impl BootsApp {
                     provider.map_or("Choose provider", |p| &p.name).to_owned(),
                     None,
                     !ui.saving,
-                    cx.listener(|app, _, _, cx| {
+                    cx.listener(|app, _, window, cx| {
                         let ui = &mut app.provider_settings.router;
                         ui.choosing = !ui.choosing;
                         ui.provider_search.update(cx, |f, cx| f.clear(cx));
+                        if ui.choosing {
+                            window.focus(&ui.provider_search.read(cx).focus_handle(cx), cx);
+                        }
                         cx.notify();
                     }),
                 )),
@@ -485,13 +530,18 @@ impl BootsApp {
                 .flex()
                 .flex_col()
                 .max_h(px(198.))
-                .overflow_y_scroll();
-            for p in ui
+                .overflow_y_scroll()
+                .on_scroll(|_, _, cx| cx.stop_propagation());
+            let mut matching = ui
                 .info
                 .iter()
                 .flat_map(|i| &i.api)
                 .filter(|p| matches_query(&format!("{} {}", p.id, p.name), &query))
-            {
+                .peekable();
+            if matching.peek().is_none() {
+                rows = rows.child(note("No matching providers").p(px(8.)));
+            }
+            for p in matching {
                 let id = p.id.clone();
                 let selected = id == ui.provider;
                 rows = rows.child(
@@ -532,16 +582,10 @@ impl BootsApp {
         }
         if let Some(p) = provider {
             keys = keys.child(note(p.hint.clone()));
-        } else if ui.info.is_some() {
-            keys = keys.child(note("Update your Boots server to connect more providers."));
         }
-        let block = div()
-            .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .child(settings_group_title("Personal model providers"))
+        let block = section
             .child(
-                keys.when(!secure && !ui.choosing, |el| el.child(note(
+                keys.when(!secure && !ui.choosing, |el| el.child(error_notice(
                     "Save keys over HTTPS or on the computer running your Boots server. You can still select saved connections or use Kilo Free."
                 )))
                     .when(secure && custom, |el| el.child(ui.endpoint.clone()))
@@ -575,7 +619,7 @@ impl BootsApp {
                             )),
                     ),
             )
-            .when_some(ui.error, |el, error| el.child(note(error).p(px(10.))));
+            .when_some(ui.error, |el, error| el.child(error_notice(error).mt(px(8.))));
         if !self.admin() || !ui.info.as_ref().is_some_and(|i| i.server) {
             return block;
         }
@@ -612,6 +656,7 @@ impl BootsApp {
                 .id("allowed-models")
                 .max_h(px(202.))
                 .overflow_y_scroll()
+                .on_scroll(|_, _, cx| cx.stop_propagation())
                 .flex()
                 .flex_col()
                 .gap(px(2.));
@@ -697,5 +742,22 @@ impl BootsApp {
                     }),
                 ))),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::StatusCode;
+
+    #[test]
+    fn distinguishes_an_old_server_from_authentication_and_network_failures() {
+        let missing = provider_error(Some(StatusCode::NOT_FOUND));
+        assert!(missing.contains("Update the server"));
+        assert_ne!(missing, provider_error(None));
+        assert_ne!(missing, provider_error(Some(StatusCode::UNAUTHORIZED)));
+        assert_ne!(missing, provider_error(Some(StatusCode::FORBIDDEN)));
+        assert!(matches_query("openrouter OpenRouter", "OpenRouter"));
+        assert!(!matches_query("openrouter OpenRouter", "nonexistent"));
     }
 }

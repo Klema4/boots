@@ -115,7 +115,7 @@ impl BootsApp {
                 return;
             }
             if content.chars().count() > 500 {
-                self.show_toast("Use up to 500 characters", cx);
+                self.show_error("Use up to 500 characters", cx);
                 return;
             }
         }
@@ -152,9 +152,9 @@ impl BootsApp {
                 app.memory.busy = false;
                 if result.is_err() {
                     if app.memory.editing.is_some() {
-                        app.show_toast("Save failed. Cancel and refresh to check for changes.", cx);
+                        app.show_error("Save failed. Cancel and refresh to check for changes.", cx);
                     } else {
-                        app.show_toast("Couldn’t update memory. Try again.", cx);
+                        app.show_error("Couldn’t update memory. Try again.", cx);
                     }
                 } else {
                     if delete.is_none() {

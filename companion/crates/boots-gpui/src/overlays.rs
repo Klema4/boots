@@ -964,9 +964,7 @@ impl BootsApp {
                         InstructionsState::Idle | InstructionsState::Loading => {
                             div().child("Loading…").into_any_element()
                         }
-                        InstructionsState::Failed => div()
-                            .flex().items_center().justify_between()
-                            .child("Couldn’t load custom instructions.")
+                        InstructionsState::Failed => crate::widgets::error_notice("Couldn’t load custom instructions.")
                             .child(compact_button("retry-instructions", "Retry", None, true,
                                 cx.listener(|this, _, _, cx| this.load_instructions(cx)),
                             ))
