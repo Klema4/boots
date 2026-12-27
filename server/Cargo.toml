@@ -32,6 +32,8 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 reqwest.workspace = true
 ring = "0.17"
+ml-kem = { version = "0.3.8", features = ["getrandom", "zeroize"] }
+zeroize = "1"
 toml = "0.8"
 url = "2"
 qrcode = { version = "0.15", default-features = false }

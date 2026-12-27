@@ -423,6 +423,39 @@ fn stream_turn(
             };
 
             let calls: Vec<ToolCall> = pending_calls.into_values().collect();
+            // A vault action must be isolated from external input and other actions.
+            // Never forward arguments, authentication data or API responses to the UI.
+            use boots_stream::vault::{KEY, PASSWORD, READ};
+            if calls.iter().any(|c| matches!(c.function.name.as_str(), KEY | PASSWORD | READ)) {
+                if round != 0 || calls.len() != 1 || !ts.definitions.iter().any(|d| d.function.name == calls[0].function.name) {
+                    yield TurnEvent::Failed("Request one vault action in a private chat. No action performed.".into());
+                    break;
+                }
+                let call = &calls[0];
+                if call.function.name != READ {
+                    match crate::vault::request(&call.function.arguments) {
+                        Some(summary) => {
+                            // A tool-only reply still needs nonempty message content for history.
+                            if round_text.trim().is_empty() {
+                                yield TurnEvent::TextDelta("Use the secure form below to keep your credential out of chat.".into());
+                            }
+                            yield TurnEvent::ToolCompleted {connector:"Vault".into(), tool:call.function.name.clone(), summary, ok:true};
+                        }
+                        None => yield TurnEvent::Failed("Invalid vault request.".into()),
+                    }
+                    break;
+                }
+                let result = crate::vault::read(&state, ts, &call.function.arguments).await;
+                let (ok, summary, data) = match result {
+                    Ok((name, data)) => (true, format!("Read using {name}"), data),
+                    Err(message) => (false, "Vault read failed".to_owned(), serde_json::json!({"error":message})),
+                };
+                yield TurnEvent::ToolCompleted {connector:"Vault".into(), tool:READ.into(), summary, ok};
+                messages.push(ChatMessage::assistant_tool_calls(Some(round_text), calls.clone()));
+                messages.push(ChatMessage::tool_result(call.id.clone(), data.to_string()));
+                tool_defs = None;
+                continue;
+            }
             // A clarification ends the turn before any sibling action can execute.
             if ts.chat.is_some() && let Some(call) = calls.iter().find(|c| c.function.name == crate::questions::TOOL) {
                 if let Some(q) = boots_stream::Question::parse(&call.function.arguments) {
@@ -510,7 +543,7 @@ fn stream_turn(
             // A consultation occupies one turn. Neither the recipient nor the
             // sender can trigger actions based on the other bot's response.
             if let Some(defs) = &mut tool_defs {
-                defs.retain(|d| !matches!(d.function.name.as_str(), bot_messages::TOOL | runners::TOOL | runners::terminal::TOOL));
+                defs.retain(|d| !matches!(d.function.name.as_str(), bot_messages::TOOL | runners::TOOL | runners::terminal::TOOL | KEY | PASSWORD | READ));
             }
             if calls.iter().any(|c| c.function.name == bot_messages::TOOL) {
                 tool_defs = None;

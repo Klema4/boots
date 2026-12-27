@@ -1,3 +1,4 @@
+pub mod vault;
 use anyhow::Context;
 use async_stream::stream;
 use boots_stream::parse_ndjson_line;
