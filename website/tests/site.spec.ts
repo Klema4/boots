@@ -238,3 +238,36 @@ test("inside each scene, motion finishes and honors a live change to reduced mot
   await expect(page.locator(".command")).toContainText("boots-gpui");
   await expect(page.locator(".command")).toHaveCSS("transform", "none");
 });
+
+test("every lineup blink stays centered on the eyes while the bot moves", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const lineup = page.locator(".lineup");
+  await expect(lineup.locator("button").first()).toBeEnabled();
+  await lineup.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await expect(lineup.locator("button").first()).toHaveCSS("opacity", "1");
+  const samples = await lineup.evaluate(async row => {
+    const groups = Array.from(row.querySelectorAll<SVGGElement>(".eyes, .lids"));
+    const samples = groups.map(() => ({ minScale: 1, maxDrift: 0 }));
+    row.querySelectorAll("button").forEach(button => button.click());
+    for (let frame = 0; frame < 18; frame++) {
+      await new Promise(requestAnimationFrame);
+      groups.forEach((eyes, i) => {
+        // Remove the bot's own tilt and translation before comparing eye centers.
+        const face = eyes.parentNode as SVGGElement;
+        const local = face.getScreenCTM()!.inverse().multiply(eyes.getScreenCTM()!);
+        const box = eyes.getBBox();
+        const y = box.y + box.height / 2;
+        const drift = Math.abs(new DOMPoint(0, y).matrixTransform(local).y - y);
+        samples[i].minScale = Math.min(samples[i].minScale, local.d);
+        samples[i].maxDrift = Math.max(samples[i].maxDrift, drift);
+      });
+    }
+    return samples;
+  });
+  expect(samples).toHaveLength(7);
+  for (const { minScale, maxDrift } of samples) {
+    expect(minScale).toBeLessThan(.8);
+    expect(maxDrift).toBeLessThan(.01);
+  }
+});

@@ -199,7 +199,11 @@ main#top { position: relative; }
   .hero p { max-width: 90%; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  :is(.preview, .chat-head, .pinned, .manuals, .wordmark) .eyes { animation: blink 5.3s infinite; }
+  :is(.preview, .chat-head, .pinned, .manuals, .wordmark) .eyes {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: blink 5.3s infinite;
+  }
   :is(.pinned button, .manuals a):nth-child(2n) .eyes { animation-delay: -1.6s; }
   :is(.pinned button, .manuals a):nth-child(3n) .eyes { animation-delay: -3.1s; }
 }

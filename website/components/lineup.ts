@@ -65,8 +65,10 @@ export function animateLineup(row: HTMLElement, signal: AbortSignal) {
       repeat: -1, yoyo: true, ease: "sine.inOut", paused: true,
     }));
     const blink = gsap.timeline({ paused: true, repeat: -1, repeatDelay: 2 + i * .31 });
+    // GSAP resolves this origin against the eye bounds and writes an SVG
+    // matrix. A CSS fill-box origin here would apply the offset twice.
     const close = { scaleY: eyes.matches(".lids") ? .38 : .1, transformOrigin: "50% 50%",
-      duration: .085, repeat: 1, yoyo: true, ease: "sine.inOut" };
+      duration: .115, repeat: 1, yoyo: true, ease: "sine.inOut" };
     const blinkAt = .38 + (i * 1.53) % 2.9;
     blink.to(eyes, close, blinkAt);
     if (i === 3 || i === 6) blink.to(eyes, close, "+=.13");
