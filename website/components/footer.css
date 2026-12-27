@@ -21,7 +21,7 @@ footer { padding-top: clamp(52px, 6vw, 90px); background: #101015; color: white;
   font-size: 15px;
   color: #b6b8c5;
   padding: 6px 0;
-  transition: color .35s;
+  transition: color .16s;
 }
 .to-top { color: white; }
 .footer-directory-links a::before {
@@ -32,7 +32,9 @@ footer { padding-top: clamp(52px, 6vw, 90px); background: #101015; color: white;
   border: solid #777986;
   border-width: 0 0 1px 1px;
 }
-.footer-directory a:hover { color: #ffb765; }
+@media (hover: hover) and (pointer: fine) {
+  .footer-directory a:hover { color: #ffb765; }
+}
 .horizon {
   position: relative;
   height: clamp(102px, 15vw, 246px);

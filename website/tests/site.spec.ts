@@ -205,7 +205,7 @@ test("the skill cards update Nova's reply on desktop and on a phone", async ({ p
     await page.goto("/");
     const skills = page.locator(".skill");
     await expect(skills).toHaveCount(4);
-    await expect(page.locator(".inline-example")).toHaveCount(0);
+    await expect(page.locator('.inline-example[data-expanded="true"]')).toHaveCount(0);
     for (const [index, topic] of ["subject lines", "Friday", "pottery class", "new mugs"].entries()) {
       await skills.nth(index).click();
       await expect(skills.nth(index)).toHaveAttribute("aria-pressed", "true");
@@ -343,22 +343,31 @@ test("chat details slide both ways and switching bots cancels a typing reply", a
 
 test("FAQ expands, reverses in flight and keeps native keyboard behavior", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.clock.install();
   await page.goto("/#faq");
   const summary = page.locator("summary").first();
   const answer = page.locator(".answer").first();
   await expect(page.locator("html")).toHaveClass(/live/);
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
   const fraction = () => answer.evaluate(el => parseFloat(el.style.getPropertyValue("--answer-size")));
   await summary.press("Enter");
-  await expect.poll(fraction, { intervals: [24, 50] }).toBeGreaterThan(.1);
+  await page.clock.runFor(150);
+  expect(await fraction()).toBeGreaterThan(.1);
   expect(await fraction()).toBeLessThan(1);
   await summary.press("Space");
+  await page.clock.runFor(400);
   await expect(answer).toBeHidden();
   await summary.press("Enter");
-  await expect.poll(fraction).toBe(1);
+  await page.clock.runFor(400);
+  expect(await fraction()).toBe(1);
   await summary.press("Space");
-  await expect.poll(fraction, { intervals: [24, 50] }).toBeLessThan(.9);
+  await page.clock.runFor(150);
+  expect(await fraction()).toBeLessThan(.9);
+  expect(await fraction()).toBeGreaterThan(0);
   await summary.press("Enter");
-  await expect.poll(fraction).toBe(1);
+  await page.clock.runFor(400);
+  expect(await fraction()).toBe(1);
+  await page.clock.resume();
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(answer).toBeVisible();
   await summary.press("Enter");

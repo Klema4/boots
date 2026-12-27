@@ -9,10 +9,10 @@ import { reveal, useMotion } from "./motionTools";
 
 function opening() {
   gsap.timeline({ defaults: { ease: "power2.out", duration: 1.24 } })
-    .from("header .wordmark, nav a, .menu-toggle, .github", { opacity: .25, y: -11, stagger: .06 }, 0)
+    .from("header .wordmark, nav a, .menu-toggle, .github", { y: -7, stagger: .045, duration: .6, clearProps: "transform" }, 0)
     .from(".headline-line > span", { yPercent: 105, rotation: 4, transformOrigin: "0 100%", stagger: .115 }, 0)
     .from(".hero p", { y: 17, opacity: 0 }, .23)
-    .from(".hero-actions .button", { y: 15, scale: .96, opacity: 0, stagger: .13 }, .37)
+    .from(".hero-actions .button", { y: 12, scale: .97, stagger: .08, duration: .76, clearProps: "transform" }, .37)
     .from(".hero-actions svg", { opacity: 0, x: -7, stagger: .14 }, .62)
     .from(".trail", { strokeDashoffset: 96, opacity: 0, duration: 2.45 }, .12)
     .from(".sky .glint", { scale: 0, rotation: -75, stagger: .13, ease: "back.out(1.05)" }, .4);
@@ -36,21 +36,21 @@ function opening() {
 function chapters(root: HTMLElement, signal: AbortSignal) {
   root.querySelectorAll(".chapter-copy").forEach(copy => {
     reveal(copy).from(copy.querySelectorAll(":scope > :not(.scout)"), {
-      y: 24, stagger: .15, opacity: 0, clearProps: "transform,opacity",
+      y: 18, stagger: .09, duration: .88, clearProps: "transform",
     });
   });
   animateBento(root, signal);
   animateLineup(root.querySelector(".lineup")!, signal);
   reveal(".studio-intro h2")
-    .from(".studio-intro > :not(.lineup)", { y: 20, opacity: 0, stagger: .15 })
+    .from(".studio-intro > :not(.lineup)", { y: 16, stagger: .09, clearProps: "transform" })
     .from(".studio-intro .button svg", { x: -10, opacity: 0 }, .48);
 
   animateFaq(root, signal);
-  reveal(".start h2").from(".start h2, .start > p", { y: 18, opacity: 0, stagger: .16 });
+  reveal(".start h2").from(".start h2, .start > p", { y: 14, stagger: .09 });
   reveal(".terminal")
-    .from(".terminal", { scale: .98, y: 30, duration: 1.5 })
-    .from(".steps button", { y: 16, stagger: .16, ease: "back.out(1.1)" }, .09)
-    .from(".steps img", { rotation: -16, scale: .7, transformOrigin: "center", stagger: .16, ease: "back.out(1.6)" }, .2)
+    .from(".terminal", { scale: .99, y: 16, duration: .94, clearProps: "transform" })
+    .from(".steps button", { y: 9, stagger: .08, duration: .65, ease: "power2.out", clearProps: "transform" }, .09)
+    .from(".steps img", { rotation: -12, scale: .91, transformOrigin: "center", stagger: .11, ease: "back.out(1.25)" }, .2)
     .from(".shell-bar > svg", { x: -8, ease: "back.out(1.45)" }, .44);
 }
 

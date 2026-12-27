@@ -4,7 +4,9 @@
 .page-title h1 { font-size: clamp(44px, 6vw, 88px); }
 .page-title p { color: #29374a; font-size: clamp(17px, 1.4vw, 20px); margin: 16px auto; }
 .inline-link { display: inline-flex; gap: 5px; align-items: center; font-weight: 580; }
-.inline-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+@media (hover: hover) and (pointer: fine) {
+  .inline-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+}
 .filters { display: grid; gap: 10px; grid-template-columns: 1fr auto auto; }
 .filters label, .filters select { background: white; border-radius: 18px; border: 1px solid #dddfe5; padding: 15px 20px; min-width: 0; }
 .filters label { display: flex; align-items: center; gap: 10px; }
@@ -31,16 +33,22 @@
   .filters select { padding: 12px 6px; font-size: 14px; }
 }
 .manuals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px; }
-.manuals a { background: white; border-radius: 26px; padding: 28px; box-shadow: 0 0 0 1px #19234209, 0 10px 24px #19234209; }
-.manuals .avatar { font-size: 64px; transition: transform .33s; }
-.manuals a:hover .avatar { transform: rotate(12deg) translateY(-5px); }
+.manuals a:active { scale: .985; }
+.manuals a { transition: scale .16s var(--ease-out); background: white; border-radius: 26px; padding: 28px; box-shadow: 0 0 0 1px #19234209, 0 10px 24px #19234209; }
+.manuals .avatar { font-size: 64px; transition: transform .3s var(--ease-out); }
+@media (hover: hover) and (pointer: fine) {
+  .manuals a:hover .avatar { transform: rotate(12deg) translateY(-5px); }
+}
 .manuals h2 { font-size: 25px; margin: 24px 0 12px; display: flex; justify-content: space-between; gap: 6px; }
 .manuals p { color: var(--muted); }
 .reader { display: grid; grid-template-columns: 248px 1fr; gap: 4%; align-items: start; }
 .reader aside { position: sticky; top: 24px; padding-top: 20px; }
 .reader aside a { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 14px; }
 .reader aside a:first-child { font: 600 26px var(--display); letter-spacing: -.03em; margin-bottom: 12px; }
-.reader aside a:hover, .reader aside a[aria-current] { background: white; }
+.reader aside a[aria-current] { background: white; }
+@media (hover: hover) and (pointer: fine) {
+  .reader aside a:hover { background: white; }
+}
 .reader aside .avatar { font-size: 27px; }
 .reader article { border-radius: 28px; background: white; box-shadow: 0 8px 48px #10205009; padding: clamp(24px, 4vw, 60px); min-width: 0; overflow-wrap: anywhere; }
 .reader h1 { font-size: clamp(36px, 4vw, 58px); margin-bottom: 16px; }

@@ -51,9 +51,9 @@ export function Features() {
   const grid = useRef<HTMLDivElement>(null);
   useMotion(grid, () => {
     if (active === null) return;
-    gsap.timeline({ defaults: { ease: "power2.out", duration: .85 } })
-      .from(".skill[aria-pressed=true] .pick svg", { rotation: -55, scale: .6, transformOrigin: "center" })
-      .from(".example p, .inline-example", { opacity: .25, y: 9 }, 0);
+    gsap.timeline({ defaults: { ease: "power2.out", duration: .27 } })
+      .from(".skill[aria-pressed=true] .pick svg", { rotation: -30, scale: .9, transformOrigin: "center" })
+      .from(".example p", { y: 5 }, 0);
   }, [active]);
   return (
     <section className="features" id="features" aria-labelledby="features-title">
@@ -68,7 +68,7 @@ export function Features() {
           <Guide name="Nova" />
           <div className="example" id="nova-example" aria-live="polite" aria-atomic="true">
             <span>Nova</span>
-            <p key={active}>{features[active ?? 0].example}</p>
+            <p>{features[active ?? 0].example}</p>
           </div>
         </div>
         {features.map(({ title, description, art, example }, index) => (
@@ -80,7 +80,9 @@ export function Features() {
               <span className="pick" aria-hidden="true">{(active ?? 0) === index ? <IconCheck /> : <IconPlus />}</span>
             </span>
             <span className="skill-art" aria-hidden="true">{art}</span>
-            {active === index && <span className="inline-example" aria-hidden="true"><b>Nova</b> {example}</span>}
+            <span className="inline-example" aria-hidden="true" data-expanded={active === index}>
+              <span><b>Nova</b> {example}</span>
+            </span>
           </button>
         ))}
       </div>

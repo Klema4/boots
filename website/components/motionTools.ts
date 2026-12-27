@@ -30,6 +30,6 @@ export function useMotion<T extends HTMLElement>(
 export function reveal(trigger: Element | string) {
   return gsap.timeline({
     defaults: { duration: 1.15, ease: "power2.out" },
-    scrollTrigger: { trigger, start: "clamp(top 96%)", toggleActions: "play none none reset" },
+    scrollTrigger: { trigger, start: "clamp(top 96%)", once: true },
   });
 }

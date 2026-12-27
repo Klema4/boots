@@ -26,7 +26,9 @@
 }
 .faq h2 { margin: 16px 0 22px; max-width: 6em; }
 .faq .chapter-copy a { display: inline-flex; gap: 7px; align-items: center; font-size: 17px; font-weight: 580; }
-.faq .chapter-copy a:hover { text-decoration: underline; text-underline-offset: 4px; }
+@media (hover: hover) and (pointer: fine) {
+  .faq .chapter-copy a:hover { text-decoration: underline; text-underline-offset: 4px; }
+}
 .scout { position: relative; width: min(60%, 220px); margin: 52px 0 0 12%; }
 .scout span {
   position: absolute;
@@ -38,8 +40,10 @@
 }
 .scout span + span { top: 10%; left: -12%; right: auto; font-size: clamp(25px, 3.3vw, 52px); color: #ffa7b5; rotate: -25deg; }
 .questions { display: grid; gap: 10px; }
-.questions details { background: #f5f5f7; border-radius: 24px; transition: background-color .5s; }
-.questions details:hover { background: #efeff3; }
+.questions details { background: #f5f5f7; border-radius: 24px; transition: background-color .2s; }
+@media (hover: hover) and (pointer: fine) {
+  .questions details:hover { background: #efeff3; }
+}
 .questions details[open] { background: #ffe6eb; }
 .questions summary {
   display: flex;
@@ -56,7 +60,8 @@
 .questions details:has(summary:focus-visible) { outline: 3px solid #2066ed; outline-offset: 3px; }
 .questions details:has(summary:focus-visible) summary { outline: none; }
 .questions summary::-webkit-details-marker { display: none; }
-.expand { display: grid; place-items: center; width: 38px; height: 38px; flex: none; background: white; border-radius: 50%; }
+.questions summary:active .expand { scale: .94; }
+.expand { transition: scale .16s var(--ease-out); display: grid; place-items: center; width: 38px; height: 38px; flex: none; background: white; border-radius: 50%; }
 details[open] .expand { background: var(--ink); color: white; transform: rotate(45deg); }
 .answer { display: grid; grid-template-rows: var(--answer-size, 1fr); }
 .answer > div { overflow: hidden; }

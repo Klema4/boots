@@ -19,20 +19,15 @@ export function Footer() {
   const footer = useRef<HTMLElement>(null);
   useMotion(footer, (_, signal) => {
     // The persistent footer moves when filtering apps, opening a FAQ or changing routes.
-    let timer: ReturnType<typeof setTimeout>;
-    const resize = new ResizeObserver(() => {
-      clearTimeout(timer);
-      timer = setTimeout(() => ScrollTrigger.refresh(), 100);
-    });
+    // A forced refresh resets scrollTop, cancelling native anchor scrolling.
+    // GSAP's safe refresh batches size changes and waits for scrolling to end.
+    const resize = new ResizeObserver(() => ScrollTrigger.refresh(true));
     resize.observe(document.body);
-    signal.addEventListener("abort", () => {
-      clearTimeout(timer);
-      resize.disconnect();
-    });
+    signal.addEventListener("abort", () => resize.disconnect());
     reveal(".footer-directory")
-      .from(".wordmark, .footer-directory h3", { opacity: 0, y: 16, stagger: .11 })
-      .from(".footer-directory-links a", { y: 10, opacity: 0, stagger: .055 }, .15)
-      .from(".to-top", { opacity: 0, y: 9 }, .48);
+      .from(".wordmark, .footer-directory h3", { y: 12, stagger: .07 })
+      .from(".footer-directory-links a", { y: 7, duration: .72, stagger: .035 }, .15)
+      .from(".to-top", { y: 7 }, .48);
     reveal(".horizon")
       .from(".horizon i", { scaleY: .06, transformOrigin: "bottom", duration: 1.9,
         stagger: { from: "center", each: .1 }, ease: "sine.out" })

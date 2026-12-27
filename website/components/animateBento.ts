@@ -4,8 +4,8 @@ import { reveal } from "./motionTools";
 function illustrate(card: HTMLElement, signal: AbortSignal) {
   const find = gsap.utils.selector(card);
   const scene = reveal(card)
-    .from(find(".skill-copy > :not(.pick)"), { y: 17, opacity: 0, stagger: .13 })
-    .from(find(".pick"), { scale: .58, opacity: 0 }, .3)
+    .from(find(".skill-copy > :not(.pick)"), { y: 12, stagger: .08, duration: .75 })
+    .from(find(".pick"), { scale: .92, duration: .65 }, .15)
     .from(find(".skill-art"), { y: 15, scale: .92, opacity: 0 }, .05);
   // A second, smaller gesture responds to a tap or hover without restarting
   // the entrance or disturbing the position of the button under the pointer.
@@ -55,15 +55,15 @@ function connectors(root: HTMLElement) {
     const dx = (left + width / 2 - center.left - center.width / 2) / width;
     const dy = (top + width / 2 - center.top - center.height / 2) / width;
     const delay = Math.hypot(dx, dy) * .14 - .22;
-    bloom.from(link, { scale: .84, opacity: 0, x: -dx * 5, y: -dy * 6 }, delay)
-      .from(link.querySelector("img"), { scale: .62, opacity: 0, rotation: -Math.sign(dx) * 13,
+    bloom.from(link, { scale: .92, x: -dx * 4, y: -dy * 4 }, delay)
+      .from(link.querySelector("img"), { scale: .91, rotation: -Math.sign(dx) * 10,
         duration: 1.26, ease: "back.out(1.06)" }, delay + .18);
   });
 }
 
 function hosting(root: HTMLElement) {
   root.querySelectorAll(".night-copy").forEach(copy => {
-    reveal(copy).from(copy.children, { y: 20, opacity: 0, stagger: .15 });
+    reveal(copy).from(copy.children, { y: 14, stagger: .08, duration: .75 });
   });
   reveal(".devices")
     .from(".phone", { transformPerspective: 1300, rotationY: -16, rotationX: 7, rotation: -6,
@@ -78,11 +78,11 @@ function hosting(root: HTMLElement) {
     .from(".machines", { y: 14, scale: .94, duration: 1.1 })
     .from(".host-controls button", { y: 5, stagger: .06, duration: .56, clearProps: "transform" }, .15);
   reveal(".ram-card")
-    .from(".ram-card h3, .ram-card p", { opacity: 0, y: 12, stagger: .17 })
+    .from(".ram-card h3, .ram-card p", { y: 10, stagger: .08 })
     .from(".meter i", { scaleY: .03, duration: 1.32, ease: "sine.inOut", stagger: .032 }, .04);
   reveal(".source-card")
     .from(".source-card > svg:first-child", { rotation: -24, scale: .55, opacity: 0, transformOrigin: "center" })
-    .from(".source-card h3, .source-card p", { opacity: 0, y: 14, stagger: .15 }, .1);
+    .from(".source-card h3, .source-card p", { y: 10, stagger: .08 }, .1);
 }
 
 export function animateBento(root: HTMLElement, signal: AbortSignal) {
@@ -90,7 +90,7 @@ export function animateBento(root: HTMLElement, signal: AbortSignal) {
     .from(".nova .orbit", { scale: .7, opacity: 0, duration: 1.62, stagger: .24, clearProps: "transform" })
     .from(".nova .glint", { scale: 0, rotation: 75, stagger: .19 }, .3);
   reveal(".example")
-    .from(".example", { opacity: 0, scale: .94, transformOrigin: "50% 0", y: 20 })
+    .from(".example", { scale: .96, transformOrigin: "50% 0", y: 14 })
     .from(".example span", { y: 8, opacity: 0 }, .14);
   root.querySelectorAll<HTMLElement>(".skill").forEach(card => illustrate(card, signal));
   connectors(root);

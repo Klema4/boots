@@ -3,7 +3,8 @@
 import { useRef, useState } from "react";
 import Image from "next/image";
 import { IconArrowUpRight, IconCheck, IconCopy, IconTerminal2 } from "@tabler/icons-react";
-import { reveal, useMotion } from "./motionTools";
+import { gsap } from "gsap";
+import { useMotion } from "./motionTools";
 import { Guide } from "./Guide";
 import "./start.css";
 
@@ -36,12 +37,10 @@ export function Start() {
   const [feedback, setFeedback] = useState("");
   const step = steps[index];
   const instructions = useRef<HTMLDivElement>(null);
-  useMotion(instructions, pane => {
-    reveal(pane)
-      .from(".step-text", { y: 9, duration: .81 })
-      .from(".command code", { y: 9, x: -7, stagger: .13, ease: "back.out(1.35)", duration: .92 }, .06)
-      .from(".command button svg", { rotation: -32, scale: .7, transformOrigin: "center" }, .16)
-      .from(".step-links a", { y: 8, stagger: .13 }, .22);
+  useMotion(instructions, () => {
+    gsap.from(".step-text, .command code, .step-links a", {
+      y: 5, duration: .28, ease: "power2.out", stagger: .03, clearProps: "transform",
+    });
   }, [index]);
 
   async function copy() {
