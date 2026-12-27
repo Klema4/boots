@@ -1,5 +1,5 @@
 footer { padding-top: clamp(52px, 6vw, 90px); background: #101015; color: white; }
-.directory {
+.footer-directory {
   width: var(--width);
   margin: 0 auto;
   display: grid;
@@ -7,13 +7,13 @@ footer { padding-top: clamp(52px, 6vw, 90px); background: #101015; color: white;
   align-items: start;
   gap: 30px;
 }
-.directory h3 {
+.footer-directory h3 {
   font: 500 14px/1.5 ui-monospace, monospace;
   text-transform: uppercase;
   letter-spacing: .07em;
   margin: 9px 0 15px;
 }
-.directory-links a, .to-top {
+.footer-directory-links a, .to-top {
   width: fit-content;
   display: flex;
   gap: 9px;
@@ -24,7 +24,7 @@ footer { padding-top: clamp(52px, 6vw, 90px); background: #101015; color: white;
   transition: color .35s;
 }
 .to-top { color: white; }
-.directory-links a::before {
+.footer-directory-links a::before {
   content: "";
   width: 10px;
   height: 6px;
@@ -32,7 +32,7 @@ footer { padding-top: clamp(52px, 6vw, 90px); background: #101015; color: white;
   border: solid #777986;
   border-width: 0 0 1px 1px;
 }
-.directory a:hover { color: #ffb765; }
+.footer-directory a:hover { color: #ffb765; }
 .horizon {
   position: relative;
   height: clamp(102px, 15vw, 246px);
@@ -51,13 +51,13 @@ footer { padding-top: clamp(52px, 6vw, 90px); background: #101015; color: white;
 .horizon .glint:nth-last-child(2) { left: 54%; bottom: 73%; width: 11px; }
 .horizon .glint:last-child { left: 71%; bottom: 44%; width: 19px; }
 @media (max-width: 940px) {
-  .directory { grid-template-columns: repeat(3, 1fr); }
-  .directory-links { grid-row: 2; }
+  .footer-directory { grid-template-columns: repeat(3, 1fr); }
+  .footer-directory-links { grid-row: 2; }
   .to-top { grid-column: 3; justify-self: end; }
 }
 @media (max-width: 550px) {
-  .directory { grid-template-columns: 1fr 1fr; gap: 22px 10px; }
-  .directory-links { grid-row: auto; }
-  .directory-links a { min-height: 40px; }
+  .footer-directory { grid-template-columns: 1fr 1fr; gap: 22px 10px; }
+  .footer-directory-links { grid-row: auto; }
+  .footer-directory-links a { min-height: 40px; }
   .to-top { grid-column: 2; grid-row: 1; }
 }

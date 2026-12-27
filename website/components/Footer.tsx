@@ -22,9 +22,9 @@ export function Footer() {
     const resize = new ResizeObserver(() => ScrollTrigger.refresh());
     resize.observe(document.body);
     signal.addEventListener("abort", () => resize.disconnect());
-    reveal(".directory")
-      .from(".wordmark, .directory h3", { opacity: 0, y: 16, stagger: .11 })
-      .from(".directory-links a", { y: 10, opacity: 0, stagger: .055 }, .15)
+    reveal(".footer-directory")
+      .from(".wordmark, .footer-directory h3", { opacity: 0, y: 16, stagger: .11 })
+      .from(".footer-directory-links a", { y: 10, opacity: 0, stagger: .055 }, .15)
       .from(".to-top", { opacity: 0, y: 9 }, .48);
     reveal(".horizon")
       .from(".horizon i", { scaleY: .06, transformOrigin: "bottom", duration: 1.9,
@@ -33,10 +33,10 @@ export function Footer() {
   });
   return (
     <footer ref={footer}>
-      <div className="directory">
+      <div className="footer-directory">
         <Wordmark />
         {Object.entries(groups).map(([name, links]) => (
-          <div className="directory-links" key={name}>
+          <div className="footer-directory-links" key={name}>
             <h3>{name}</h3>
             {links.map(([label, url]) => <Link key={url} href={url}>{label}</Link>)}
           </div>
