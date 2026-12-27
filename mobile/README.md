@@ -43,7 +43,7 @@ The phone must reach the server, see [Problems](../docs/server.md#problems) if i
 
 ## Choose a model
 
-Tap **+ → Models** in chat to choose a server model. In private chats you can also select a [personal OpenRouter key](../docs/features.md#openrouter-keys-and-server-models) or use Codex, Claude Code or Antigravity from your computer. Enable each provider in **Settings → Models → Use on my phone** on the computer, then keep Boots open and the computer awake. Both devices must use the same Boots account.
+Tap **+ → Models** in chat to choose a server model. In private chats you can also select a [personal provider](../docs/model-providers.md) added in **Settings → Models**, including Kilo Free without a key. For Codex, Claude Code, Antigravity, OpenCode CLI, GitHub Copilot, Ollama or LM Studio, enable each provider in **Settings → Models → Use on my phone** on the computer, then keep Boots open and the computer awake. Both devices must use the same Boots account.
 
 ## Development
 

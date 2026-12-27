@@ -104,10 +104,12 @@ Boots separates **roles** (chat, sub-agent, memory compaction, embeddings, routi
 
 - `GET /v1/settings/models` — global JSON + effective map + file defaults
 - `PATCH /v1/settings/models` — update global defaults (admin), preserving the server model list
-- `GET /v1/models/providers` — server availability, allowed IDs, personal key names and handles, connected providers
-- `GET /v1/models/catalog` — server picker IDs. Add `?full=true` for the public catalog as an admin or personal key owner
+- `GET /v1/models/providers` — server availability, allowed IDs, personal OpenRouter key names and handles, connected providers. Use `?multi=true` to include all personal connections and desktop providers. The `api` field describes available presets. See [Model providers](model-providers.md)
+- `GET /v1/models/catalog` — server picker IDs. Add `?full=true` for the public catalog as an admin or personal OpenRouter key owner
 - `PUT /v1/models/allowed` — replace the ordered list of server model IDs (admin). An empty array restores unrestricted access
-- `POST /v1/models/keys` and `DELETE /v1/models/keys/{id}` — add a personal key with `label` and `key`, or delete your own key
+- `POST /v1/models/keys` and `DELETE /v1/models/keys/{id}` — add a personal OpenRouter key with `label` and `key`, or delete your own connection
+- `POST /v1/models/connections` — save `provider`, `label`, `key` and `tools` (boolean). Supply `base` only for custom providers and an empty key only for `kilo-free`. Never retry through the legacy key endpoint on failure
+- `GET /v1/models/keys/{id}/models` — list chat IDs for one of your own connections. Use `{"source":"personal","key_id":"…","model":"…"}` as the route on a private turn
 - `POST /v1/sessions/{id}/routed` — send a chat message with an explicit `route` from `boots_stream::providers::ChatRoute`. Using a distinct URL prevents older servers from silently billing their default key
 - `WS /v1/models/desktop/{provider}` — a computer offers a provider to devices on the same account
 - `GET /v1/models/roles` — effective role → OpenRouter slug map

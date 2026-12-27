@@ -42,9 +42,9 @@ Want to reach a server at home from anywhere, without a domain? See [Reach it fr
 <summary><b>Question 2: Which model should answer?</b></summary>
 <br>
 
-The server gets its answers from [OpenRouter](https://openrouter.ai). [Create a key](https://openrouter.ai/keys), set a spending limit and paste the key. In **Settings → Models**, admins can choose which models everyone can use with server credits. Each person can also [add personal keys](docs/features.md#openrouter-keys-and-server-models) for private chats.
+The default server provider is [OpenRouter](https://openrouter.ai). [Create a key](https://openrouter.ai/keys), set a spending limit and paste the key. In **Settings → Models**, admins can choose which models everyone can use with server credits. Each person can also [connect their own providers](docs/model-providers.md) for private chats.
 
-You can skip this. The desktop app can also use your Codex, Claude Code or Antigravity account. To use it from your phone, turn on **Use on my phone** and keep Boots open on your computer. Without a configured provider, bots only send test replies.
+You can skip the server key. Try **Settings → Models → Personal model providers → Kilo Free** without a key, or use an account or model on your computer. To use a desktop provider from your phone, turn on **Use on my phone** and keep Boots open on the computer. Without a configured provider, bots only send test replies.
 
 </details>
 
@@ -105,7 +105,7 @@ If you installed as root, the folder is `/opt/boots` instead of `~/boots`.
 - **Bots that work together.** "Ask Petra to review this title."
 - **Shared bots.** Invite people to your server and share a bot with its chats.
 - **Computers for bots.** Give a bot a separate Linux machine where it can run commands and use a desktop.
-- **Your subscription.** Use Codex, Claude Code or Antigravity on your computer or from a paired phone.
+- **[Model providers](docs/model-providers.md).** Use Codex, Claude Code, Antigravity, OpenCode, GitHub Copilot, Ollama or LM Studio from your computer or paired phone. Connect API accounts on either device.
 
 [How to use all of this](docs/features.md)
 
