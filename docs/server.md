@@ -117,7 +117,7 @@ If your account needs `sudo` for Docker, use `sudo crontab -e` and write the who
 ~/boots/boots restore boots-….tar.gz    # replaces everything on this server
 ```
 
-The server stops for a few seconds, so the copy is complete. The file contains chats, tokens of connectors and the key that signs in your devices. Store it like a password.
+The server stops for a few seconds, so the copy is complete. The file contains chats, connector tokens, your device signing key and the [Vault](vault.md) private key. Encrypt it before storing it. Back up a custom `BOOTS_VAULT_KEY_FILE` outside the Docker volumes separately.
 
 To move to another machine, install Boots there, then restore the backup. Devices keep working if the address stays the same.
 

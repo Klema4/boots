@@ -99,6 +99,7 @@ If you installed as root, the folder is `/opt/boots` instead of `~/boots`.
 ## What it can do
 
 - **Bots of your own.** Pick a shape, a face and a color, write instructions, choose a model. Each bot remembers what you tell it.
+- **[Vault](docs/vault.md).** Save passwords and API keys for a private bot. Choose which HTTPS endpoints it can read.
 - **350+ connectors.** Calendars, mail, notes, code, smart home and more. New ones can only read until you allow changes.
 - **Routines.** "Summarize my calendar every Monday at 8:00." They run on the server, even when your devices are off.
 - **Discord.** Link your own Discord app and chat with your bots there.
