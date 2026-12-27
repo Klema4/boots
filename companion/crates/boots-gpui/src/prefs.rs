@@ -23,28 +23,40 @@ pub struct PaneWidths {
     pub sidebar: f32,
     pub chat: f32,
     pub rail: f32,
+    /// Space in the row, including the divider. The panel inside stays full size.
+    pub left_space: f32,
+    pub right_space: f32,
 }
 
 impl PaneWidths {
-    pub fn fit(window: f32, sidebar: f32, rail: f32) -> Self {
-        let rail_min = if rail > 0. { MIN_RIGHT_RAIL_WIDTH } else { 0. };
-        let dividers = if rail > 0. { 2. } else { 1. };
-        let panel_budget = window - dividers - MIN_CHAT_WIDTH;
-        let (sidebar, rail) = if sidebar + rail > panel_budget {
+    pub fn fit(window: f32, sidebar: f32, rail: f32, left: f32, right: f32) -> Self {
+        let panel_budget = window - 2. - MIN_CHAT_WIDTH;
+        let (both_left, both_right) = if sidebar + rail > panel_budget {
             // Share the space above both minimums proportionally. Round only
             // one side so the two panels never take a pixel from the chat.
-            let extra = sidebar + rail - MIN_SIDEBAR_WIDTH - rail_min;
-            let available = (panel_budget - MIN_SIDEBAR_WIDTH - rail_min).max(0.);
+            let extra = sidebar + rail - MIN_SIDEBAR_WIDTH - MIN_RIGHT_RAIL_WIDTH;
+            let available = (panel_budget - MIN_SIDEBAR_WIDTH - MIN_RIGHT_RAIL_WIDTH).max(0.);
             let share = (sidebar - MIN_SIDEBAR_WIDTH) / extra.max(1.);
             let left = (available * share).round();
-            (MIN_SIDEBAR_WIDTH + left, rail_min + available - left)
+            (MIN_SIDEBAR_WIDTH + left, MIN_RIGHT_RAIL_WIDTH + available - left)
         } else {
             (sidebar, rail)
         };
+        // A narrow window gives each panel more room as its neighbour leaves.
+        // Interpolate between the fitted layouts, never a sub-minimum panel.
+        let solo = |width: f32| width.min(panel_budget + 1.);
+        let sidebar = solo(sidebar) + (both_left - solo(sidebar)) * right;
+        let rail = solo(rail) + (both_right - solo(rail)) * left;
+        let left_space = ((sidebar + 1.) * left).round();
+        let right_space = ((rail + 1.) * right)
+            .round()
+            .min(window - MIN_CHAT_WIDTH - left_space);
         Self {
-            sidebar,
-            rail,
-            chat: window - dividers - sidebar - rail,
+            sidebar: sidebar.round(),
+            rail: rail.round(),
+            chat: window - left_space - right_space,
+            left_space,
+            right_space,
         }
     }
 }
@@ -105,6 +117,7 @@ pub struct SavedPrompt {
 pub struct UiPrefs {
     pub window_size: Size<Pixels>,
     pub sidebar_width: f32,
+    pub sidebar_open: bool,
     pub right_rail_width: f32,
     pub right_rail_open: bool,
     pub accent_mode: AccentMode,
@@ -128,6 +141,7 @@ impl Default for UiPrefs {
         Self {
             window_size: size(px(1280.), px(800.)),
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
+            sidebar_open: true,
             right_rail_width: DEFAULT_RIGHT_RAIL_WIDTH,
             right_rail_open: true,
             accent_mode: AccentMode::BotColor,
@@ -287,17 +301,37 @@ mod tests {
     }
 
     #[test]
+    fn panel_toggles_preserve_old_preferences_and_fit_at_every_frame() {
+        let mut prefs: UiPrefs = serde_json::from_str(r#"{"right_rail_open":false}"#).unwrap();
+        assert!(prefs.sidebar_open && !prefs.right_rail_open);
+        prefs.sidebar_open = false;
+        let restored: UiPrefs = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert!(!restored.sidebar_open);
+        for left in 0..=20 {
+            for right in 0..=20 {
+                let panes = PaneWidths::fit(820., 420., 440., left as f32 / 20., right as f32 / 20.);
+                assert!(panes.sidebar >= MIN_SIDEBAR_WIDTH);
+                assert!(panes.rail >= MIN_RIGHT_RAIL_WIDTH);
+                assert!(panes.chat >= MIN_CHAT_WIDTH);
+                assert_eq!(panes.left_space + panes.chat + panes.right_space, 820.);
+                assert_eq!(panes.left_space == 0., left == 0);
+                assert_eq!(panes.right_space == 0., right == 0);
+            }
+        }
+    }
+
+    #[test]
     fn keeps_requested_widths_when_there_is_room() {
-        let panes = PaneWidths::fit(1140., DEFAULT_SIDEBAR_WIDTH, DEFAULT_RIGHT_RAIL_WIDTH);
+        let panes = PaneWidths::fit(1140., DEFAULT_SIDEBAR_WIDTH, DEFAULT_RIGHT_RAIL_WIDTH, 1., 1.);
         assert_eq!((panes.sidebar, panes.chat, panes.rail), (276., 544., 318.));
-        let closed = PaneWidths::fit(820., MAX_SIDEBAR_WIDTH, 0.);
-        assert_eq!((closed.sidebar, closed.chat, closed.rail), (420., 399., 0.));
+        let closed = PaneWidths::fit(820., MAX_SIDEBAR_WIDTH, MAX_RIGHT_RAIL_WIDTH, 1., 0.);
+        assert_eq!((closed.sidebar, closed.chat, closed.right_space), (420., 399., 0.));
     }
 
     #[test]
     fn shrinking_the_window_preserves_the_chat_and_both_panel_minimums() {
         for width in 820..=1280 {
-            let panes = PaneWidths::fit(width as f32, MAX_SIDEBAR_WIDTH, MAX_RIGHT_RAIL_WIDTH);
+            let panes = PaneWidths::fit(width as f32, MAX_SIDEBAR_WIDTH, MAX_RIGHT_RAIL_WIDTH, 1., 1.);
             assert!(panes.sidebar >= MIN_SIDEBAR_WIDTH);
             assert!(panes.rail >= MIN_RIGHT_RAIL_WIDTH);
             assert!(panes.chat >= MIN_CHAT_WIDTH);

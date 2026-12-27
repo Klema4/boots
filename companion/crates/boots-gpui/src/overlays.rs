@@ -55,7 +55,7 @@ impl BootsApp {
     // -----------------------------------------------------------------------
     // Bot profile
     // -----------------------------------------------------------------------
-    pub(crate) fn render_bot_profile(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_bot_profile(&mut self, page: crate::motion::Page, cx: &mut Context<Self>) -> impl IntoElement {
         let bot_name = self
             .selected_bot()
             .map(|b| b.name.clone())
@@ -246,124 +246,127 @@ impl BootsApp {
                                 div().pt(px(20.)).text_color(theme::text_secondary())
                                     .child("You can start chats, reply and add memories. Only the owner can change this bot’s settings and access.")
                             ))
-                            .when(overview_selected && owned, |col| {
-                                col.child(settings_group_title("Details"))
-                                    .child(rail_card(vec![
-                                        rail_kv_row("Model", model_label, false),
-                                        rail_kv_row("Helper", self.selected_bot().and_then(|b| b.sub_agent_model.clone()).unwrap_or_else(|| "Global".into()), true),
-                                        rail_kv_row("Chats", self.sessions.len().to_string(), true),
-                                    ]))
-                                    .child(settings_group_title("Server"))
-                                    .child(rail_card(vec![
-                                        settings_row(
-                                            "This Mac",
-                                            Some("Boots for Mac"),
-                                            false,
-                                            div()
-                                                .px(px(9.))
-                                                .py(px(3.))
-                                                .rounded_full()
-                                                .bg(theme::code_chip_bg())
-                                                .text_size(px(11.5))
-                                                .text_color(theme::pr_open_green())
-                                                .child("Connected")
-                                                .into_any_element(),
-                                        ),
-                                        settings_row(
-                                            "Status",
-                                            None,
-                                            true,
-                                            div()
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap(px(10.))
-                                                .child(
+                            .child(page.content(
+                                div().w_full().flex().flex_col().flex_shrink_0()
+                                    .when(overview_selected && owned, |col| {
+                                        col.child(settings_group_title("Details"))
+                                            .child(rail_card(vec![
+                                                rail_kv_row("Model", model_label, false),
+                                                rail_kv_row("Helper", self.selected_bot().and_then(|b| b.sub_agent_model.clone()).unwrap_or_else(|| "Global".into()), true),
+                                                rail_kv_row("Chats", self.sessions.len().to_string(), true),
+                                            ]))
+                                            .child(settings_group_title("Server"))
+                                            .child(rail_card(vec![
+                                                settings_row(
+                                                    "This Mac",
+                                                    Some("Boots for Mac"),
+                                                    false,
                                                     div()
-                                                        .text_size(px(12.))
-                                                        .text_color(theme::text_secondary())
-                                                        .child(format!(
-                                                            "{server_host} · {health_label}"
-                                                        )),
-                                                )
-                                                .child(compact_button(
-                                                    "bp-test-health",
-                                                    "Check",
+                                                        .px(px(9.))
+                                                        .py(px(3.))
+                                                        .rounded_full()
+                                                        .bg(theme::code_chip_bg())
+                                                        .text_size(px(11.5))
+                                                        .text_color(theme::pr_open_green())
+                                                        .child("Connected")
+                                                        .into_any_element(),
+                                                ),
+                                                settings_row(
+                                                    "Status",
                                                     None,
                                                     true,
-                                                    cx.listener(|this, _, _, cx| {
-                                                        this.check_server_health(cx);
-                                                    }),
-                                                ))
-                                                .into_any_element(),
-                                        ),
-                                    ]))
-                            })
-                            .when(connectors_selected && owned, |col| {
-                                col.child(self.render_bot_connectors_tab(accent, cx))
-                            })
-                            .when(knowledge_selected && owned, |col| {
-                                col.child(settings_group_title("Instructions"))
-                                    .child(
-                                        panel().p(px(14.))
-                                            .gap(px(10.))
-                                            .child(
-                                                div().text_color(theme::text_secondary())
-                                                    .child(self.selected_bot().map(|b| b.instructions.clone()).filter(|text| !text.is_empty())
-                                                        .unwrap_or_else(|| "No instructions yet.".into())),
-                                            )
-                                            .child(div().flex().justify_end().child(compact_button(
-                                                "bp-edit-instr", "Edit instructions", None, true,
-                                                cx.listener(|app, _, window, cx| app.open_bot_dialog(BotTab::Settings, window, cx)),
-                                            ))),
-                                    )
-                                    .child(settings_group_title("Memory"))
-                                    .child(rail_card(vec![crate::widgets::rail_action_row(
-                                        "bp-memory",
-                                        icons::IconName::Brain,
-                                        "View and manage memories",
-                                        false,
-                                        cx.listener(|this, _, window, cx| this.open_current_memory(window, cx)),
-                                    )]))
-                                    .child(settings_group_title("Chats"))
-                                    .child(
-                                        panel().p(px(8.))
-                                            .when(sessions.is_empty(), |el| {
-                                                el.child(
                                                     div()
-                                                        .p(px(10.))
-                                                        .text_size(px(theme::CAPTION))
-                                                        .text_color(theme::text_muted())
-                                                        .child("No chats yet."),
-                                                )
-                                            })
-                                            .children(sessions.iter().map(|sess| {
-                                                let open_id = sess.id.clone();
-                                                let del_id = sess.id.clone();
-                                                let is_active = active_sid.as_deref()
-                                                    == Some(sess.id.as_str());
-                                                session_row(
-                                                    sess,
-                                                    self.selected_bot().is_some_and(|b| b.owned),
-                                                    is_active,
-                                                    self.routines.unread_for_chat(&sess.id),
-                                                    accent,
-                                                    cx.listener(move |this, _, _, cx| {
-                                                        if !this.streaming {
-                                                            this.bot_profile_open = false;
-                                                        }
-                                                        this.open_existing_session(&open_id, cx);
-                                                    }),
-                                                    cx.listener(move |this, _, _, cx| {
-                                                        this.delete_session_by_id(
-                                                            del_id.clone(),
-                                                            cx,
-                                                        );
-                                                    }),
-                                                )
-                                            })),
-                                    )
-                            }),
+                                                        .flex()
+                                                        .flex_row()
+                                                        .items_center()
+                                                        .gap(px(10.))
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(12.))
+                                                                .text_color(theme::text_secondary())
+                                                                .child(format!(
+                                                                    "{server_host} · {health_label}"
+                                                                )),
+                                                        )
+                                                        .child(compact_button(
+                                                            "bp-test-health",
+                                                            "Check",
+                                                            None,
+                                                            true,
+                                                            cx.listener(|this, _, _, cx| {
+                                                                this.check_server_health(cx);
+                                                            }),
+                                                        ))
+                                                        .into_any_element(),
+                                                ),
+                                            ]))
+                                    })
+                                    .when(connectors_selected && owned, |col| {
+                                        col.child(self.render_bot_connectors_tab(accent, cx))
+                                    })
+                                    .when(knowledge_selected && owned, |col| {
+                                        col.child(settings_group_title("Instructions"))
+                                            .child(
+                                                panel().p(px(14.))
+                                                    .gap(px(10.))
+                                                    .child(
+                                                        div().text_color(theme::text_secondary())
+                                                            .child(self.selected_bot().map(|b| b.instructions.clone()).filter(|text| !text.is_empty())
+                                                                .unwrap_or_else(|| "No instructions yet.".into())),
+                                                    )
+                                                    .child(div().flex().justify_end().child(compact_button(
+                                                        "bp-edit-instr", "Edit instructions", None, true,
+                                                        cx.listener(|app, _, window, cx| app.open_bot_dialog(BotTab::Settings, window, cx)),
+                                                    ))),
+                                            )
+                                            .child(settings_group_title("Memory"))
+                                            .child(rail_card(vec![crate::widgets::rail_action_row(
+                                                "bp-memory",
+                                                icons::IconName::Brain,
+                                                "View and manage memories",
+                                                false,
+                                                cx.listener(|this, _, window, cx| this.open_current_memory(window, cx)),
+                                            )]))
+                                            .child(settings_group_title("Chats"))
+                                            .child(
+                                                panel().p(px(8.))
+                                                    .when(sessions.is_empty(), |el| {
+                                                        el.child(
+                                                            div()
+                                                                .p(px(10.))
+                                                                .text_size(px(theme::CAPTION))
+                                                                .text_color(theme::text_muted())
+                                                                .child("No chats yet."),
+                                                        )
+                                                    })
+                                                    .children(sessions.iter().map(|sess| {
+                                                        let open_id = sess.id.clone();
+                                                        let del_id = sess.id.clone();
+                                                        let is_active = active_sid.as_deref()
+                                                            == Some(sess.id.as_str());
+                                                        session_row(
+                                                            sess,
+                                                            self.selected_bot().is_some_and(|b| b.owned),
+                                                            is_active,
+                                                            self.routines.unread_for_chat(&sess.id),
+                                                            accent,
+                                                            cx.listener(move |this, _, _, cx| {
+                                                                if !this.streaming {
+                                                                    this.bot_profile_open = false;
+                                                                }
+                                                                this.open_existing_session(&open_id, cx);
+                                                            }),
+                                                            cx.listener(move |this, _, _, cx| {
+                                                                this.delete_session_by_id(
+                                                                    del_id.clone(),
+                                                                    cx,
+                                                                );
+                                                            }),
+                                                        )
+                                                    })),
+                                            )
+                                    }),
+                            )),
                     ),
             )
     }
@@ -581,6 +584,7 @@ impl BootsApp {
         &mut self,
         tab: SettingsTab,
         frame: crate::motion::Frame,
+        page: crate::motion::Page,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let accent = self.effective_accent();
@@ -753,7 +757,7 @@ impl BootsApp {
                                         }),
                                     )),
                             )
-                            .child(
+                            .child(page.content(
                                 div()
                                     .id(format!("settings-scroll-{tab_title}"))
                                     .flex_1()
@@ -764,7 +768,7 @@ impl BootsApp {
                                     .pb(px(24.))
                                     .flex()
                                     .flex_col()
-                                    .child(content),
+                                    .child(content)),
                             )
                             .when_some(self.toast_message.clone().filter(|_| self.removal.is_none()), |el, msg| {
                                 el.child(crate::widgets::floating_toast(msg, self.toast_visible, 0., 0.))
@@ -909,6 +913,7 @@ impl BootsApp {
                         true,
                         cx.listener(|this, _, _, cx| {
                             this.prefs.sidebar_width = DEFAULT_SIDEBAR_WIDTH;
+                            this.prefs.sidebar_open = true;
                             this.prefs.right_rail_width = DEFAULT_RIGHT_RAIL_WIDTH;
                             this.prefs.right_rail_open = true;
                             this.prefs.save();
@@ -1246,6 +1251,7 @@ impl BootsApp {
         &self,
         tab: BotTab,
         frame: crate::motion::Frame,
+        page: crate::motion::Page,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let Some(bot) = self.selected_bot() else {
@@ -1347,7 +1353,7 @@ impl BootsApp {
                     .flex()
                     .flex_col()
                     .min_h(px(0.))
-                    .child(
+                    .child(page.content(
                         div()
                             .id(if settings {
                                 "bot-settings-scroll"
@@ -1363,7 +1369,7 @@ impl BootsApp {
                                 self.render_bot_fields(cx).into_any_element()
                             } else {
                                 self.render_sharing(bot, cx).into_any_element()
-                            }),
+                            })),
                     )
                     .when(bot.owned, |el| {
                         el.child(

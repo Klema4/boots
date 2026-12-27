@@ -184,7 +184,7 @@ pub fn circle_button(
     icon: icons::IconName,
     active: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id.into())
         .flex_shrink_0()
@@ -261,19 +261,23 @@ pub fn toggle_switch(
 // Left sidebar
 // ---------------------------------------------------------------------------
 
+// Keep the toggles stationary, including while reversing a slide. On macOS
+// the native window controls occupy the first 74 points of the toolbar.
+pub const SIDEBAR_TOGGLE_X: f32 = if cfg!(target_os = "macos") { 74. } else { 12. };
+
 pub fn sidebar_top_bar(
+    width: f32,
     search_open: bool,
     on_search: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_create_group: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_create_bot: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Div {
+    let size = ((width - SIDEBAR_TOGGLE_X - theme::TOOL_BUTTON - 16.) / 3.).min(theme::TOOL_BUTTON);
     div()
         .w_full()
         .h(px(theme::TOOLBAR_HEIGHT))
         .flex_shrink_0()
-        // Room for the window buttons of macOS.
-        .pl(px(if cfg!(target_os = "macos") { 74. } else { 8. }))
-        .pr(px(8.))
+        .pr(px(4.))
         .flex()
         .flex_row()
         .items_center()
@@ -285,19 +289,19 @@ pub fn sidebar_top_bar(
             icons::IconName::Search,
             search_open,
             on_search,
-        ))
+        ).size(px(size)))
         .child(circle_button(
             "sidebar-create-group",
             icons::IconName::FolderPlus,
             false,
             on_create_group,
-        ))
+        ).size(px(size)))
         .child(circle_button(
             "sidebar-create-bot",
             icons::IconName::Plus,
             false,
             on_create_bot,
-        ))
+        ).size(px(size)))
 }
 
 pub fn sidebar_search_input(
@@ -828,12 +832,14 @@ pub fn floating_chat_header(
     shape: BlobShape,
     accent: Hsla,
     streaming: bool,
-    rail_open: bool,
+    left_space: f32,
+    right_space: f32,
     on_bot_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_new_chat: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_share: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
-    on_toggle_rail: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
+    let left = (SIDEBAR_TOGGLE_X + 44. - left_space).max(12.);
+    let right = (56. - right_space).max(12.);
     div()
         .absolute()
         .top_0()
@@ -847,24 +853,19 @@ pub fn floating_chat_header(
                 .left_0()
                 .right_0()
                 .h(px(theme::TOOLBAR_HEIGHT))
-                .px(px(12.))
+                .pl(px(left))
+                .pr(px(right))
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
                 .window_control_area(WindowControlArea::Drag)
-                .child(
-                    div()
-                        .w(px(if rail_open { 36. } else { 80. }))
-                        .flex_shrink_0()
-                        .flex()
-                        .child(circle_button(
-                            "header-new-chat",
-                            icons::IconName::MessagePlus,
-                            false,
-                            on_new_chat,
-                        )),
-                )
+                .child(circle_button(
+                    "header-new-chat",
+                    icons::IconName::MessagePlus,
+                    false,
+                    on_new_chat,
+                ).mr(px((right - left).max(0.))))
                 .child(
                     div()
                         .id("floating-bot-pill")
@@ -908,28 +909,12 @@ pub fn floating_chat_header(
                                 .child(bot_name),
                         ),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.))
-                        .flex_shrink_0()
-                        .child(circle_button(
-                            "header-share",
-                            icons::IconName::Share,
-                            false,
-                            on_share,
-                        ))
-                        .when(!rail_open, |el| {
-                            el.child(circle_button(
-                                "header-open-rail",
-                                icons::IconName::LayoutSidebarRight,
-                                false,
-                                on_toggle_rail,
-                            ))
-                        }),
-                ),
+                .child(circle_button(
+                    "header-share",
+                    icons::IconName::Share,
+                    false,
+                    on_share,
+                ).ml(px((left - right).max(0.)))),
         )
 }
 
@@ -2446,8 +2431,7 @@ pub fn floating_toast(toast: Toast, visible: bool, left: f32, right: f32) -> imp
 
 pub fn right_rail_top_bar(
     on_settings: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
-    on_close: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Div {
     div()
         .w_full()
         .h(px(theme::TOOLBAR_HEIGHT))
@@ -2463,12 +2447,6 @@ pub fn right_rail_top_bar(
             icons::IconName::Settings,
             false,
             on_settings,
-        ))
-        .child(circle_button(
-            "rail-close",
-            icons::IconName::X,
-            false,
-            on_close,
         ))
 }
 

@@ -29,7 +29,7 @@ use crate::prefs::{
     DEFAULT_RIGHT_RAIL_WIDTH, DEFAULT_SIDEBAR_WIDTH, MAX_RIGHT_RAIL_WIDTH, MAX_SIDEBAR_WIDTH,
     MIN_RIGHT_RAIL_WIDTH, MIN_SIDEBAR_WIDTH, MIN_WINDOW_SIZE, PaneWidths, SavedPrompt, UiPrefs,
 };
-use crate::motion::{Frame, Layer, Presence};
+use crate::motion::{Frame, Layer, Page, Presence};
 use crate::questions_ui::Choices;
 use crate::runtime;
 use crate::theme;
@@ -2952,11 +2952,18 @@ impl Drop for BootsApp {
 
 impl Render for BootsApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match self.screen {
+        let screen = match self.screen {
+            Screen::Pairing => 0,
+            Screen::Main if self.desktop.is_some() => 2,
+            Screen::Main => 1,
+        };
+        let page = Page::switch("screen", screen, window, cx);
+        let content = match self.screen {
             Screen::Pairing => self.render_pairing(window, cx).into_any_element(),
             Screen::Main if self.desktop.is_some() => self.render_desktop(window, cx).into_any_element(),
             Screen::Main => self.render_main(window, cx).into_any_element(),
-        }
+        };
+        page.content(div().size_full().child(content))
     }
 }
 
@@ -3135,7 +3142,16 @@ impl BootsApp {
             || self.pending_choices().is_some_and(Choices::has_answer);
         let composer_focused = composer_field.read(cx).focus_handle(cx).is_focused(window);
         let sessions_tab = self.right_rail_tab == RightRailTab::Sessions;
-        let rail_open = self.prefs.right_rail_open;
+        let sidebar_open = self.prefs.sidebar_open;
+        let rail_open = self.prefs.right_rail_open && !self.bot_profile_open;
+        let left = crate::motion::slide("left-drawer", sidebar_open, window, cx);
+        let right = crate::motion::slide("right-drawer", rail_open, window, cx);
+        let rail_page = if rail_open && right == 1. {
+            Page::switch("rail-tab", self.right_rail_tab as usize, window, cx)
+        } else {
+            Page::default()
+        };
+        let chat_page = Page::switch("conversation", self.session_request_seq as usize, window, cx);
         let search_open = self.search_open;
         let query = search_field.read(cx).text().trim().to_lowercase();
         let viewport = window.viewport_size();
@@ -3147,11 +3163,9 @@ impl BootsApp {
         let panes = PaneWidths::fit(
             viewport.width.as_f32(),
             sidebar_pref,
-            if rail_open && !self.bot_profile_open {
-                self.prefs.right_rail_width
-            } else {
-                0.
-            },
+            self.prefs.right_rail_width,
+            left,
+            right,
         );
         let sidebar_w = panes.sidebar;
         let right_w = panes.rail;
@@ -3195,6 +3209,7 @@ impl BootsApp {
             .flex_col()
             .bg(theme::sidebar_bg())
             .child(sidebar_top_bar(
+                sidebar_w,
                 search_open,
                 cx.listener(|this, _, window, cx| {
                     this.search_open = !this.search_open;
@@ -3212,7 +3227,7 @@ impl BootsApp {
                 cx.listener(|this, _, window, cx| {
                     this.open_create_bot_modal(window, cx);
                 }),
-            ))
+            ).relative().left(px(sidebar_w + 1. - panes.left_space)).opacity(left))
             .when(search_open, |col| {
                 col.child(sidebar_search_input(
                     search_field,
@@ -3558,13 +3573,14 @@ impl BootsApp {
             .on_action(cx.listener(|this, _: &SendMessageCmd, _, cx| {
                 this.send_message(cx);
             }))
-            .child(chat_body)
+            .child(chat_page.content(chat_body))
             .child(floating_chat_header(
                 bot_name.clone(),
                 shape,
                 raw_bot_accent,
                 streaming,
-                rail_open,
+                panes.left_space,
+                panes.right_space,
                 cx.listener(|this, _, _, cx| {
                     this.open_bot_profile(cx);
                 }),
@@ -3575,11 +3591,6 @@ impl BootsApp {
                 }),
                 cx.listener(|this, _, window, cx| {
                     this.open_bot_dialog(BotTab::Sharing, window, cx);
-                }),
-                cx.listener(|this, _, _, cx| {
-                    this.prefs.right_rail_open = true;
-                    this.prefs.save();
-                    cx.notify();
                 }),
             ))
             .child(
@@ -3734,12 +3745,7 @@ impl BootsApp {
                 cx.listener(|this, _, window, cx| {
                     this.open_settings(SettingsTab::General, window, cx);
                 }),
-                cx.listener(|this, _, _, cx| {
-                    this.prefs.right_rail_open = false;
-                    this.prefs.save();
-                    cx.notify();
-                }),
-            ))
+            ).relative().right(px(right_w + 1. - panes.right_space)).opacity(right))
             .child(rail_segmented_tabs(
                 sessions_tab,
                 cx.listener(|this, _, _, cx| {
@@ -3756,7 +3762,7 @@ impl BootsApp {
                     .relative()
                     .flex_1()
                     .min_h(px(0.))
-                    .child(
+                    .child(rail_page.content(
                         div()
                             .id(if sessions_tab {
                                 "chats-scroll"
@@ -4090,7 +4096,7 @@ impl BootsApp {
                                         )
                                     })
                             }),
-                    )
+                    ))
                     .child(
                         div()
                             .absolute()
@@ -4129,42 +4135,55 @@ impl BootsApp {
             chat.into_any_element()
         };
 
-        let right_side = if self.bot_profile_open {
-            self.render_bot_profile(cx).into_any_element()
+        let page_index = if self.bot_profile_open { 2 } else { usize::from(self.exchange_view.is_some()) };
+        let page = Page::switch("main-page", page_index, window, cx);
+        let content = if self.bot_profile_open {
+            let tab = Page::switch("profile-tab", self.bot_profile_tab as usize, window, cx);
+            self.render_bot_profile(tab, cx).into_any_element()
         } else {
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .h_full()
-                .flex()
-                .flex_row()
-                .child(chat)
-                .when(rail_open, |el| {
-                    el.child(resize_handle(
-                        "resize-right",
-                        right_dragging,
-                        accent,
-                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                            this.resize_drag = Some(ResizeDrag {
-                                side: ResizeSide::Right,
-                                start_x: ev.position.x.as_f32(),
-                                start_width: right_w,
-                            });
-                            cx.notify();
-                        }),
-                        cx.listener(|this, _, _, cx| {
-                            this.prefs.right_rail_width = DEFAULT_RIGHT_RAIL_WIDTH;
-                            this.prefs.save();
-                            cx.notify();
-                        }),
-                    ))
-                    .child(right_rail)
-                })
-                .into_any_element()
+            chat
         };
+
+        let handle = |side: ResizeSide, id, dragging, width, settled: bool| {
+            if !settled {
+                return div().w(px(1.)).h_full().flex_shrink_0().bg(theme::divider()).into_any_element();
+            }
+            resize_handle(
+                id,
+                dragging,
+                accent,
+                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                    this.resize_drag = Some(ResizeDrag {
+                        side,
+                        start_x: ev.position.x.as_f32(),
+                        start_width: width,
+                    });
+                    cx.notify();
+                }),
+                cx.listener(move |this, _, _, cx| {
+                    match side {
+                        ResizeSide::Left => this.prefs.sidebar_width = DEFAULT_SIDEBAR_WIDTH,
+                        ResizeSide::Right => this.prefs.right_rail_width = DEFAULT_RIGHT_RAIL_WIDTH,
+                    }
+                    this.prefs.save();
+                    cx.notify();
+                }),
+            ).into_any_element()
+        };
+        let left_handle = handle(ResizeSide::Left, "resize-left", left_dragging, sidebar_w, sidebar_open && left == 1.);
+        let right_handle = handle(ResizeSide::Right, "resize-right", right_dragging, right_w, rail_open && right == 1.);
 
         let profile_menu_open = self.profile_menu_open;
         let overlay = match layer { Layer::Modal(overlay) => overlay, _ => Overlay::None };
+        let tab_page = match overlay {
+            Overlay::Settings(tab) => Page::switch("settings-tab", tab as usize, window, cx),
+            Overlay::Bot(tab) => Page::switch("bot-tab", tab as usize, window, cx),
+            Overlay::Connectors => {
+                let index = if self.connector_form_provider.is_some() { 2 } else { usize::from(self.connected_tab) };
+                Page::switch("connector-page", index, window, cx)
+            }
+            _ => Page::default(),
+        };
         let total_bots = self.bots.len();
         let total_sessions = self.all_sessions_count;
 
@@ -4218,28 +4237,62 @@ impl BootsApp {
                     }))
                 },
             )
-            .child(sidebar)
-            .child(resize_handle(
-                "resize-left",
-                left_dragging,
-                accent,
-                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                    this.resize_drag = Some(ResizeDrag {
-                        side: ResizeSide::Left,
-                        start_x: ev.position.x.as_f32(),
-                        start_width: sidebar_w,
-                    });
-                    cx.notify();
-                }),
-                cx.listener(|this, _, _, cx| {
-                    this.prefs.sidebar_width = DEFAULT_SIDEBAR_WIDTH;
-                    this.prefs.save();
-                    cx.notify();
-                }),
-            ))
-            .child(right_side)
+            .when(panes.left_space > 0., |el| {
+                el.child(crate::motion::drawer(sidebar, panes.left_space, true, sidebar_open))
+                    .child(left_handle)
+            })
+            .child(page.content(div().flex_1().min_w_0().h_full().flex().child(content)))
+            .when(panes.right_space > 0., |el| {
+                el.child(right_handle)
+                    .child(crate::motion::drawer(right_rail, panes.right_space, false, rail_open))
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top(px(12.))
+                    .left(px(crate::widgets::SIDEBAR_TOGGLE_X))
+                    .child(crate::widgets::circle_button(
+                        "toggle-sidebar",
+                        if sidebar_open { icons::IconName::LayoutSidebarLeftCollapse }
+                        else { icons::IconName::LayoutSidebarLeftExpand },
+                        false,
+                        cx.listener(|this, _, window, cx| {
+                            this.prefs.sidebar_open = !this.prefs.sidebar_open;
+                            if !this.prefs.sidebar_open {
+                                this.hovered_pinned_bot_id = None;
+                                this.profile_menu_open = false;
+                                this.bot_menu = None;
+                                if this.search_field.read(cx).focus_handle(cx).is_focused(window) {
+                                    window.focus(&this.composer_field.read(cx).focus_handle(cx), cx);
+                                }
+                            }
+                            this.prefs.save();
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .when(!self.bot_profile_open, |el| {
+                el.child(div().absolute().top(px(12.)).right(px(12.)).child(
+                    crate::widgets::circle_button(
+                        "toggle-rail",
+                        if rail_open { icons::IconName::LayoutSidebarRightCollapse }
+                        else { icons::IconName::LayoutSidebarRightExpand },
+                        false,
+                        cx.listener(|this, _, window, cx| {
+                            this.prefs.right_rail_open = !this.prefs.right_rail_open;
+                            if !this.prefs.right_rail_open && (this.prompt_title_field.read(cx).focus_handle(cx).is_focused(window)
+                                || this.prompt_body_field.read(cx).focus_handle(cx).is_focused(window))
+                            {
+                                window.focus(&this.composer_field.read(cx).focus_handle(cx), cx);
+                            }
+                            this.prefs.save();
+                            cx.notify();
+                        }),
+                    ),
+                ))
+            })
             .when_some(hovered_pinned, |el, (name, p_shape, p_accent, preview)| {
-                el.when(layer == Layer::Hidden, |el| {
+                el.when(sidebar_open && left == 1. && layer == Layer::Hidden, |el| {
                     el.child(pinned_hover_popover(
                         name,
                         p_shape,
@@ -4279,7 +4332,7 @@ impl BootsApp {
                     Overlay::Bot(tab) => Some(tab),
                     _ => None,
                 },
-                |el, tab| el.child(self.render_bot_dialog(tab, frame, cx)),
+                |el, tab| el.child(self.render_bot_dialog(tab, frame, tab_page, cx)),
             )
             .when(overlay == Overlay::Vault, |el| {
                 el.children(self.render_vault(frame, viewport.height - px(36.), cx))
@@ -4291,7 +4344,7 @@ impl BootsApp {
                 el.child(self.render_routine_modal(frame, cx))
             })
             .when(overlay == Overlay::Connectors, |el| {
-                el.child(self.render_connectors_modal(frame, cx))
+                el.child(self.render_connectors_modal(frame, tab_page, cx))
             })
             .when(overlay == Overlay::CreateBot, |el| {
                 el.child(self.render_create_bot_modal(viewport.height, frame, cx))
@@ -4301,7 +4354,7 @@ impl BootsApp {
                     Overlay::Settings(tab) => Some(tab),
                     _ => None,
                 },
-                |el, tab| el.child(self.render_settings_modal(tab, frame, cx)),
+                |el, tab| el.child(self.render_settings_modal(tab, frame, tab_page, cx)),
             )
             .when_some(self.removal.as_ref(), |el, request| {
                 el.child(self.render_bot_removal(request, cx))
@@ -4312,7 +4365,7 @@ impl BootsApp {
                     return el; // Rendered inside the settings content pane.
                 }
                 let (left, right) = if overlay == Overlay::None && self.removal.is_none() {
-                    (sidebar_w + 1., if right_w > 0. { right_w + 1. } else { 0. })
+                    (panes.left_space, panes.right_space)
                 } else {
                     (0., 0.)
                 };

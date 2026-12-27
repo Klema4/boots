@@ -1377,6 +1377,7 @@ impl BootsApp {
     pub(crate) fn render_connectors_modal(
         &mut self,
         frame: crate::motion::Frame,
+        page: crate::motion::Page,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let accent = self.effective_accent();
@@ -1465,7 +1466,7 @@ impl BootsApp {
                                 ),
                         )
                     })
-                    .child(
+                    .child(page.content(
                         div()
                             .id(if editing {
                                 "connector-form-scroll"
@@ -1479,7 +1480,7 @@ impl BootsApp {
                             .overflow_y_scroll()
                             .px(px(22.))
                             .pb(px(22.))
-                            .child(body),
+                            .child(body)),
                     ),
             ));
         frame.surface(backdrop)

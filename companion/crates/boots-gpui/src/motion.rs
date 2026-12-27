@@ -1,4 +1,4 @@
-//! GPUI presentation transitions. Layout never depends on the animation clock.
+//! GPUI transitions. Saved sizes and navigation state are independent of presentation.
 use crate::app::Overlay;
 use gpui::{
     Animation, AnimationExt, App, Div, Element, Hsla, IntoElement, SpringAnimation, SpringConfig,
@@ -13,14 +13,128 @@ pub fn fade(ms: u64) -> Animation {
     Animation::new(Duration::from_millis(ms)).with_easing(ease_out_quint())
 }
 
+fn instant(window: &Window, cx: &App) -> bool {
+    cx.reduce_motion() || !window.is_window_active() || window.last_input_was_keyboard()
+}
+
+const RESPONSE: SpringConfig = SpringConfig::new(420., 32., 1.);
+
+struct Slide {
+    spring: gpui::SpringState,
+    open: bool,
+    last: Option<Instant>,
+}
+
+impl Slide {
+    fn new(open: bool) -> Self {
+        Self {
+            spring: gpui::SpringState {
+                position: u8::from(open) as f32,
+                velocity: 0.,
+            },
+            open,
+            last: None,
+        }
+    }
+
+    fn sample(&mut self, open: bool, now: Instant, immediate: bool) -> f32 {
+        let target = u8::from(open) as f32;
+        if self.open == open
+            && let Some(last) = self.last
+        {
+            self.spring =
+                RESPONSE.step(self.spring, target, now.duration_since(last).as_secs_f32());
+        }
+        // A drawer stops flush with the edge. Preserve velocity on reversal,
+        // but never let spring overshoot steal a pixel from the chat.
+        if immediate
+            || (open && self.spring.position >= 1.)
+            || (!open && self.spring.position <= 0.)
+            || RESPONSE.is_settled(self.spring, target, 0.001)
+        {
+            *self = Self::new(open);
+        } else {
+            self.open = open;
+            self.last = Some(now);
+        }
+        self.spring.position.clamp(0., 1.)
+    }
+}
+
+pub fn slide(id: &'static str, open: bool, window: &mut Window, cx: &mut App) -> f32 {
+    let state = window.use_keyed_state(id, cx, |_, _| Slide::new(open));
+    state.update(cx, |slide, cx| {
+        let position = slide.sample(open, cx.background_executor().now(), instant(window, cx));
+        if slide.last.is_some() {
+            window.request_animation_frame();
+        }
+        position
+    })
+}
+
+/// Clip the full-width panel as it slides out, so labels don't rewrap.
+pub fn drawer(panel: impl IntoElement, space: f32, left: bool, open: bool) -> Div {
+    div()
+        .relative()
+        .flex_shrink_0()
+        .w(px(space - 1.))
+        .h_full()
+        .flex()
+        .when(left, |el| el.justify_end())
+        .overflow_hidden()
+        .child(panel)
+        .when(!open, |el| el.child(div().absolute().inset_0().occlude()))
+}
+
+// Keep the shell, focus and scroll handles in place. Only the arriving page
+// moves. A new selection replaces the last transition, with no pending callbacks.
+#[derive(Clone, Copy, Default)]
+pub struct Page {
+    offset: f32,
+}
+
+impl Page {
+    pub fn switch(id: &'static str, index: usize, window: &mut Window, cx: &mut App) -> Self {
+        let state = window.use_keyed_state(id, cx, |_, _| (index, None::<(Instant, f32)>));
+        state.update(cx, |(previous, transition), cx| {
+            let now = cx.background_executor().now();
+            if *previous != index {
+                *transition = Some((now, if index > *previous { 1. } else { -1. }));
+                *previous = index;
+            }
+            let Some((start, direction)) = *transition else {
+                return Self::default();
+            };
+            let t = now.duration_since(start).as_secs_f32() / 0.16;
+            if instant(window, cx) || t >= 1. {
+                *transition = None;
+                return Self::default();
+            }
+            window.request_animation_frame();
+            Self {
+                offset: direction * (1. - ease_out_quint()(t)),
+            }
+        })
+    }
+
+    pub fn content(self, el: impl IntoElement + Styled) -> AnyElement {
+        if self.offset == 0. {
+            return el.into_any_element();
+        }
+        Panel {
+            child: el.opacity(1. - 0.4 * self.offset.abs()).into_any_element(),
+            offset: point(px(self.offset * 8.), px(0.)),
+        }
+        .into_any_element()
+    }
+}
+
 /// Animate the surface inside its anchor so snapping and scroll extents stay fixed.
 pub fn reveal(
     id: impl Into<gpui::ElementId>,
     surface: impl IntoElement + Styled + 'static,
 ) -> impl IntoElement {
-    surface.with_animation(id, fade(160), |el, t| {
-        el.opacity(t).top(px(-4. * (1. - t)))
-    })
+    surface.with_animation(id, fade(160), |el, t| el.opacity(t).top(px(-4. * (1. - t))))
 }
 
 #[derive(Clone, PartialEq, Default)]
@@ -54,9 +168,7 @@ impl Presence {
     // Logical dismissal takes effect immediately. Keep just the presentation
     // until the last frame, without a timer that could close a newer surface.
     pub fn render(&mut self, target: Layer, window: &Window, cx: &App) -> (Layer, Frame) {
-        let instant =
-            cx.reduce_motion() || !window.is_window_active() || window.last_input_was_keyboard();
-        let frame = self.sample(target, Instant::now(), instant);
+        let frame = self.sample(target, cx.background_executor().now(), instant(window, cx));
         if self.last.is_some() {
             window.request_animation_frame();
         }
@@ -123,7 +235,7 @@ impl Frame {
     pub fn panel(self, el: impl IntoElement) -> impl IntoElement {
         Panel {
             child: el.into_any_element(),
-            offset: px(6. * (1. - self.opacity())),
+            offset: point(px(0.), px(6. * (1. - self.opacity()))),
         }
     }
 }
@@ -225,7 +337,7 @@ pub fn arrive(row: impl IntoElement + Styled, progress: f32, distance: f32) -> A
     }
     Panel {
         child: row.opacity(progress).into_any_element(),
-        offset: px(distance * (1. - progress)),
+        offset: point(px(0.), px(distance * (1. - progress))),
     }
     .into_any_element()
 }
@@ -233,7 +345,7 @@ pub fn arrive(row: impl IntoElement + Styled, progress: f32, distance: f32) -> A
 // Offset during prepaint so layout stays fixed and hitboxes follow the panel.
 struct Panel {
     child: AnyElement,
-    offset: Pixels,
+    offset: Point<Pixels>,
 }
 
 impl Element for Panel {
@@ -263,7 +375,7 @@ impl Element for Panel {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.with_element_offset(point(px(0.), self.offset), |window| {
+        window.with_element_offset(self.offset, |window| {
             self.child.prepaint(window, cx);
         });
     }
@@ -284,7 +396,7 @@ impl Element for Panel {
 // Match the switch thumb. GPUI preserves velocity on reversal and resolves
 // directly to the target when the OS requests reduced motion.
 pub fn response(active: bool) -> SpringAnimation<f32> {
-    SpringAnimation::new(SpringConfig::new(420., 32., 1.)).to(if active { 1. } else { 0. })
+    SpringAnimation::new(RESPONSE).to(if active { 1. } else { 0. })
 }
 
 // Mouse feedback on high-frequency controls should never lag behind the pointer.
@@ -307,6 +419,30 @@ impl Feedback for Stateful<Div> {
 mod tests {
     use super::*;
     use crate::app::{BotTab, SettingsTab};
+
+    #[test]
+    fn drawer_reverses_in_place_and_stops_at_each_edge() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut slide = Slide::new(true);
+        assert_eq!(slide.sample(true, start, false), 1.);
+        assert!(slide.last.is_none());
+        assert_eq!(slide.sample(false, at(10), false), 1.);
+        let mid = slide.sample(false, at(70), false);
+        assert!(mid > 0. && mid < 1.);
+        let speed = slide.spring.velocity;
+        assert!(speed < 0.);
+        assert_eq!(slide.sample(true, at(80), false), mid);
+        assert_eq!(slide.spring.velocity, speed);
+        for ms in (90..=500).step_by(10) {
+            assert!((0. ..=1.).contains(&slide.sample(true, at(ms), false)));
+        }
+        assert!(slide.last.is_none());
+        assert_eq!(slide.sample(false, at(600), false), 1.);
+        assert_eq!(slide.sample(false, at(640), true), 0.);
+        assert!(slide.last.is_none());
+        assert_eq!(slide.sample(true, at(650), true), 1.);
+    }
 
     #[test]
     fn sent_message_leads_the_status_and_first_reply_has_its_own_entrance() {
@@ -388,7 +524,10 @@ mod tests {
         assert_eq!(account.opacity(), 1.);
         let bot = |tab| Layer::Modal(Overlay::Bot(tab));
         state.sample(bot(BotTab::Settings), start, true);
-        assert_eq!(state.sample(bot(BotTab::Sharing), start, false).opacity(), 1.);
+        assert_eq!(
+            state.sample(bot(BotTab::Sharing), start, false).opacity(),
+            1.
+        );
         assert_eq!(state.sample(Layer::Hidden, start, true).opacity(), 0.);
         assert!(state.mounted == Layer::Hidden && state.last.is_none());
     }
