@@ -1,6 +1,6 @@
 {
   "name": "boots-mobile",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/material-symbols": "^0.1.1",
