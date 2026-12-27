@@ -59,6 +59,10 @@ sudo apt install $(cat scripts/linux-packages.txt)
 **Windows** needs the Visual Studio Build Tools with C++.
 
 `scripts/package.sh` makes the disk image on macOS and the packages on Linux.
+On macOS it uses Python 3.9 or newer to install `dmgbuild` in a temporary environment.
+Finder uses the icon positions in `scripts/macos/dmg.py` and both PNGs in the same folder.
+After editing `scripts/macos/background.html`, run `node website/scripts/dmg.mjs` with
+the website dependencies and Playwright Chromium installed to regenerate the PNGs.
 
 ## Phone app
 

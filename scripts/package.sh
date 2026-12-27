@@ -13,7 +13,7 @@ mkdir -p dist
 
 macos() {
   export MACOSX_DEPLOYMENT_TARGET=12.0
-  local triple app="$work/disk/Boots.app" binaries=()
+  local triple app="$work/Boots.app" binaries=()
   for triple in ${BOOTS_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}; do
     cargo build --locked --release -p boots-gpui --target "$triple"
     binaries+=("$target/$triple/release/boots-companion")
@@ -64,8 +64,12 @@ macos() {
 EOF
   # Without an Apple certificate. Apple silicon refuses to run a program with no signature at all.
   codesign --force --sign - "$app"
-  ln -s /Applications "$work/disk/Applications"
-  hdiutil create -quiet -ov -volname Boots -srcfolder "$work/disk" -format UDZO dist/Boots-macOS.dmg
+  # Write Finder's window layout without opening Finder on the release runner.
+  sips -s format icns mobile/assets/splash-icon.png --out "$work/Volume.icns" >/dev/null
+  python3 -m venv "$work/dmg-tools"
+  "$work/dmg-tools/bin/python" -m pip install --disable-pip-version-check -q 'dmgbuild==1.6.5'
+  "$work/dmg-tools/bin/python" scripts/macos/dmg.py "$app" "$work/Volume.icns" "$work/Boots-macOS.dmg"
+  mv "$work/Boots-macOS.dmg" dist/
 }
 
 linux() {

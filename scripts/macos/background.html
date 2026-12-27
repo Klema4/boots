@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Boots installer background</title>
+<style>
+  @font-face {
+    font-family: Rounded;
+    src: url(../../mobile/assets/fonts/GoogleSansFlexRounded-SemiBold.ttf);
+  }
+  @font-face {
+    font-family: Instrument;
+    src: url(../../companion/crates/boots-gpui/assets/InstrumentSans.ttf);
+    font-weight: 100 900;
+  }
+  html { background: white; }
+  body {
+    position: relative;
+    width: 680px;
+    /* Extend the sky below the icons to allow for different Finder title bar heights. */
+    height: 432px;
+    margin: 0;
+    overflow: hidden;
+    text-align: center;
+    color: #101117;
+    background:
+      radial-gradient(ellipse at 50% 29%, #ffffff59, transparent 66%),
+      url(../../website/public/sky.webp) center top / 100% 100% no-repeat #a2dcff;
+  }
+  h1 { margin: 0; padding-top: 49px; font: 50px/1.1 Rounded; letter-spacing: -.038em; }
+  p { margin: 11px 0 0; font: 480 20px/1.35 Instrument; letter-spacing: -.022em; color: #233346; }
+  svg, img { position: absolute; }
+  svg { inset: 0; }
+  .boots { width: 101px; top: 36px; left: 41px; }
+  .cat { width: 101px; top: 23px; right: 33px; }
+  .flower { width: 58px; top: 303px; left: 23px; }
+  .ghost { width: 63px; top: 281px; right: 19px; }
+</style>
+<h1>Install Boots</h1>
+<p>Drag Boots to Applications.</p>
+<svg width="680" height="400" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <path id="star" fill="white" d="M0 -11 Q1 -1 9 0 Q1 1 0 11 Q-1 1 -9 0 Q-1 -1 0 -11"/>
+  </defs>
+  <g stroke="white" stroke-width="1.6" stroke-dasharray="4 6">
+    <path d="M-5 181 C34 183 84 163 66 144 C49 128 26 162 62 166 S141 138 152 108"/>
+    <path d="M695 165 C627 182 579 150 604 131 C622 119 643 155 598 158 C575 160 552 152 532 138"/>
+  </g>
+  <use href="#star" transform="translate(157 49) scale(.93)"/>
+  <use href="#star" transform="translate(168 38) scale(.4)"/>
+  <use href="#star" transform="translate(556 120) scale(1.05)"/>
+  <use href="#star" transform="translate(572 107) scale(.47)"/>
+  <use href="#star" transform="translate(88 284) scale(.67)"/>
+  <use href="#star" transform="translate(595 309) scale(.7)"/>
+  <path d="M272 241 C310 220 363 219 407 239 M393 210 L408 239 L377 249"
+        stroke="#101117" stroke-width="6.5"/>
+</svg>
+<img class="boots" src="../../website/public/hexagon.webp" alt="">
+<img class="cat" src="../../website/public/cat.webp" alt="">
+<img class="flower" src="../../website/public/flower.webp" alt="">
+<img class="ghost" src="../../website/public/ghost.webp" alt="">
+</html>
