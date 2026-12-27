@@ -261,23 +261,19 @@ pub fn toggle_switch(
 // Left sidebar
 // ---------------------------------------------------------------------------
 
-// Keep the toggles stationary, including while reversing a slide. On macOS
-// the native window controls occupy the first 74 points of the toolbar.
-pub const SIDEBAR_TOGGLE_X: f32 = if cfg!(target_os = "macos") { 74. } else { 12. };
-
 pub fn sidebar_top_bar(
-    width: f32,
     search_open: bool,
     on_search: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_create_group: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_create_bot: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> gpui::Div {
-    let size = ((width - SIDEBAR_TOGGLE_X - theme::TOOL_BUTTON - 16.) / 3.).min(theme::TOOL_BUTTON);
     div()
         .w_full()
         .h(px(theme::TOOLBAR_HEIGHT))
         .flex_shrink_0()
-        .pr(px(4.))
+        // Room for the window buttons of macOS.
+        .pl(px(if cfg!(target_os = "macos") { 74. } else { 8. }))
+        .pr(px(8.))
         .flex()
         .flex_row()
         .items_center()
@@ -289,19 +285,19 @@ pub fn sidebar_top_bar(
             icons::IconName::Search,
             search_open,
             on_search,
-        ).size(px(size)))
+        ))
         .child(circle_button(
             "sidebar-create-group",
             icons::IconName::FolderPlus,
             false,
             on_create_group,
-        ).size(px(size)))
+        ))
         .child(circle_button(
             "sidebar-create-bot",
             icons::IconName::Plus,
             false,
             on_create_bot,
-        ).size(px(size)))
+        ))
 }
 
 pub fn sidebar_search_input(
@@ -838,7 +834,7 @@ pub fn floating_chat_header(
     on_new_chat: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_share: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
-    let left = (SIDEBAR_TOGGLE_X + 44. - left_space).max(12.);
+    let left = if cfg!(target_os = "macos") { (76. - left_space).max(12.) } else { 12. };
     let right = (56. - right_space).max(12.);
     div()
         .absolute()

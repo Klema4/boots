@@ -903,6 +903,18 @@ impl BootsApp {
                     .into_any_element(),
                 ),
                 settings_row(
+                    "Show sidebar",
+                    Some(if cfg!(target_os = "macos") { "⌘B" } else { "Ctrl+B" }),
+                    true,
+                    toggle_switch(
+                        "set-sidebar",
+                        self.prefs.sidebar_open,
+                        accent,
+                        cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx)),
+                    )
+                    .into_any_element(),
+                ),
+                settings_row(
                     "Panel widths",
                     Some("Drag dividers to resize, or double-click to reset"),
                     true,

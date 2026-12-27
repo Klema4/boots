@@ -116,6 +116,7 @@ actions!(
         SendMessageCmd,
         PairSubmit,
         CancelOverlay,
+        ToggleSidebar,
         Quit
     ]
 );
@@ -686,6 +687,27 @@ impl BootsApp {
 
     fn on_form_tab_prev(&mut self, _: &FormTabPrev, window: &mut Window, cx: &mut Context<Self>) {
         window.focus_prev(cx);
+    }
+
+    pub(crate) fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.screen != Screen::Main || self.desktop.is_some() {
+            return;
+        }
+        self.prefs.sidebar_open = !self.prefs.sidebar_open;
+        if !self.prefs.sidebar_open {
+            self.resize_drag = None;
+            if self.sidebar_drag.take().is_some() {
+                cx.stop_active_drag(window);
+            }
+            self.hovered_pinned_bot_id = None;
+            self.profile_menu_open = false;
+            self.bot_menu = None;
+            if self.search_field.read(cx).focus_handle(cx).is_focused(window) {
+                window.focus(&self.composer_field.read(cx).focus_handle(cx), cx);
+            }
+        }
+        self.prefs.save();
+        cx.notify();
     }
 
     fn on_escape(&mut self, _: &CancelOverlay, window: &mut Window, cx: &mut Context<Self>) {
@@ -3209,7 +3231,6 @@ impl BootsApp {
             .flex_col()
             .bg(theme::sidebar_bg())
             .child(sidebar_top_bar(
-                sidebar_w,
                 search_open,
                 cx.listener(|this, _, window, cx| {
                     this.search_open = !this.search_open;
@@ -4246,37 +4267,11 @@ impl BootsApp {
                 el.child(right_handle)
                     .child(crate::motion::drawer(right_rail, panes.right_space, false, rail_open))
             })
-            .child(
-                div()
-                    .absolute()
-                    .top(px(12.))
-                    .left(px(crate::widgets::SIDEBAR_TOGGLE_X))
-                    .child(crate::widgets::circle_button(
-                        "toggle-sidebar",
-                        if sidebar_open { icons::IconName::LayoutSidebarLeftCollapse }
-                        else { icons::IconName::LayoutSidebarLeftExpand },
-                        false,
-                        cx.listener(|this, _, window, cx| {
-                            this.prefs.sidebar_open = !this.prefs.sidebar_open;
-                            if !this.prefs.sidebar_open {
-                                this.hovered_pinned_bot_id = None;
-                                this.profile_menu_open = false;
-                                this.bot_menu = None;
-                                if this.search_field.read(cx).focus_handle(cx).is_focused(window) {
-                                    window.focus(&this.composer_field.read(cx).focus_handle(cx), cx);
-                                }
-                            }
-                            this.prefs.save();
-                            cx.notify();
-                        }),
-                    )),
-            )
             .when(!self.bot_profile_open, |el| {
                 el.child(div().absolute().top(px(12.)).right(px(12.)).child(
                     crate::widgets::circle_button(
                         "toggle-rail",
-                        if rail_open { icons::IconName::LayoutSidebarRightCollapse }
-                        else { icons::IconName::LayoutSidebarRightExpand },
+                        if rail_open { icons::IconName::X } else { icons::IconName::LayoutSidebarRight },
                         false,
                         cx.listener(|this, _, window, cx| {
                             this.prefs.right_rail_open = !this.prefs.right_rail_open;
@@ -4401,6 +4396,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-q", Quit, None),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("alt-f4", Quit, None),
+        KeyBinding::new(line_input::main_key!("b"), ToggleSidebar, None),
         KeyBinding::new("tab", FormTab, None),
         KeyBinding::new("shift-tab", FormTabPrev, None),
         KeyBinding::new("enter", SendMessage, Some("ComposerInput")),
@@ -4409,7 +4405,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", CancelOverlay, None),
     ]);
     #[cfg(target_os = "macos")]
-    cx.set_menus([gpui::Menu::new("Boots").items([gpui::MenuItem::action("Quit Boots", Quit)])]);
+    cx.set_menus([
+        gpui::Menu::new("Boots").items([gpui::MenuItem::action("Quit Boots", Quit)]),
+        gpui::Menu::new("View").items([gpui::MenuItem::action("Toggle Sidebar", ToggleSidebar)]),
+    ]);
 
     let prefs = UiPrefs::load();
     let bounds = Bounds::centered(None, prefs.window_size.max(&MIN_WINDOW_SIZE), cx);
@@ -4426,6 +4425,7 @@ pub fn init(cx: &mut App) {
             ..Default::default()
         },
         move |window, cx| {
+            bind_sidebar(gpui::WindowHandle::new(window.window_handle().window_id()), cx);
             cx.new(|cx: &mut Context<BootsApp>| {
                 cx.observe_window_bounds(window, |app, window, cx| {
                     let dimensions = window.window_bounds().get_bounds().size;
@@ -4466,6 +4466,15 @@ pub fn init(cx: &mut App) {
     )
     .detach_and_log_err(cx);
     cx.activate(true);
+}
+
+// Keep the shortcut and menu usable even when no field has keyboard focus.
+fn bind_sidebar(window: gpui::WindowHandle<BootsApp>, cx: &mut App) {
+    cx.on_action(move |_: &ToggleSidebar, cx| {
+        cx.defer(move |cx| {
+            let _ = window.update(cx, BootsApp::toggle_sidebar);
+        });
+    });
 }
 
 #[allow(dead_code)]

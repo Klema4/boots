@@ -64,7 +64,10 @@ impl Slide {
 pub fn slide(id: &'static str, open: bool, window: &mut Window, cx: &mut App) -> f32 {
     let state = window.use_keyed_state(id, cx, |_, _| Slide::new(open));
     state.update(cx, |slide, cx| {
-        let position = slide.sample(open, cx.background_executor().now(), instant(window, cx));
+        // The sidebar shortcut changes the whole layout. Keep the transition
+        // for this explicit command, including when keyboard focus is in chat.
+        let immediate = cx.reduce_motion() || !window.is_window_active();
+        let position = slide.sample(open, cx.background_executor().now(), immediate);
         if slide.last.is_some() {
             window.request_animation_frame();
         }

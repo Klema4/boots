@@ -43,6 +43,12 @@ sudo apt install ./Boots-Linux-amd64.deb
 
 Elsewhere, download [Boots-Linux-amd64.tar.gz](https://github.com/Klema4/boots/releases/latest/download/Boots-Linux-amd64.tar.gz) and unpack it. The program is `usr/bin/boots-companion`. It needs a graphics driver with Vulkan, and works with both Wayland and X11.
 
+## Desktop controls
+
+Press **⌘B** on macOS or **Ctrl+B** on Windows and Linux to show or hide the left sidebar. You can also use **Settings → General → Show sidebar** or **View → Toggle Sidebar** on macOS. Boots remembers the layout.
+
+To quit, press **⌘Q** on macOS or **Alt+F4** on Windows and Linux.
+
 ## Connecting
 
 **Joining someone else's server?** Enter the server address and the invitation from the admin, then choose **Connect**. The invitation works once within 24 hours and creates a separate account. If the server allows public registration, choose **Create a new account** instead and enter the server password if required. See [People and sharing](people.md).
