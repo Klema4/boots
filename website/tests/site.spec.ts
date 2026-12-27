@@ -364,3 +364,29 @@ test("FAQ expands, reverses in flight and keeps native keyboard behavior", async
   await summary.press("Enter");
   await expect(answer).toBeHidden();
 });
+
+test("studio can undo and redo a shuffle and export while moving", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/studio/");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const caption = page.locator(".preview p");
+  await button("cat").click();
+  await button("Shuffle").click();
+  const after = await caption.innerText();
+  await button("Undo").click();
+  await expect(caption).toHaveText("Amber · cat · classic");
+  await button("Redo").click();
+  expect(await caption.innerText()).toBe(after);
+  await button("Undo").click();
+  await button("Violet").click();
+  await expect(button("Redo")).toBeDisabled();
+  const download = page.waitForEvent("download");
+  await button("Save SVG").click();
+  const svg = await readFile(await (await download).path(), "utf8");
+  expect(svg).toContain('fill="#9353f8"');
+  expect(svg).not.toMatch(/style=|scale\(|rotate\(|<animate/);
+  await button("Pause preview").click();
+  await expect(page.locator(".preview .floating")).toHaveCSS("transform", "none");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(button("Play preview")).toBeHidden();
+});
