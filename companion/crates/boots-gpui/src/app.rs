@@ -423,6 +423,7 @@ pub struct BootsApp {
     exchange_view: Option<exchange::View>,
     photo: Option<photo::Photo>,
     pub(crate) chat_scroll: ScrollHandle,
+    chat_drag: Option<ChatDrag>,
     pub(crate) settings_focus: FocusHandle,
     pub(crate) removal: Option<BotRemoval>,
     unread_bots: std::collections::HashSet<String>,
@@ -602,6 +603,7 @@ impl BootsApp {
             exchange_view: None,
             photo: None,
             chat_scroll: ScrollHandle::new(),
+            chat_drag: None,
             settings_focus: cx.focus_handle(),
             removal: None,
             unread_bots: Default::default(),
@@ -1020,12 +1022,30 @@ impl BootsApp {
         .detach();
     }
 
+    fn chat_bar(&self) -> crate::scrollbar::Bar {
+        crate::scrollbar::Bar::new(&self.chat_scroll, theme::TOOLBAR_HEIGHT)
+    }
+
     fn on_root_mouse_move(
         &mut self,
         event: &MouseMoveEvent,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(drag) = &self.chat_drag {
+            match (drag, event.pressed_button) {
+                (ChatDrag::Thumb(grab), Some(MouseButton::Left)) => {
+                    self.chat_bar().drag(event.position.y.as_f32(), *grab);
+                }
+                (ChatDrag::Pan { start, offset }, Some(MouseButton::Middle)) => {
+                    let next = (*offset + event.position.y - *start).clamp(-self.chat_scroll.max_offset().y, px(0.));
+                    self.chat_scroll.set_offset(point(px(0.), next));
+                }
+                _ => self.chat_drag = None,
+            }
+            cx.notify();
+            return;
+        }
         let Some(drag) = self.resize_drag else {
             return;
         };
@@ -2994,24 +3014,16 @@ impl BootsApp {
     }
 
     fn pinned_bots_list(&self) -> Vec<(usize, &Bot)> {
-        if !self.prefs.pinned_bot_ids.is_empty() {
-            let pinned: Vec<(usize, &Bot)> = self
-                .prefs
-                .pinned_bot_ids
-                .iter()
-                .filter_map(|pid| self.bots.iter().enumerate().find(|(_, b)| &b.id == pid))
-                .take(3)
-                .collect();
-            if !pinned.is_empty() {
-                return pinned;
-            }
-        }
-        if self.bots.len() > 1 {
-            self.bots.iter().enumerate().take(3).collect()
-        } else {
-            Vec::new()
-        }
+        self.prefs.pinned_bot_ids.iter()
+            .filter_map(|pid| self.bots.iter().enumerate().find(|(_, b)| &b.id == pid))
+            .take(3)
+            .collect()
     }
+}
+
+enum ChatDrag {
+    Thumb(f32),
+    Pan { start: gpui::Pixels, offset: gpui::Pixels },
 }
 
 impl Drop for BootsApp {
@@ -3598,7 +3610,7 @@ impl BootsApp {
             .flex_1()
             .min_h(px(0.))
             .w_full()
-            .overflow_y_scroll()
+            .overflow_hidden()
             .px(px(chat_inset))
             .pt(px(theme::TOOLBAR_HEIGHT + 12.))
             .pb(px(38.))
@@ -3664,7 +3676,33 @@ impl BootsApp {
             .on_action(cx.listener(|this, _: &SendMessageCmd, _, cx| {
                 this.send_message(cx);
             }))
-            .child(chat_page.content(chat_body))
+            .child(
+                div().id("chat-viewport").relative().flex_1().min_h(px(0.)).w_full().flex().flex_col()
+                    .on_scroll(cx.listener(|app, ev: &gpui::ScrollEvent, _, cx| {
+                        if crate::scrollbar::wheel(&app.chat_scroll, &ev.delta) {
+                            cx.notify();
+                        }
+                        cx.stop_propagation();
+                    }))
+                    .on_mouse_down(MouseButton::Middle, cx.listener(|app, ev: &gpui::MouseDownEvent, _, cx| {
+                        if app.chat_scroll.max_offset().y > px(0.) {
+                            app.chat_drag = Some(ChatDrag::Pan {
+                                start: ev.position.y,
+                                offset: app.chat_scroll.offset().y,
+                            });
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(chat_page.content(chat_body))
+                    .child(self.chat_bar().track("chat-scrollbar")
+                        .on_mouse_down(MouseButton::Left, cx.listener(|app, ev: &gpui::MouseDownEvent, _, cx| {
+                            if let Some(grab) = app.chat_bar().grab(ev.position.y.as_f32()) {
+                                app.chat_drag = Some(ChatDrag::Thumb(grab));
+                                cx.notify();
+                                cx.stop_propagation();
+                            }
+                        })))
+            )
             .child(floating_chat_header(
                 bot_name.clone(),
                 shape,
@@ -4292,6 +4330,13 @@ impl BootsApp {
                 el.cursor(CursorStyle::ResizeLeftRight)
             })
             .on_mouse_move(cx.listener(Self::on_root_mouse_move))
+            .capture_any_mouse_up(cx.listener(|app, ev: &MouseUpEvent, _, _| {
+                if matches!((&app.chat_drag, ev.button),
+                    (Some(ChatDrag::Thumb(_)), MouseButton::Left)
+                    | (Some(ChatDrag::Pan { .. }), MouseButton::Middle)) {
+                    app.chat_drag = None;
+                }
+            }))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_root_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_root_mouse_up))
             .on_action(cx.listener(Self::on_escape))

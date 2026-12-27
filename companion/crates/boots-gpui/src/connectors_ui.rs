@@ -1383,11 +1383,7 @@ impl BootsApp {
         match drag {
             ScrollDrag::Thumb { index, grab } => {
                 let handle = &self.connector_scroll[*index];
-                if let Some((_, _, travel)) = thumb(handle) {
-                    let ratio =
-                        ((y - handle.bounds().top().as_f32() - *grab) / travel).clamp(0., 1.);
-                    handle.set_offset(gpui::point(px(0.), -handle.max_offset().y * ratio));
-                }
+                crate::scrollbar::Bar::new(handle, 0.).drag(y, *grab);
             }
             ScrollDrag::Cards {
                 index,
@@ -1479,9 +1475,7 @@ impl BootsApp {
                     .on_scroll(cx.listener(move |app, ev: &gpui::ScrollEvent, _, cx| {
                         cx.stop_propagation();
                         let handle = &app.connector_scroll[index];
-                        let next = wheel_offset(handle.offset().y, handle.max_offset().y, &ev.delta);
-                        if next != handle.offset().y {
-                            handle.set_offset(gpui::point(px(0.), next));
+                        if crate::scrollbar::wheel(handle, &ev.delta) {
                             cx.notify();
                         }
                     }))
@@ -1559,30 +1553,15 @@ impl BootsApp {
                                 .px(px(22.))
                                 .pb(px(22.))
                                 .child(body))
-                            .child(div()
-                                .id("connector-scrollbar")
-                                .absolute().right(px(2.)).top_0().bottom_0().w(px(16.))
-                                .cursor_pointer()
+                            .child(crate::scrollbar::Bar::new(&scroll, 0.).track("connector-scrollbar")
                                 .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |app, ev: &gpui::MouseDownEvent, _, cx| {
-                                    let handle = &app.connector_scroll[index];
-                                    if let Some((top, height, _)) = thumb(handle) {
-                                        let y = ev.position.y.as_f32();
-                                        let grab = y - handle.bounds().top().as_f32() - top;
-                                        let offset = if (0.0..=height).contains(&grab) { grab } else { height / 2. };
-                                        app.connector_drag = Some(ScrollDrag::Thumb { index, grab: offset });
-                                        app.drag_connector_scroll(y, cx);
+                                    let bar = crate::scrollbar::Bar::new(&app.connector_scroll[index], 0.);
+                                    if let Some(grab) = bar.grab(ev.position.y.as_f32()) {
+                                        app.connector_drag = Some(ScrollDrag::Thumb { index, grab });
+                                        cx.notify();
                                         cx.stop_propagation();
                                     }
-                                }))
-                                .child(gpui::canvas(|_, _, _| (), move |bounds, _, window, _| {
-                                    if let Some((top, height, _)) = thumb(&scroll) {
-                                        let rect = gpui::Bounds::new(
-                                            gpui::point(bounds.left() + px(5.), bounds.top() + px(top)),
-                                            gpui::size(px(6.), px(height)),
-                                        );
-                                        window.paint_quad(gpui::fill(rect, theme::text_muted()).corner_radii(px(3.)));
-                                    }
-                                }).size_full())))),
+                                }))))),
             ));
         frame.surface(backdrop)
     }
@@ -3046,49 +3025,4 @@ impl ScrollDrag {
             Self::Cards { button, .. } => *button,
         }
     }
-}
-
-fn wheel_offset(offset: gpui::Pixels, max: gpui::Pixels, delta: &gpui::ScrollDelta) -> gpui::Pixels {
-    (offset + delta.pixel_delta(px(28.)).y).clamp(-max, px(0.))
-}
-
-#[test]
-fn connector_wheel_moves_once_and_clamps_at_both_ends() {
-    use gpui::{ScrollDelta, point};
-    let wheel = ScrollDelta::Lines(point(0., -3.));
-    let trackpad = ScrollDelta::Pixels(point(px(8.), px(12.5)));
-    assert_eq!(wheel_offset(px(0.), px(500.), &wheel), px(-84.));
-    assert_eq!(wheel_offset(px(-480.), px(500.), &wheel), px(-500.));
-    assert_eq!(wheel_offset(px(-40.), px(500.), &trackpad), px(-27.5));
-    assert_eq!(wheel_offset(px(-8.), px(500.), &trackpad), px(0.));
-    assert_eq!(wheel_offset(px(0.), px(0.), &wheel), px(0.));
-}
-
-// Use the same geometry for painting, track clicks and dragging.
-fn thumb(handle: &gpui::ScrollHandle) -> Option<(f32, f32, f32)> {
-    let viewport = handle.bounds().size.height.as_f32();
-    thumb_geometry(
-        viewport,
-        handle.max_offset().y.as_f32(),
-        -handle.offset().y.as_f32(),
-    )
-}
-
-fn thumb_geometry(viewport: f32, max: f32, offset: f32) -> Option<(f32, f32, f32)> {
-    if max <= 0. || viewport <= 28. {
-        return None;
-    }
-    let height = (viewport * viewport / (viewport + max)).max(28.);
-    let travel = viewport - height;
-    Some(((offset / max).clamp(0., 1.) * travel, height, travel))
-}
-
-#[test]
-fn connector_scrollbar_tracks_the_entire_catalog() {
-    assert_eq!(thumb_geometry(500., 0., 0.), None);
-    assert_eq!(thumb_geometry(500., 1500., 750.), Some((187.5, 125., 375.)));
-    assert_eq!(
-        thumb_geometry(500., 30000., 30000.),
-        Some((472., 28., 472.))
-    );
 }

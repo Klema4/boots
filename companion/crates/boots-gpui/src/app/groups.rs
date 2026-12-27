@@ -438,7 +438,7 @@ impl BootsApp {
             .enumerate()
             .map(|(i, b)| (b.id.as_str(), i))
             .collect();
-        // Filter only the tiles actually shown (including automatic pins).
+        // Filter only the tiles actually shown.
         // Keep original slots for drag insertion and include pins in searches.
         let tiles = self.pinned_bots_list();
         let mut rows = Vec::new();
