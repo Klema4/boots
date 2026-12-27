@@ -115,6 +115,7 @@ fn parse_reply(
             "Function unavailable"
         );
         return Ok(Reply::Call(ToolCall {
+            extra_content: None,
             id: marker.to_owned(),
             call_type: "function".into(),
             function: ToolCallFunction {

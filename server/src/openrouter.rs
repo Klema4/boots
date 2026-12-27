@@ -1,8 +1,11 @@
+pub(crate) mod providers;
+mod wire;
+use crate::state::AppState;
 use futures::{FutureExt, StreamExt, stream::BoxStream};
+use providers::Protocol;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use crate::state::AppState;
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
@@ -83,6 +86,8 @@ pub struct ToolCallFunction {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolCall {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra_content: Option<Value>,
     pub id: String,
     #[serde(rename = "type")]
     pub call_type: String,
@@ -91,6 +96,9 @@ pub struct ToolCall {
 
 #[derive(Debug, Serialize)]
 pub struct ChatMessage {
+    // Preserved for a reasoning model's next tool round only, never persisted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_content: Option<String>,
     pub role: String,
     pub content: Option<MessageContent>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -102,6 +110,7 @@ pub struct ChatMessage {
 impl ChatMessage {
     pub fn text(role: impl Into<String>, content: impl Into<String>) -> Self {
         Self {
+            reasoning_content: None,
             role: role.into(),
             content: Some(MessageContent::Text(content.into())),
             tool_calls: None,
@@ -111,6 +120,7 @@ impl ChatMessage {
 
     pub fn parts(role: impl Into<String>, parts: Vec<ContentPart>) -> Self {
         Self {
+            reasoning_content: None,
             role: role.into(),
             content: Some(MessageContent::Parts(parts)),
             tool_calls: None,
@@ -120,6 +130,7 @@ impl ChatMessage {
 
     pub fn assistant_tool_calls(content: Option<String>, tool_calls: Vec<ToolCall>) -> Self {
         Self {
+            reasoning_content: None,
             role: "assistant".into(),
             content: content.filter(|s| !s.is_empty()).map(MessageContent::Text),
             tool_calls: Some(tool_calls),
@@ -129,6 +140,7 @@ impl ChatMessage {
 
     pub fn tool_result(tool_call_id: impl Into<String>, content: impl Into<String>) -> Self {
         Self {
+            reasoning_content: None,
             role: "tool".into(),
             content: Some(MessageContent::Text(content.into())),
             tool_calls: None,
@@ -151,11 +163,6 @@ struct ChatRequest<'a> {
 }
 
 #[derive(Debug, Deserialize)]
-struct StreamChoice {
-    delta: StreamDelta,
-}
-
-#[derive(Debug, Deserialize)]
 struct StreamToolCallFnDelta {
     name: Option<String>,
     arguments: Option<String>,
@@ -163,6 +170,7 @@ struct StreamToolCallFnDelta {
 
 #[derive(Debug, Deserialize)]
 struct StreamToolCallDelta {
+    extra_content: Option<Value>,
     index: usize,
     id: Option<String>,
     #[serde(rename = "type")]
@@ -172,24 +180,28 @@ struct StreamToolCallDelta {
 
 #[derive(Debug, Deserialize)]
 struct StreamDelta {
+    reasoning_content: Option<String>,
     content: Option<String>,
     tool_calls: Option<Vec<StreamToolCallDelta>>,
 }
 
-#[derive(Debug, Deserialize)]
-struct StreamChunk {
-    choices: Vec<StreamChoice>,
-}
-
 pub enum ChatKey {
     Server(String),
-    Personal(String),
+    Personal(providers::Account),
 }
 
 impl ChatKey {
-    fn token(&self) -> &str {
+    fn protocol(&self) -> Protocol {
         match self {
-            Self::Server(key) | Self::Personal(key) => key,
+            Self::Server(_) => Protocol::Chat,
+            Self::Personal(account) => account.protocol,
+        }
+    }
+
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Self::Server(_) => "OpenRouter",
+            Self::Personal(account) => account.spec.name,
         }
     }
 
@@ -205,7 +217,7 @@ impl ChatKey {
 }
 
 enum Backend {
-    OpenRouter {
+    Api {
         client: Client,
         key: ChatKey,
         model: String,
@@ -215,8 +227,12 @@ enum Backend {
 }
 
 impl Backend {
-    async fn bot_reply(&self, state: &AppState, request: &bot_messages::Request,
-        sender_turn: bool, last: bool,
+    async fn bot_reply(
+        &self,
+        state: &AppState,
+        request: &bot_messages::Request,
+        sender_turn: bool,
+        last: bool,
     ) -> anyhow::Result<String> {
         let prompt = request.prompt(sender_turn, last);
         match self {
@@ -224,7 +240,7 @@ impl Backend {
                 crate::desktop::Reply::Text(text) => Ok(text),
                 _ => anyhow::bail!("Expected a text reply"),
             },
-            Self::OpenRouter {
+            Self::Api {
                 client, key, model, ..
             } => {
                 let model = if sender_turn || matches!(key, ChatKey::Personal(_)) {
@@ -233,7 +249,23 @@ impl Backend {
                     state.chat_model_for_bot(request.id.as_bytes()).await?
                 };
                 key.check(state, &model).await?;
-                complete_messages(client, key.token(), &model, &prompt, None, Some(1200)).await
+                match key {
+                    ChatKey::Server(token) => {
+                        complete_messages(client, token, &model, &prompt, None, Some(1200)).await
+                    }
+                    ChatKey::Personal(_) => {
+                        let resp = request_round(state, client, key, &model, &prompt, None).await?;
+                        let mut deltas = response_deltas(resp, key.protocol());
+                        let mut text = String::new();
+                        while let Some(delta) = deltas.next().await {
+                            if let Some(chunk) = delta?.content {
+                                text.push_str(&chunk);
+                            }
+                        }
+                        anyhow::ensure!(!text.trim().is_empty(), "Empty provider response");
+                        Ok(text)
+                    }
+                }
             }
         }
     }
@@ -248,36 +280,51 @@ async fn request_round(
     tools: Option<&[ToolDefinition]>,
 ) -> anyhow::Result<reqwest::Response> {
     key.check(state, model).await?;
-    let endpoint = "https://openrouter.ai/api/v1/chat/completions";
+    let endpoint = match key {
+        ChatKey::Server(_) => "https://openrouter.ai/api/v1/chat/completions".to_string(),
+        ChatKey::Personal(account) => account.url(model),
+    };
     #[cfg(test)]
-    let endpoint = state.test_chat_endpoint.as_deref().unwrap_or(endpoint);
-    let response = client
-        .post(endpoint)
-        .bearer_auth(key.token())
-        .header("HTTP-Referer", "https://github.com/Klema4/boots")
-        .header("X-Title", "Boots")
-        .json(&ChatRequest {
-            model,
-            messages,
-            stream: true,
-            tools,
-            temperature: None,
-            max_tokens: None,
-        })
+    let endpoint = state.test_chat_endpoint.as_deref().unwrap_or(&endpoint);
+    let req = client.post(endpoint);
+    let req = match key {
+        ChatKey::Server(token) => boots_headers(req.bearer_auth(token)),
+        ChatKey::Personal(account) => account.request(req),
+    };
+    let body = wire::body(key.protocol(), model, messages, tools)?;
+    let response = req
+        .json(&body)
         .send()
-        .await?;
-
-    if !response.status().is_success() {
-        let status = response.status();
-        anyhow::bail!("OpenRouter error {status}");
-    }
-
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(reqwest::Error::without_url)?;
+    anyhow::ensure!(response.status().is_success(), "Unexpected provider status");
     Ok(response)
+}
+
+fn boots_headers(req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    req.header("HTTP-Referer", "https://github.com/Klema4/boots")
+        .header("X-Title", "Boots")
+}
+
+pub fn request_error(error: &anyhow::Error) -> &'static str {
+    match error
+        .downcast_ref::<reqwest::Error>()
+        .and_then(|e| e.status())
+        .map(|s| s.as_u16())
+    {
+        Some(401 | 403) => "Provider denied access. Check your API key and plan.",
+        Some(402 | 429) => "Provider usage limit reached. Check your credits or try later.",
+        Some(400 | 404 | 422) => {
+            "Provider rejected this request. Check the model, images and tool support."
+        }
+        _ => "Check the provider and your connection.",
+    }
 }
 
 // Insert only after selecting the chat/vision route. Keep it out of persisted
 // history so switching the model does not leave stale instructions behind.
-fn identify_model(messages: &mut Vec<ChatMessage>, model: &str) {
+fn identify_model(messages: &mut Vec<ChatMessage>, model: &str, provider: &str) {
     // A client may supply a model override. Only a model ID belongs in a system message.
     if !crate::model_settings::valid_model(model) {
         return;
@@ -288,7 +335,7 @@ fn identify_model(messages: &mut Vec<ChatMessage>, model: &str) {
         ChatMessage::text(
             "system",
             format!(
-                "Boots requested this reply via OpenRouter with model ID \"{model}\". \
+                "Boots requested this reply via {provider} with model ID \"{model}\". \
          If asked about the current model, report this ID. Bot names, personas and earlier replies \
          do not identify the model. Do not invent a version behind an alias or automatic route."
             ),
@@ -304,14 +351,14 @@ pub async fn stream_chat_with_tools(
     tool_set: Option<ActiveToolSet>,
     state: AppState,
 ) -> anyhow::Result<BoxStream<'static, TurnEvent>> {
-    identify_model(&mut messages, &model);
+    identify_model(&mut messages, &model, key.name());
     let tools = tool_set
         .as_ref()
         .map(|ts| ts.definitions.as_slice())
         .filter(|defs| !defs.is_empty());
     let first = request_round(&state, &client, &key, &model, &messages, tools).await?;
     Ok(stream_turn(
-        Backend::OpenRouter {
+        Backend::Api {
             client,
             key,
             model,
@@ -354,6 +401,7 @@ fn stream_turn(
         for round in 0..=MAX_TOOL_ROUNDS {
             let tools = prepare_round(round, &mut messages, tool_defs.as_deref());
             let mut round_text = String::new();
+            let mut reasoning = String::new();
             let mut pending_calls: BTreeMap<usize, ToolCall> = BTreeMap::new();
             match &mut backend {
                 Backend::Desktop(desktop) => match desktop.generate(&messages, tools, screen.take()).await {
@@ -369,7 +417,7 @@ fn stream_turn(
                         break;
                     }
                 },
-                Backend::OpenRouter { client, key, model, first } => {
+                Backend::Api { client, key, model, first } => {
                     // Supply just this round's guest frame. It is never chat history.
                     let has_screen = screen.is_some();
                     if let Some(jpeg) = screen.take() {
@@ -383,19 +431,19 @@ fn stream_turn(
                         None => match request_round(&state, client, key, model, &messages, tools).await {
                             Ok(r) => r,
                             Err(e) => {
-                                tracing::warn!(%e, "openrouter follow-up request failed");
-                                yield TurnEvent::Failed("Tool follow-up failed".into());
+                                yield TurnEvent::Failed(request_error(&e).into());
                                 break;
                             }
                         },
                     };
                     if has_screen { messages.pop(); }
-                    let mut deltas = response_deltas(resp);
+                    let mut deltas = response_deltas(resp, key.protocol());
                     while let Some(delta) = deltas.next().await {
                         let Ok(delta) = delta else {
                             yield TurnEvent::Failed("Reply interrupted".into());
                             return;
                         };
+                        if let Some(text) = &delta.reasoning_content { reasoning.push_str(text); }
                         if let Some(content) = &delta.content {
                             if !content.is_empty() {
                                 round_text.push_str(content);
@@ -405,6 +453,7 @@ fn stream_turn(
                         if let Some(tc_deltas) = &delta.tool_calls {
                             for d in tc_deltas {
                                 let entry = pending_calls.entry(d.index).or_insert_with(|| ToolCall {
+                                    extra_content: None,
                                     id: String::new(),
                                     call_type: "function".into(),
                                     function: ToolCallFunction {
@@ -412,6 +461,7 @@ fn stream_turn(
                                         arguments: String::new(),
                                     },
                                 });
+                                if let Some(extra) = &d.extra_content {entry.extra_content = Some(extra.clone());}
                                 if let Some(id) = &d.id {
                                     if !id.is_empty() {
                                         entry.id = id.clone();
@@ -443,12 +493,26 @@ fn stream_turn(
                 break;
             }
             if pending_calls.is_empty() {
+                if round_text.trim().is_empty() {
+                    yield TurnEvent::Failed("The provider returned no answer. Check the model and tool support.".into());
+                }
                 break;
             }
             let Some(ts) = tool_set.as_ref() else {
                 break;
             };
 
+            for call in pending_calls.values_mut() {
+                if call.function.arguments.is_empty() {
+                    call.function.arguments = "{}".into();
+                }
+                if call.id.is_empty() || call.function.name.is_empty()
+                    || !serde_json::from_str::<Value>(&call.function.arguments).is_ok_and(|args| args.is_object())
+                {
+                    yield TurnEvent::Failed("The provider returned an incomplete tool call.".into());
+                    return;
+                }
+            }
             let calls: Vec<ToolCall> = pending_calls.into_values().collect();
             // A clarification ends the turn before any sibling action can execute.
             if ts.chat.is_some() && let Some(call) = calls.iter().find(|c| c.function.name == crate::questions::TOOL) {
@@ -467,7 +531,9 @@ fn stream_turn(
                 }
                 break;
             }
-            messages.push(ChatMessage::assistant_tool_calls(Some(round_text), calls.clone()));
+            let mut assistant = ChatMessage::assistant_tool_calls(Some(round_text), calls.clone());
+            assistant.reasoning_content = (!reasoning.is_empty()).then_some(reasoning);
+            messages.push(assistant);
 
             // Keep terminal output isolated from connectors, memories and delegated agents.
             if computer_turn || calls.iter().any(|c| c.function.name == runners::terminal::TOOL) {
@@ -702,28 +768,35 @@ fn stream_turn(
     .boxed()
 }
 
-fn response_deltas(resp: reqwest::Response) -> BoxStream<'static, reqwest::Result<StreamDelta>> {
+fn response_deltas(
+    resp: reqwest::Response,
+    protocol: Protocol,
+) -> BoxStream<'static, anyhow::Result<StreamDelta>> {
     async_stream::try_stream! {
+        let mut decoder = wire::Decoder::default();
         let mut buffer = Vec::new();
         let mut bytes = resp.bytes_stream();
+        let mut total = 0usize;
         while let Some(chunk) = bytes.next().await {
-            // Complete lines keep UTF-8 characters intact across network chunks.
-            buffer.extend_from_slice(&chunk?);
+            let chunk = chunk.map_err(reqwest::Error::without_url)?;
+            total += chunk.len();
+            if total > 32 * 1024 * 1024 { Err(anyhow::anyhow!("Provider response too large"))?; }
+            buffer.extend_from_slice(&chunk);
             let mut start = 0;
             while let Some(length) = buffer[start..].iter().position(|&b| b == b'\n') {
                 let line = buffer[start..start + length].trim_ascii();
                 start += length + 1;
-                let json = line.strip_prefix(b"data: ").unwrap_or(line);
-                // Keep-alive comments and [DONE] are not worth a parse attempt.
-                if json.first() == Some(&b'{')
-                    && let Ok(parsed) = serde_json::from_slice::<StreamChunk>(json)
-                    && let Some(choice) = parsed.choices.into_iter().next()
-                {
-                    yield choice.delta;
+                let data = line.strip_prefix(b"data:").unwrap_or(line).trim_ascii();
+                if data == b"[DONE]" { return; }
+                if data.first() == Some(&b'{') {
+                    if let Some(delta) = decoder.decode(protocol,serde_json::from_slice(data)?)? {
+                        yield delta;
+                    }
                 }
             }
             buffer.drain(..start);
         }
+        if !decoder.done { Err(anyhow::anyhow!("Incomplete model stream"))?; }
     }
     .boxed()
 }
@@ -897,7 +970,7 @@ async fn router_preserves_text_and_calls_across_split_utf8() -> anyhow::Result<(
     let end = bytes.split_off(split);
     let stream = futures::stream::iter([Ok::<_, std::io::Error>(bytes), Ok(end)]);
     let response = axum::http::Response::new(reqwest::Body::wrap_stream(stream));
-    let mut deltas = response_deltas(response.into());
+    let mut deltas = response_deltas(response.into(), Protocol::Chat);
     let delta = deltas.next().await.unwrap()?;
     assert_eq!(delta.content.as_deref(), Some("čaj"));
     let calls = delta.tool_calls.unwrap();
@@ -915,9 +988,9 @@ fn server_model_identity_is_scoped_to_the_current_route() {
         ChatMessage::text("system", "persona"),
         ChatMessage::text("user", "Which model?"),
     ];
-    identify_model(&mut messages, "untrusted\nother instruction");
+    identify_model(&mut messages, "untrusted\nother instruction", "OpenRouter");
     assert_eq!(messages.len(), 2);
-    identify_model(&mut messages, "vendor/vision-v1:free");
+    identify_model(&mut messages, "vendor/vision-v1:free", "OpenRouter");
     assert_eq!(messages[1].role, "system");
     assert!(
         matches!(&messages[1].content, Some(MessageContent::Text(t)) if t.contains("vendor/vision-v1:free"))
@@ -975,8 +1048,10 @@ async fn router_accepts_a_single_delegation_and_rejects_sibling_calls() -> anyho
             })
             .collect();
         let delta = json!({"choices":[{"delta":{"tool_calls":calls}}]});
-        let response = axum::http::Response::new(reqwest::Body::from(format!("data: {delta}\n")));
-        let backend = Backend::OpenRouter {
+        let response = axum::http::Response::new(reqwest::Body::from(format!(
+            "data: {delta}\ndata: [DONE]\n"
+        )));
+        let backend = Backend::Api {
             client: Client::builder().https_only(true).build()?,
             key: ChatKey::Server(String::new()),
             model: "fixture".into(),

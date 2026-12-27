@@ -623,11 +623,17 @@ pub(super) async fn run_turn(
     let mut computer_images = body.computer_images;
     let mut selected = body.model;
     let key = match &body.route {
-        Some(ChatRoute::Personal { key_id, .. }) => {
+        Some(ChatRoute::Personal { key_id, model }) => {
             let id = parse_entity_id(key_id).map_err(|_| StatusCode::BAD_REQUEST)?;
-            Some(openrouter::ChatKey::Personal(
-                Secrets::personal_key(&state, principal, id).await?,
-            ))
+            let mut account = Secrets::personal_key(&state, principal, id, session).await?;
+            if !crate::model_settings::valid_model(model) {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            account
+                .select(model)
+                .await
+                .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+            Some(openrouter::ChatKey::Personal(account))
         }
         _ if local => None,
         _ => Secrets::openrouter_key(&state.config).map(openrouter::ChatKey::Server),
@@ -663,18 +669,21 @@ pub(super) async fn run_turn(
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
 
     state.chat_changed(bot, session, false).await;
-    let active_connectors = if shared || images.is_empty() && is_chat_greeting(stored_message) {
-        Vec::new()
-    } else {
-        load_active_for_bot(
-            &state.pool,
-            entity_id_bytes(&principal).as_slice(),
-            &bot_bytes,
-        )
-        .await
-        .unwrap_or_default()
-    };
-    let tool_set = if images.is_empty() && is_chat_greeting(stored_message) {
+    let tools_enabled =
+        !matches!(&key, Some(openrouter::ChatKey::Personal(account)) if !account.tools);
+    let active_connectors =
+        if !tools_enabled || shared || images.is_empty() && is_chat_greeting(stored_message) {
+            Vec::new()
+        } else {
+            load_active_for_bot(
+                &state.pool,
+                entity_id_bytes(&principal).as_slice(),
+                &bot_bytes,
+            )
+            .await
+            .unwrap_or_default()
+        };
+    let tool_set = if !tools_enabled || images.is_empty() && is_chat_greeting(stored_message) {
         None
     } else {
         let mut tools = build_tool_set(&active_connectors);
@@ -763,8 +772,13 @@ pub(super) async fn run_turn(
         };
         match key {
             Some(api_key) => {
+                let provider = api_key.name();
+                let client = match &api_key {
+                    openrouter::ChatKey::Personal(account) => account.client(),
+                    _ => model_client(),
+                };
                 match openrouter::stream_chat_with_tools(
-                    model_client(),
+                    client,
                     api_key,
                     model,
                     history,
@@ -775,14 +789,12 @@ pub(super) async fn run_turn(
                 {
                     Ok(s) => s,
                     Err(e) => {
-                        tracing::warn!(%e, "openrouter request failed");
-                        futures::stream::once(async {
-                            openrouter::TurnEvent::Failed(
-                                "OpenRouter request failed. Check the key, credits and model."
-                                    .into(),
-                            )
-                        })
-                        .boxed()
+                        let message = format!(
+                            "{provider} request failed. {}",
+                            openrouter::request_error(&e)
+                        );
+                        futures::stream::once(async move { openrouter::TurnEvent::Failed(message) })
+                            .boxed()
                     }
                 }
             }

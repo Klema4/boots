@@ -1,6 +1,9 @@
-//! Server credentials and account-scoped OpenRouter keys.
+//! Server credentials and account-scoped model keys.
 
-use crate::config::Config;
+use crate::{
+    config::Config,
+    openrouter::providers::{Account, Credential},
+};
 
 pub struct Secrets;
 
@@ -14,17 +17,22 @@ impl Secrets {
         state: &crate::state::AppState,
         principal: uuid::Uuid,
         key_id: uuid::Uuid,
-    ) -> Result<String, axum::http::StatusCode> {
+        session: uuid::Uuid,
+    ) -> Result<Account, axum::http::StatusCode> {
         use axum::http::StatusCode;
-        let encrypted: String =
-            sqlx::query_scalar("SELECT secret_enc FROM openrouter_keys WHERE owner=? AND id=?")
-                .bind(principal)
-                .bind(key_id)
-                .fetch_optional(&state.pool)
-                .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-                .ok_or(StatusCode::NOT_FOUND)?;
-        crate::connectors::decrypt_json(&state.config, &encrypted)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+        let (provider, encrypted): (String, String) = sqlx::query_as(
+            "SELECT provider, secret_enc FROM openrouter_keys WHERE owner=? AND id=?",
+        )
+        .bind(principal)
+        .bind(key_id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+        let credential: Credential = crate::connectors::decrypt_json(&state.config, &encrypted)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        credential
+            .connect(&provider, session)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
     }
 }

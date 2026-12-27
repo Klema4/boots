@@ -74,6 +74,28 @@ pub fn public_client() -> &'static Client {
     &CLIENT
 }
 
+/// Credentials must never follow a redirect. Custom hosts are also resolved
+/// here (not by a proxy), with private addresses filtered on each connection.
+pub(crate) fn provider_client(custom: bool) -> Client {
+    fn build(custom: bool) -> Client {
+        let mut builder = Client::builder()
+            .connect_timeout(Duration::from_secs(12))
+            .read_timeout(Duration::from_secs(180))
+            .redirect(Policy::none())
+            .user_agent(USER_AGENT);
+        if custom {
+            builder = builder
+                .https_only(true)
+                .no_proxy()
+                .dns_resolver(Arc::new(PublicResolver));
+        }
+        builder.build().expect("provider client")
+    }
+    static API: LazyLock<Client> = LazyLock::new(|| build(false));
+    static CUSTOM: LazyLock<Client> = LazyLock::new(|| build(true));
+    if custom { CUSTOM.clone() } else { API.clone() }
+}
+
 /// Client for model providers. Replies can take minutes, so only silence is limited.
 pub fn model_client() -> Client {
     static CLIENT: LazyLock<Client> = LazyLock::new(|| {
@@ -119,7 +141,7 @@ async fn send(req: RequestBuilder, label: &str) -> anyhow::Result<Response> {
     Ok(resp)
 }
 
-async fn read_limited(mut resp: Response, label: &str) -> anyhow::Result<Vec<u8>> {
+pub(crate) async fn read_limited(mut resp: Response, label: &str) -> anyhow::Result<Vec<u8>> {
     let mut body = Vec::with_capacity(
         resp.content_length().unwrap_or(0).min(MAX_RESPONSE_BYTES as u64) as usize,
     );

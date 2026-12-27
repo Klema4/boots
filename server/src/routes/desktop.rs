@@ -598,7 +598,15 @@ mod tests {
                 ..Default::default()
             })
             .await?;
-        for provider in [Provider::Codex, Provider::Claude, Provider::Antigravity] {
+        for provider in [
+            Provider::Codex,
+            Provider::Claude,
+            Provider::Antigravity,
+            Provider::OpenCode,
+            Provider::Copilot,
+            Provider::Ollama,
+            Provider::LmStudio,
+        ] {
             let route = ChatRoute::Desktop { provider };
             let chat = phone.create_session(&bot.id).await?;
             let sid = &chat.session_id;
@@ -784,6 +792,185 @@ mod tests {
         }
         assert!(requests.try_recv().is_err());
         fixture.abort();
+        Ok(())
+    }
+    #[tokio::test]
+    #[ignore = "send a synthetic private chat to Kilo Free without credentials"]
+    async fn kilo_free_chat_through_boots() -> anyhow::Result<()> {
+        use boots_client::providers::ChatRoute;
+        let (state, base, user, _, server) = test_server().await?;
+        let token = issue_device_token(&state, &user.to_string())?;
+        let client = BootsClient::new(base).with_token(token.clone());
+        let bot = client
+            .create_bot(&CreateBotRequest {
+                name: "Test".into(),
+                ..Default::default()
+            })
+            .await?;
+        client
+            .connect_provider("kilo-free", "Free", "", None, false)
+            .await?;
+        let key = client.providers().await?.keys.remove(0);
+        let models = client.key_models(&key.id).await?;
+        assert!(!models.is_empty() && models.iter().all(|id| id.ends_with(":free")));
+        let model = std::env::var("BOOTS_TEST_KILO_MODEL")
+            .unwrap_or_else(|_| "liquid/lfm-3-1.7b:free".to_owned());
+        assert!(
+            models.contains(&model),
+            "Set BOOTS_TEST_KILO_MODEL to an available free model"
+        );
+        let chat = client.create_session(&bot.id).await?;
+        let route = ChatRoute::Personal {
+            key_id: key.id,
+            model: model.clone(),
+        };
+        let app = crate::routes::api_v1().with_state(state);
+        crate::routes::multiplayer::call(
+            &app,
+            "POST",
+            &format!("sessions/{}/routed", chat.session_id),
+            &token,
+            json!({"continuation_token":chat.continuation_token,
+                "message":"Reply with the single word BOOTS_OK.", "route":route}),
+            200,
+        )
+        .await;
+        let history = client.list_messages(&chat.session_id, 10).await?;
+        assert_eq!(history.messages.len(), 2);
+        assert!(history.messages[1].content.contains("BOOTS_OK"));
+        println!(
+            "Verified a saved reply from {model} ({} free models)",
+            models.len()
+        );
+        server.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn connected_api_keys_route_private_turns_without_exposing_credentials()
+    -> anyhow::Result<()> {
+        use crate::routes::multiplayer::call;
+        use axum::{http::HeaderMap, routing::post};
+        use boots_client::providers::ChatRoute;
+        use serde_json::Value;
+
+        let (mut state, base, user, other, server) = test_server().await?;
+        let token = issue_device_token(&state, &user.to_string())?;
+        let peer = issue_device_token(&state, &other.to_string())?;
+        let client = BootsClient::new(base).with_token(token.clone());
+        let bot = client
+            .create_bot(&CreateBotRequest {
+                name: "Private".into(),
+                ..Default::default()
+            })
+            .await?;
+        let secret = "private-key-for-fixtures";
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        state.test_chat_endpoint = Some(format!("http://{}/", listener.local_addr()?));
+        let (send, mut seen) = tokio::sync::mpsc::unbounded_channel();
+        let reply = move |headers: HeaderMap, axum::Json(body): axum::Json<Value>| async move {
+            let events = if body["input"].is_array() {
+                vec![
+                    json!({"type": "response.output_text.delta", "delta": "hi"}),
+                    json!({"type": "response.completed"}),
+                ]
+            } else if body["system"].is_string() {
+                vec![
+                    json!({"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}),
+                    json!({"type": "message_stop"}),
+                ]
+            } else {
+                vec![json!({"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]})]
+            };
+            send.send((headers, body)).unwrap();
+            events
+                .iter()
+                .map(|e| format!("data: {e}\n\n"))
+                .collect::<String>()
+        };
+        let fixture = axum::Router::new().route("/", post(reply));
+        let fixture = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
+        let app = crate::routes::api_v1().with_state(state.clone());
+        for provider in ["kilo", "openai", "anthropic", "sonar"] {
+            client
+                .connect_provider(provider, provider, secret, None, true)
+                .await?;
+            let info = client.providers().await?;
+            let key = info.keys.iter().find(|k| k.provider == provider).unwrap();
+            assert!(!serde_json::to_string(&info)?.contains(secret));
+            let models_path = format!("models/keys/{}/models", key.id);
+            call(&app, "GET", &models_path, &peer, Value::Null, 404).await;
+            if provider == "sonar" {
+                assert!(
+                    client
+                        .key_models(&key.id)
+                        .await?
+                        .contains(&"sonar".to_string())
+                );
+            }
+            let chat = client.create_session(&bot.id).await?;
+            let route = ChatRoute::Personal {
+                key_id: key.id.clone(),
+                model: "example".into(),
+            };
+            let turn = json!({
+                "continuation_token": chat.continuation_token,
+                "message": "Tell me what you can do",
+                "route": route,
+            });
+            let path = format!("sessions/{}/routed", chat.session_id);
+            call(&app, "POST", &path, &token, turn, 200).await;
+            let (headers, body) = seen.try_recv()?;
+            assert_eq!(body["model"], "example");
+            assert!(body["stream"] == true);
+            assert!(!body.to_string().contains(secret));
+            assert_eq!(body.get("tools").is_some(), provider != "sonar");
+            if provider == "anthropic" {
+                assert_eq!(headers["x-api-key"], secret);
+                assert!(headers.get("authorization").is_none());
+            } else {
+                assert_eq!(headers["authorization"], format!("Bearer {secret}"));
+            }
+            let history = client.list_messages(&chat.session_id, 10).await?;
+            assert_eq!(history.messages[1].content, "hi");
+            assert!(seen.try_recv().is_err());
+        }
+        let host = "https://example.org/private-base/v1";
+        client
+            .connect_provider("custom", "Example", secret, Some(host), false)
+            .await?;
+        let info = client.providers().await?;
+        assert!(!serde_json::to_string(&info)?.contains(host));
+        assert_eq!(info.keys.len(), 5);
+        let enc: Vec<String> = sqlx::query_scalar("SELECT secret_enc FROM openrouter_keys")
+            .fetch_all(&state.pool)
+            .await?;
+        assert_eq!(enc.len(), 5);
+        assert!(enc.iter().all(|v| !v.contains(host) && !v.contains(secret)));
+        assert!(
+            client
+                .connect_provider("kilo", "Wrong", secret, Some(host), true)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            call(&app, "GET", "models/providers", &token, Value::Null, 200).await["keys"],
+            json!([])
+        );
+        assert_eq!(
+            call(
+                &app,
+                "GET",
+                "models/providers?multi=true",
+                &peer,
+                Value::Null,
+                200
+            )
+            .await["keys"],
+            json!([])
+        );
+        fixture.abort();
+        server.abort();
         Ok(())
     }
 }

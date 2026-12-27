@@ -4,7 +4,7 @@ use axum::{
     http::StatusCode as Status,
     routing::{delete, get, post, put},
 };
-use boots_stream::providers::{KeyInfo, Providers};
+use boots_stream::providers::{KeyInfo, Provider, Providers};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -12,7 +12,8 @@ use uuid::Uuid;
 use crate::auth::AuthPrincipal;
 use crate::ids::{new_entity_id, parse_entity_id};
 use crate::model_settings::{effective_global_map, save_global, valid_model};
-use crate::openrouter;
+use crate::openrouter::{self, providers as accounts};
+use crate::secrets::Secrets;
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
@@ -22,6 +23,8 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/models/providers", get(providers))
         .route("/v1/models/allowed", put(save_allowed))
         .route("/v1/models/keys", post(add_key))
+        .route("/v1/models/connections", post(add_connection))
+        .route("/v1/models/keys/{id}/models", get(key_models))
         .route("/v1/models/keys/{id}", delete(remove_key))
 }
 
@@ -29,20 +32,29 @@ fn owner(auth: &AuthPrincipal) -> Result<Uuid, Status> {
     parse_entity_id(&auth.principal_id).map_err(|_| Status::BAD_REQUEST)
 }
 
+#[derive(Deserialize)]
+struct Capabilities {
+    #[serde(default)]
+    multi: bool,
+}
+
 async fn providers(
+    Query(caps): Query<Capabilities>,
     State(state): State<AppState>,
     auth: AuthPrincipal,
 ) -> Result<Json<Providers>, Status> {
     let owner = owner(&auth)?;
-    let keys = sqlx::query_as::<_, (Uuid, String)>(
-        "SELECT id, label FROM openrouter_keys WHERE owner=? ORDER BY label",
+    let keys = sqlx::query_as::<_, (Uuid, String, String)>(
+        "SELECT id, label, provider FROM openrouter_keys WHERE owner=? AND (? OR provider='openrouter') ORDER BY label",
     )
     .bind(owner)
+    .bind(caps.multi)
     .fetch_all(&state.pool)
     .await
     .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
     .into_iter()
-    .map(|(id, label)| KeyInfo {
+    .map(|(id, label, provider)| KeyInfo {
+        provider,
         id: id.to_string(),
         label,
     })
@@ -51,45 +63,106 @@ async fn providers(
         server: state.config.openrouter_api_key.is_some(),
         allowed_models: state.global_models.read().await.allowed_models.clone(),
         keys,
-        desktop: state.relays.available(owner),
+        api: accounts::available(),
+        desktop: state
+            .relays
+            .available(owner)
+            .into_iter()
+            .filter(|p| {
+                caps.multi
+                    || matches!(
+                        p,
+                        Provider::Codex | Provider::Claude | Provider::Antigravity
+                    )
+            })
+            .collect(),
     }))
 }
 
+async fn key_models(
+    State(state): State<AppState>,
+    auth: AuthPrincipal,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<String>>, Status> {
+    let account = Secrets::personal_key(&state, owner(&auth)?, id, Uuid::nil()).await?;
+    account
+        .models()
+        .await
+        .map(Json)
+        .map_err(|_| Status::BAD_GATEWAY)
+}
+
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct NewKey {
     label: String,
     key: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Connection {
+    label: String,
+    key: String,
+    provider: String,
+    base: Option<String>,
+    tools: bool,
+}
+
+// A separate write route makes new clients fail closed against old servers,
+// which silently ignored extra fields and treated every secret as OpenRouter.
 async fn add_key(
-    State(state): State<AppState>,
+    state: State<AppState>,
     auth: AuthPrincipal,
     Json(body): Json<NewKey>,
+) -> Result<Status, Status> {
+    add_connection(
+        state,
+        auth,
+        Json(Connection {
+            label: body.label,
+            key: body.key,
+            provider: "openrouter".into(),
+            base: None,
+            tools: true,
+        }),
+    )
+    .await
+}
+
+async fn add_connection(
+    State(state): State<AppState>,
+    auth: AuthPrincipal,
+    Json(body): Json<Connection>,
 ) -> Result<Status, Status> {
     let owner = owner(&auth)?;
     let label = body.label.trim();
     let key = body.key.trim();
     if !(1..=48).contains(&label.chars().count())
         || label.chars().any(char::is_control)
-        || !(12..=512).contains(&key.len())
-        || !key.bytes().all(|c| c.is_ascii_graphic())
-        || label.contains(key)
+        || (!key.is_empty() && label.contains(key))
     {
         return Err(Status::BAD_REQUEST);
     }
-    let encrypted = crate::connectors::encrypt_json(&state.config, &key)
+    let credential =
+        accounts::Credential::new(body.provider.clone(), key.to_owned(), body.base, body.tools)
+            .map_err(|_| Status::BAD_REQUEST)?;
+    let encrypted = crate::connectors::encrypt_json(&state.config, &credential)
         .map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
-    sqlx::query("INSERT INTO openrouter_keys (id,owner,label,secret_enc) VALUES (?,?,?,?)")
-        .bind(new_entity_id())
-        .bind(owner)
-        .bind(label)
-        .bind(encrypted)
-        .execute(&state.pool)
-        .await
-        .map_err(|e| match e {
-            sqlx::Error::Database(e) if e.is_unique_violation() => Status::CONFLICT,
-            _ => Status::INTERNAL_SERVER_ERROR,
-        })?;
+    sqlx::query(
+        "INSERT INTO openrouter_keys (id,owner,label,secret_enc,provider) VALUES (?,?,?,?,?)",
+    )
+    .bind(new_entity_id())
+    .bind(owner)
+    .bind(label)
+    .bind(encrypted)
+    .bind(body.provider)
+    .execute(&state.pool)
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::Database(e) if e.is_unique_violation() => Status::CONFLICT,
+        _ => Status::INTERNAL_SERVER_ERROR,
+    })?;
     state.notify_users(vec![owner], boots_stream::LiveEvent::Providers);
     Ok(Status::NO_CONTENT)
 }
@@ -155,12 +228,13 @@ async fn get_catalog(
     Query(query): Query<CatalogQuery>,
 ) -> Result<Json<Vec<String>>, Status> {
     if query.full {
-        let own: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM openrouter_keys WHERE owner=?)")
-                .bind(owner(&auth)?)
-                .fetch_one(&state.pool)
-                .await
-                .map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
+        let own: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM openrouter_keys WHERE owner=? AND provider='openrouter')",
+        )
+        .bind(owner(&auth)?)
+        .fetch_one(&state.pool)
+        .await
+        .map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
         if !own {
             super::members::admin(&state.pool, &auth).await?;
         }
@@ -204,7 +278,6 @@ mod tests {
     use crate::{
         auth::issue_device_token,
         models::{ModelRegistry, ModelRole},
-        secrets::Secrets,
     };
     use serde_json::{Value, json};
 
@@ -254,14 +327,18 @@ mod tests {
                 .await?;
         assert!(!encrypted.contains(secret));
         assert_eq!(
-            Secrets::personal_key(&state, user, id.parse()?)
+            Secrets::personal_key(&state, user, id.parse()?, Uuid::nil())
                 .await
-                .unwrap(),
-            secret
+                .unwrap()
+                .spec
+                .id,
+            "openrouter"
         );
         assert_eq!(
-            Secrets::personal_key(&state, admin, id.parse()?).await,
-            Err(Status::NOT_FOUND)
+            Secrets::personal_key(&state, admin, id.parse()?, Uuid::nil())
+                .await
+                .err(),
+            Some(Status::NOT_FOUND)
         );
         assert_eq!(
             call(&app, "GET", "models/providers", &root, Value::Null, 200).await["keys"],
@@ -379,8 +456,10 @@ mod tests {
         )
         .await;
         assert_eq!(
-            Secrets::personal_key(&state, user, id.parse()?).await,
-            Err(Status::NOT_FOUND)
+            Secrets::personal_key(&state, user, id.parse()?, Uuid::nil())
+                .await
+                .err(),
+            Some(Status::NOT_FOUND)
         );
         Ok(())
     }
