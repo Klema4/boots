@@ -2,6 +2,7 @@
 
 import { useRef } from "react";
 import { gsap } from "gsap";
+import { animateFaq } from "./animateFaq";
 import { animateBento } from "./animateBento";
 import { animateLineup } from "./lineup";
 import { reveal, useMotion } from "./motionTools";
@@ -54,15 +55,7 @@ function chapters(root: HTMLElement, signal: AbortSignal) {
     .from(".studio-intro > :not(.lineup)", { y: 20, opacity: 0, stagger: .15 })
     .from(".studio-intro .button svg", { x: -10, opacity: 0 }, .48);
 
-  reveal(".scout").from(".scout span", { y: 18, rotation: -32, scale: .45, opacity: 0 }, .3);
-  reveal(".questions")
-    .from(".questions details", { opacity: 0, y: 20, stagger: .13 })
-    .from(".questions summary svg", { scale: .32, transformOrigin: "center", stagger: .13 }, .24);
-  root.querySelectorAll("details").forEach(item => {
-    const answer = gsap.fromTo(item.querySelector("p"), { y: -7, opacity: .24 },
-      { y: 0, opacity: 1, duration: .78, ease: "power2.out", paused: true, immediateRender: false });
-    item.addEventListener("toggle", () => { if (item.open) answer.restart(); }, { signal });
-  });
+  animateFaq(root, signal);
   reveal(".start h2").from(".start h2, .start > p", { y: 18, opacity: 0, stagger: .16 });
   reveal(".terminal")
     .from(".terminal", { transformPerspective: 1200, transformOrigin: "50% 100%", rotationX: -6,

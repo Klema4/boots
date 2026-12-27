@@ -19,9 +19,16 @@ export function Footer() {
   const footer = useRef<HTMLElement>(null);
   useMotion(footer, (_, signal) => {
     // The persistent footer moves when filtering apps, opening a FAQ or changing routes.
-    const resize = new ResizeObserver(() => ScrollTrigger.refresh());
+    let timer: ReturnType<typeof setTimeout>;
+    const resize = new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => ScrollTrigger.refresh(), 100);
+    });
     resize.observe(document.body);
-    signal.addEventListener("abort", () => resize.disconnect());
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      resize.disconnect();
+    });
     reveal(".footer-directory")
       .from(".wordmark, .footer-directory h3", { opacity: 0, y: 16, stagger: .11 })
       .from(".footer-directory-links a", { y: 10, opacity: 0, stagger: .055 }, .15)

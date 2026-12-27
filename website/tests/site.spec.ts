@@ -330,3 +330,27 @@ test("chat details slide both ways and switching bots cancels a typing reply", a
   await page.locator(".composer").click();
   await expect(page.locator(".reply.follow-up")).toBeVisible();
 });
+
+test("FAQ expands, reverses in flight and keeps native keyboard behavior", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/#faq");
+  const summary = page.locator("summary").first();
+  const answer = page.locator(".answer").first();
+  await expect(page.locator("html")).toHaveClass(/live/);
+  const fraction = () => answer.evaluate(el => parseFloat(el.style.getPropertyValue("--answer-size")));
+  await summary.press("Enter");
+  await expect.poll(fraction, { intervals: [24, 50] }).toBeGreaterThan(.1);
+  expect(await fraction()).toBeLessThan(1);
+  await summary.press("Space");
+  await expect(answer).toBeHidden();
+  await summary.press("Enter");
+  await expect.poll(fraction).toBe(1);
+  await summary.press("Space");
+  await expect.poll(fraction, { intervals: [24, 50] }).toBeLessThan(.9);
+  await summary.press("Enter");
+  await expect.poll(fraction).toBe(1);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(answer).toBeVisible();
+  await summary.press("Enter");
+  await expect(answer).toBeHidden();
+});
