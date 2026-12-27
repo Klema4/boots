@@ -258,9 +258,13 @@ export function animate(host: HTMLDivElement) {
   }, {signal});
   document.addEventListener("pointerleave", () => { tracking = false; }, {signal});
 
-  const intro = gsap.timeline();
+  const intro = gsap.timeline({ paused: true });
+  const skipIntro = window.scrollY > 80 || (location.hash && location.hash !== "#top");
   bots.forEach((bot, i) => {
-    intro.to(bot, {enter: 1, duration: 1.45, ease: "back.out(1.12)"}, .13 * i);
+    const at = .2 + i * .32;
+    intro.fromTo([bot.surface, bot.link], { opacity: 0 },
+      { opacity: 1, duration: .94, ease: "sine.inOut", clearProps: "opacity" }, at)
+      .to(bot, { enter: 1, duration: 1.36, ease: "power2.out" }, at);
     const targets: HTMLElement[] = [bot.link, bot.guide];
     for (const el of targets) {
       el.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") bot.play(); }, {signal});
@@ -276,6 +280,8 @@ export function animate(host: HTMLDivElement) {
     }, {signal});
     bot.renderer.domElement.addEventListener("webglcontextlost", dispose, {signal});
   });
+
+  if (skipIntro) intro.progress(1);
 
   let width = 0, height = 0, gutter = 0, frame = 0, last = 0;
   let moved = true;
@@ -348,9 +354,9 @@ export function animate(host: HTMLDivElement) {
       else if (surface.style.translate) surface.style.translate = "";
       const t = now * .001 + i * 1.8;
       const stretch = pose.stretch - squash + Math.abs(pull.y) * .63 - Math.abs(pull.x) * .24;
-      const scale = .69 + .31 * enter;
+      const scale = .83 + .17 * enter;
       body.scale.set(scale / Math.sqrt(stretch), scale * stretch, scale);
-      body.position.y = 2.45 * Math.sin(t * 1.24) - 13 * (1 - enter);
+      body.position.y = 2.45 * Math.sin(t * 1.24) - 9 * (1 - enter);
       const goalX = tracking ? Math.tanh((pointer.x - x) / 280) : Math.sin(t * .93) * .27;
       const goalY = tracking ? Math.tanh((pointer.y - (y - scroll)) / 300) : Math.cos(t * .71) * .22;
       gaze.x = lerp(gaze.x, goalX, follow);
@@ -359,7 +365,7 @@ export function animate(host: HTMLDivElement) {
       body.rotation.set(style.pitch * facing + gaze.y * .38 + pose.pitch,
         style.yaw * facing + gaze.x * .46 + yaw + pose.yaw,
         style.roll + .076 * Math.cos(t * 1.14) + roll + pose.roll - pull.x * .95
-        + (1 - enter) * (i % 2 ? -1 : 1) * 1.25, "ZXY");
+        + (1 - enter) * (i % 2 ? -1 : 1) * .28, "ZXY");
       const phase = ((t + .2) % (4.4 + i * .65)) - 2;
       const closing = 1 - smoothstep(Math.abs(phase), .014, .11);
       bot.blink.x = eyes[0].scale.y = 1 - .86 * Math.max(closing, pose.wink);
@@ -368,6 +374,7 @@ export function animate(host: HTMLDivElement) {
     });
     if (!lastPainted) {
       document.documentElement.classList.add("live");
+      if (!skipIntro) intro.play();
       lastPainted = true;
     }
     moved = false;

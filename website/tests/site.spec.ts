@@ -271,3 +271,19 @@ test("every lineup blink stays centered on the eyes while the bot moves", async 
     expect(maxDrift).toBeLessThan(.01);
   }
 });
+
+test("the hero reveals the crew in order and leaves deep links ready", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const crew = page.locator(".portrait");
+  await expect(page.locator("html")).toHaveClass(/live/);
+  const opacities = () => crew.evaluateAll(nodes => nodes.map(n => Number(getComputedStyle(n).opacity)));
+  await expect.poll(async () => {
+    const [first, second, third, fourth] = await opacities();
+    return first > second && second > 0 && second >= third && fourth === 0;
+  }, { intervals: [24, 50] }).toBe(true);
+  await expect.poll(opacities).toEqual([1, 1, 1, 1]);
+  await page.goto("/?direct#features");
+  await expect(page.locator("html")).toHaveClass(/live/);
+  expect(await opacities()).toEqual([1, 1, 1, 1]);
+});

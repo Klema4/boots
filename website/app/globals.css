@@ -131,6 +131,12 @@ main#top { position: relative; }
 .portrait .glint { top: 44%; left: 45%; width: 10%; height: 12%; }
 .live .guide { cursor: grab; touch-action: pan-y pinch-zoom; user-select: none; }
 .live .guide:active { cursor: grabbing; }
+/* Keep the static WebP fallback from flashing before the first WebGL frame.
+   If the renderer never starts, the fallback becomes visible on its own. */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  html:not(.live) .sky [data-shape]:not(:focus-within) { animation: static-bot 1s 1.4s backwards; }
+}
+@keyframes static-bot { from { opacity: 0; } }
 .live [data-shape], .live .guide { background-image: none !important; }
 .sky a { position: absolute; inset: 0; pointer-events: auto; border-radius: 45%; }
 .sky a span {
