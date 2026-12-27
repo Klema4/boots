@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "boots-client"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -818,7 +818,7 @@ dependencies = [
 
 [[package]]
 name = "boots-credentials"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -828,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "boots-gpui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -853,7 +853,7 @@ dependencies = [
 
 [[package]]
 name = "boots-pairing"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "boots-client",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "boots-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -898,7 +898,7 @@ dependencies = [
 
 [[package]]
 name = "boots-stream"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures",
  "serde",

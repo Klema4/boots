@@ -3,7 +3,7 @@
     "name": "Boots",
     "slug": "boots",
     "scheme": "boots",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
