@@ -1,0 +1,20 @@
+# Only send the web sources and the shared assets needed for the static export.
+**
+!LICENSE
+!assets/avatars.json
+!companion/crates/boots-gpui/assets/InstrumentSans.ttf
+!companion/crates/boots-gpui/assets/OFL.txt
+!mobile/assets/connectors/
+!mobile/assets/fonts/
+!website/package.json
+!website/package-lock.json
+!website/next.config.ts
+!website/tsconfig.json
+!website/app/
+!website/components/
+!website/scripts/assets.mjs
+!website/public/
+website/public/connectors/
+website/public/credits.txt
+**/.DS_Store
+**/.env*

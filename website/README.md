@@ -25,6 +25,20 @@ npm run preview
 
 Playwright starts the preview itself if needed. The [production preview](http://127.0.0.1:4187) serves the same files as a static deployment. Publish the contents of `out/` at the site root with directory indexes enabled. Keep the `_next` directory and route-specific text files. No API credentials, database or production Node process are required.
 
+## Deploy on Dokploy
+
+Use the GitHub repository with build path `/`. In **Build**, select **Dockerfile**,
+set **Docker File** to `Dockerfile.web` and **Docker Context Path** to `.`.
+Leave **Docker Build Stage** empty. Route the domain to container port `80` at `/`.
+The website has its own `Dockerfile.web.dockerignore` so no Dokploy patches are needed.
+
+To try the same image locally, run these commands from the repository root.
+
+```sh
+docker build -f Dockerfile.web -t boots-web .
+docker run --rm -p 127.0.0.1:8080:80 boots-web
+```
+
 ## Content and assets
 
 - The home page is in `app/page.tsx`. The avatar studio, connector directory and guides are under `app/(pages)`.

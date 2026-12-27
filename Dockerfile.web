@@ -1,0 +1,14 @@
+FROM node:24-bookworm-slim AS build
+WORKDIR /app/website
+ENV NEXT_TELEMETRY_DISABLED=1
+
+COPY website/package.json website/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+# Preserve relative imports from the shared asset directories in the repository.
+COPY . /app/
+RUN npm run build
+
+FROM nginx:alpine
+COPY --from=build /app/website/out/ /usr/share/nginx/html/
+EXPOSE 80
