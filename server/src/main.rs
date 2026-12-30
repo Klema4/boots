@@ -38,11 +38,7 @@ use crate::model_settings::{load_global, save_global};
 use crate::models::ModelRegistry;
 use crate::state::AppState;
 
-/// A release sets its own version. Other builds have the one of the workspace.
-pub const VERSION: &str = match option_env!("BOOTS_VERSION") {
-    Some(version) => version,
-    None => env!("CARGO_PKG_VERSION"),
-};
+pub use boots_updates::VERSION;
 
 #[derive(Parser)]
 #[command(name = "boots-server", version = VERSION, about = "Boots self-hosted API server")]
@@ -142,6 +138,28 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
+async fn watch_updates(state: AppState) {
+    loop {
+        match boots_updates::check().await {
+            Ok(latest) => {
+                let mut known = state.server_update.write().await;
+                if *known != latest {
+                    if let Some(version) = &latest {
+                        tracing::warn!(
+                            "Boots Server {version} is available (running {VERSION}). Install it using https://github.com/Klema4/boots/blob/v{version}/docs/server.md#updates"
+                        );
+                    }
+                    *known = latest;
+                    drop(known);
+                    state.notify_all(boots_stream::LiveEvent::Members);
+                }
+            }
+            Err(error) => tracing::debug!(%error, "Update check failed"),
+        }
+        tokio::time::sleep(boots_updates::INTERVAL).await;
+    }
+}
+
 async fn serve() -> anyhow::Result<()> {
     setup::ensure_config_loaded();
 
@@ -197,6 +215,7 @@ async fn serve() -> anyhow::Result<()> {
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
     routines::start(state.clone());
+    tokio::spawn(watch_updates(state.clone()));
     discord::start(state);
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())

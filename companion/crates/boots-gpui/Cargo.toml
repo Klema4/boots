@@ -9,6 +9,7 @@ name = "boots-companion"
 path = "src/main.rs"
 
 [dependencies]
+boots-updates = { path = "../../../updates" }
 anyhow.workspace = true
 base64 = "0.22"
 boots-client = { path = "../boots-client" }

@@ -694,6 +694,7 @@ fn member_search_prioritizes_owner_and_only_this_bots_shares() {
         me,
         admin: false,
         registration: None,
+        server_update: None,
         avatar: "🐱".into(),
         shares: vec![shared.into()],
     };

@@ -48,6 +48,7 @@ mod desktop;
 mod exchange;
 mod groups;
 mod photo;
+mod updates;
 
 const MAX_IMAGES_PER_MESSAGE: usize = 4;
 const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
@@ -382,6 +383,7 @@ pub struct BootsApp {
     pub(crate) new_memory_field: Entity<LineInput>,
     pub(crate) memory_search: Entity<LineInput>,
     pub(crate) status_line: SharedString,
+    updates: updates::Updates,
     pub(crate) health_status: Option<SharedString>,
     pub(crate) toast_message: Option<crate::widgets::Toast>,
     pairing_error: bool,
@@ -565,6 +567,7 @@ impl BootsApp {
             } else {
                 "Use your invitation to join or a device code to sign in.".into()
             },
+            updates: Default::default(),
             health_status: None,
             toast_message: None,
             pairing_error: false,
@@ -615,6 +618,7 @@ impl BootsApp {
             color_patch_seq: 0,
         };
 
+        Self::watch_updates(cx);
         Self::watch_routines(cx);
 
         if app.creds.is_some() {
@@ -1568,6 +1572,7 @@ impl BootsApp {
         self.instructions_field.update(cx, |field, cx| field.clear(cx));
         self.bots.clear();
         self.members.clear();
+        self.updates.dismissed_server = None;
         self.runner_ui = Default::default();
         self.computer = Default::default();
         self.sharing = crate::members_ui::SharingUi::new(cx);
@@ -3058,14 +3063,17 @@ impl Render for BootsApp {
             Screen::Main => self.render_main(window, cx).into_any_element(),
         };
         let page = page.content(div().size_full().child(content));
-        if windows_caption(window) {
-            div().size_full().flex().flex_col().bg(theme::app_bg())
-                .child(crate::widgets::windows_caption(window.is_maximized()))
-                .child(div().relative().flex_1().min_h(px(0.)).overflow_hidden().child(page))
-                .into_any_element()
-        } else {
-            page
+        let bars = self.update_bars(cx);
+        if !windows_caption(window) && bars.is_empty() {
+            return page;
         }
+        div().size_full().flex().flex_col().bg(theme::app_bg())
+            .when(windows_caption(window), |el| {
+                el.child(crate::widgets::windows_caption(window.is_maximized()))
+            })
+            .child(div().relative().flex_1().min_h(px(0.)).overflow_hidden().child(page))
+            .children(bars)
+            .into_any_element()
     }
 }
 

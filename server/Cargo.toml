@@ -10,6 +10,7 @@ name = "boots-server"
 path = "src/main.rs"
 
 [dependencies]
+boots-updates = { path = "../updates" }
 boots-stream = { path = "../companion/crates/boots-stream" }
 anyhow.workspace = true
 clap = { version = "4", features = ["derive", "env"] }

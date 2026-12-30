@@ -1,11 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["server", "companion/crates/boots-client", "companion/crates/boots-credentials", "companion/crates/boots-stream", "companion/crates/boots-pairing", "companion/crates/boots-gpui"]
+members = ["updates", "server", "companion/crates/boots-client", "companion/crates/boots-credentials", "companion/crates/boots-stream", "companion/crates/boots-pairing", "companion/crates/boots-gpui"]
 
 [workspace.package]
 edition = "2024"
 license = "Apache-2.0"
-version = "0.2.5"
+version = "0.2.6"
 
 [workspace.dependencies]
 anyhow = "1"

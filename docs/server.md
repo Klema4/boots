@@ -96,6 +96,10 @@ curl -fsSL https://github.com/Klema4/boots/releases/latest/download/install.sh |
 
 ## Updates
 
+Starting with 0.2.6, the server checks GitHub Releases at startup and every six hours. A newer stable version appears in the server log and in Boots Desktop for administrators. The check never installs software or restarts the server.
+
+For the standard installation, run the command below on the server. Use `/opt/boots/boots update` if you installed as root. If you pinned `BOOTS_VERSION` in the installation's `.env`, change it to the desired version first. For a standalone binary, see [Without Docker](#without-docker).
+
 ```bash
 ~/boots/boots update
 ```

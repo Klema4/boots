@@ -1186,6 +1186,7 @@ pub struct Member {
     pub shares: Vec<String>,
     /// Only returned on the current admin's row by servers with registration controls.
     pub registration: Option<RegistrationSettings>,
+    pub server_update: Option<String>,
 }
 impl Member {
     pub fn label(&self) -> String {

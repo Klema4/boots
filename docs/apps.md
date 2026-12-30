@@ -4,6 +4,8 @@ The newest version of every app is on the [release page](https://github.com/Klem
 
 Update the server first, then the apps.
 
+Starting with 0.2.6, Boots Desktop checks GitHub Releases at startup and every six hours. **Download** opens the installer download on macOS and Windows or the release page on Linux. **Later** hides that version until you restart the app. Server administrators also see **How to update** when their server reports a new version.
+
 ## Android
 
 Download [Boots-Android.apk](https://github.com/Klema4/boots/releases/latest/download/Boots-Android.apk) on the phone and open it. Android asks once whether your browser may install apps. It needs Android 7 or newer and a 64-bit processor, which almost all phones since 2017 have.

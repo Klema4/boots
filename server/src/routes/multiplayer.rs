@@ -382,6 +382,7 @@ async fn registration_switch_controls_new_accounts_only() -> anyhow::Result<()> 
         .await?;
     let token = issue_device_token(&state, &id.to_string())?;
     let app = super::api_v1().with_state(state.clone());
+    *state.server_update.write().await = Some("1.2.3".into());
     let path = "settings/registration";
     call(&app, "PUT", path, "", json!({"public":true}), 401).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -416,6 +417,7 @@ async fn registration_switch_controls_new_accounts_only() -> anyhow::Result<()> 
     assert_ne!(account.principal_id, id.to_string());
     let member = base.clone().with_token(account.device_token);
     let members = member.members().await?;
+    assert!(members.iter().all(|m| m.server_update.is_none()));
     assert!(members.iter().all(|m| m.registration.is_none()));
     assert!(members.iter().any(|m| m.me && !m.admin));
     assert!(member.set_registration(false).await.is_err());
@@ -435,6 +437,7 @@ async fn registration_switch_controls_new_accounts_only() -> anyhow::Result<()> 
         .iter()
         .find(|m| m["me"] == true)
         .unwrap();
+    assert_eq!(me["server_update"], "1.2.3");
     assert_eq!(
         me["registration"],
         json!({"public":true,"password_required":true})

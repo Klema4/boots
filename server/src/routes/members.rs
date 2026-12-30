@@ -54,6 +54,7 @@ async fn list(State(s): State<AppState>, a: AuthPrincipal) -> Result<Json<Value>
             "me":uid==a.principal_id, "shares":shares
         });
         if admin && uid == a.principal_id {
+            member["server_update"] = json!(*s.server_update.read().await);
             member["registration"] = super::pairing::registration_settings(&s).await?;
         }
         members.push(member);

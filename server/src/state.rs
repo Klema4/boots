@@ -22,6 +22,7 @@ pub struct AppState {
     pub(crate) install: Arc<tokio::sync::Mutex<Option<crate::routes::runners::Install>>>,
     pub(crate) runners: Arc<Vec<crate::routes::runners::Runner>>,
     pub(crate) vault_key: Arc<tokio::sync::OnceCell<crate::vault::Key>>,
+    pub(crate) server_update: Arc<RwLock<Option<String>>>,
     pub pool: SqlitePool,
     pub config: Arc<Config>,
     pub models: Arc<RwLock<ModelRegistry>>,
@@ -38,6 +39,7 @@ impl AppState {
         global_models: GlobalModelSettings,
     ) -> Self {
         Self {
+            server_update: Default::default(),
             relays: Default::default(),
             live: tokio::sync::broadcast::channel(256).0,
             discord: Default::default(),

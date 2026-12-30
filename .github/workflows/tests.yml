@@ -23,7 +23,7 @@ jobs:
           sha256sum --check --quiet SOURCES.sha256
           python3 test_limits.py
           python3 test_vm.py
-      - run: cargo test --locked -p boots-server -p boots-client -p boots-stream -p boots-pairing -p boots-credentials
+      - run: cargo test --locked -p boots-updates -p boots-server -p boots-client -p boots-stream -p boots-pairing -p boots-credentials
 
   desktop:
     runs-on: ubuntu-latest
