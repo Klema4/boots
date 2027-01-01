@@ -1,3 +1,5 @@
+//! How Settings → Computers looks.
+
 use crate::a11y::{Control, Role};
 use super::{BootsApp, Destination, FIELDS, Install, MANUAL_SETUP_CMD, Setup};
 use crate::{

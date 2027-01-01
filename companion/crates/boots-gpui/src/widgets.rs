@@ -1,3 +1,5 @@
+//! Shared pieces of the interface: buttons, rows, bubbles, Markdown and menus.
+
 mod activity;
 mod selection;
 mod links;

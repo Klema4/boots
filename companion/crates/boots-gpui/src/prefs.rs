@@ -1,3 +1,5 @@
+//! Settings kept on this computer, in `ui_prefs.json`.
+
 mod sidebar;
 pub(crate) use sidebar::Sidebar;
 use anyhow::Context as _;

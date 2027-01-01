@@ -1,3 +1,5 @@
+//! Colors, sizes and small text helpers.
+
 use gpui::{Hsla, Pixels, hsla, px, rgb, rgba};
 
 /// Comes with each system, so code lines up everywhere.

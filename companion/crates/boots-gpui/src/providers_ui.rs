@@ -1,3 +1,5 @@
+//! Model providers in Settings and the choice of a model for a chat.
+
 mod picker;
 mod router;
 

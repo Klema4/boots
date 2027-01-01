@@ -1,3 +1,5 @@
+//! Questions from a bot with answers to click.
+
 use crate::a11y::{Control, Role};
 use crate::{
     app::BootsApp,

@@ -1,3 +1,5 @@
+//! Services with their own code. Simple REST services belong to `connectors/rest/catalog`.
+
 pub mod cloud_infra;
 pub mod code_hosts;
 pub mod communication;

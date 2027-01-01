@@ -1,3 +1,5 @@
+//! A picture over the whole window, with zoom and panning.
+
 use super::*;
 use crate::icons::IconName as Icon;
 use crate::widgets::circle_button;

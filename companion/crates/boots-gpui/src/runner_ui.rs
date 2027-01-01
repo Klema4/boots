@@ -1,3 +1,5 @@
+//! Settings → Computers: connecting hosts where bots have their computers.
+
 mod host;
 mod panel;
 use crate::{app::BootsApp, line_input::LineInput, runtime};

@@ -1,3 +1,5 @@
+//! The Connectors dialog: catalog, sign-in forms and connected accounts.
+
 use crate::a11y::Control;
 use std::time::Duration;
 

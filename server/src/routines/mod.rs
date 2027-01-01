@@ -1,3 +1,5 @@
+//! Routines: the tool, the API and their storage.
+
 mod schedule;
 mod worker;
 

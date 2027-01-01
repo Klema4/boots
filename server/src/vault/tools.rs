@@ -1,3 +1,5 @@
+//! Tools that use a saved secret without showing it to the model.
+
 use super::{Auth, Item, Key, Vault};
 use crate::{
     connectors::{

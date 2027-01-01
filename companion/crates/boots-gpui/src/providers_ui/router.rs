@@ -1,3 +1,5 @@
+//! Models that answer through the server: its own list and personal keys.
+
 use crate::a11y::{Control, Role};
 use super::{BootsApp, Provider, Status, provider_action, runtime};
 use crate::{

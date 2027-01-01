@@ -1,3 +1,5 @@
+//! The live screen of a bot's computer, with mouse and keyboard.
+
 use crate::a11y::Control;
 use super::*;
 use crate::icons::{IconName as Icon, icon};

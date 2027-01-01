@@ -1,3 +1,5 @@
+//! People on the server: invitations, registration and who can use a bot.
+
 use crate::a11y::{Control, Role};
 use crate::{
     app::BootsApp,

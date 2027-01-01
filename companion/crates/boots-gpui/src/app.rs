@@ -1,3 +1,5 @@
+//! The state of the whole desktop app. What it does is split into `app/`, see AGENTS.md.
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;

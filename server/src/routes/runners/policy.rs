@@ -1,3 +1,5 @@
+//! Limits and display mode of bot computers.
+
 use super::*;
 use crate::auth::AuthPrincipal;
 use sqlx::{SqliteConnection, types::Json as DbJson};

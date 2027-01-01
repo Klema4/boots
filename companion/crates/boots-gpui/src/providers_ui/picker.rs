@@ -1,3 +1,5 @@
+//! The menu with models above the message field.
+
 use crate::a11y::{Control, Role};
 use super::{BootsApp, Provider, SettingsTab, Status, mark, provider_action, runtime};
 use crate::{

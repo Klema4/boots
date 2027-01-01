@@ -1,3 +1,5 @@
+//! When a routine runs next.
+
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeZone};
 use chrono_tz::Tz;

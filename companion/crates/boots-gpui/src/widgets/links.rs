@@ -1,3 +1,5 @@
+//! Links inside messages.
+
 use gpui::{
     AnyElement, ClickEvent, CursorStyle, HitboxBehavior, MouseButton, StyledText, canvas, div,
     prelude::*,

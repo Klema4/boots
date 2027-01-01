@@ -1,3 +1,5 @@
+//! Sets up a computer host over SSH or on this machine.
+
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::process::Stdio;

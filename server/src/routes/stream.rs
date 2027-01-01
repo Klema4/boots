@@ -1,3 +1,5 @@
+//! Streams a reply as lines of JSON. It goes on when the client disconnects.
+
 mod bubbles;
 use futures::{StreamExt, stream::BoxStream};
 use serde::Serialize;

@@ -1,3 +1,5 @@
+//! Roles of models and the defaults from `config/models.toml`.
+
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::collections::HashMap;

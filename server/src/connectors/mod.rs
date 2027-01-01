@@ -1,3 +1,5 @@
+//! Services that bots can use. Read the README in this folder first.
+
 pub mod catalog;
 pub mod crypto;
 pub mod http;

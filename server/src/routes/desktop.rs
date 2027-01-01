@@ -1,3 +1,5 @@
+//! A turn answered by a model on the user's computer, over a WebSocket. See `relay.rs` for phones.
+
 use crate::{auth::AuthPrincipal, desktop::Desktop, state::AppState};
 use axum::{
     extract::{

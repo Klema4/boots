@@ -1,3 +1,5 @@
+//! The scrollbar of chats and dialogs.
+
 use gpui::{ListState, Pixels, ScrollHandle, div, point, prelude::*, px};
 
 /// What a scrollbar moves. Offsets are negative, as in GPUI.

@@ -1,3 +1,5 @@
+//! Groups of bots in the left panel and dragging between them.
+
 use crate::a11y::Control;
 use super::*;
 use crate::avatars::{Avatar, AvatarMotion};

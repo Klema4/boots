@@ -1,3 +1,5 @@
+//! Tells connected apps what has changed, over a WebSocket.
+
 use crate::{
     auth::verify_device_token,
     ids::{now_unix, parse_entity_id},

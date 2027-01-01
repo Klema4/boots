@@ -1,3 +1,5 @@
+//! Draws the text, caret and selection of a field.
+
 use super::*;
 use gpui::{
     Element, ElementId, ElementInputHandler, GlobalElementId, PaintQuad, ShapedLine, Style, TextRun,

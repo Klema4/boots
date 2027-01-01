@@ -1,3 +1,5 @@
+//! Conversations between bots, opened from a message.
+
 use crate::a11y::Control;
 use super::*;
 use boots_client::Dialogue;

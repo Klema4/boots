@@ -1,3 +1,5 @@
+//! Signing in to services with OAuth and refreshing tokens.
+
 use anyhow::Context;
 use reqwest::{Client, RequestBuilder};
 use serde::{Deserialize, Serialize};

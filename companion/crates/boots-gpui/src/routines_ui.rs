@@ -1,3 +1,5 @@
+//! Routines: their list, details, runs and notices in a chat.
+
 use crate::a11y::{Control, Role};
 use crate::{
     app::{BootsApp, Overlay},

@@ -1,3 +1,5 @@
+//! People on the server and who can use a bot.
+
 use crate::{auth::AuthPrincipal, ids::*, state::AppState};
 use axum::{
     Json, Router,

@@ -1,3 +1,5 @@
+//! Starts the desktop app.
+
 // Without this, a release on Windows opens a console window too.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 

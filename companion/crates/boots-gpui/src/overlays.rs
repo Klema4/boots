@@ -1,3 +1,5 @@
+//! Dialogs for bots and the Settings pages.
+
 use crate::a11y::{Control, Role};
 use gpui::{
     AnimationExt, Context, FontWeight, IntoElement, ParentElement,

@@ -1,3 +1,5 @@
+//! Turns connected services into tools of a model and runs them.
+
 use anyhow::Context;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};

@@ -1,3 +1,5 @@
+//! Bots that ask other bots.
+
 use crate::{
     connectors::tools::{ActiveToolSet, fn_def},
     ids::parse_entity_id,

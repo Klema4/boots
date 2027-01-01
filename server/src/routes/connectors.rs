@@ -1,3 +1,5 @@
+//! Connectors: accounts, sign-in and which bot uses what.
+
 use anyhow::Context;
 use axum::{
     Json, Router,

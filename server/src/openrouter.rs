@@ -1,3 +1,5 @@
+//! One turn with a model: rounds of text and tools over OpenRouter and other providers.
+
 pub(crate) mod providers;
 mod wire;
 use crate::state::AppState;

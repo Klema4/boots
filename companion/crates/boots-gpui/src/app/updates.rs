@@ -1,3 +1,5 @@
+//! The notice about a newer version of the app or the server.
+
 use super::*;
 use crate::widgets::compact_button;
 

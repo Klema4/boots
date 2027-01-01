@@ -1,3 +1,5 @@
+//! The saved order of bots and their groups.
+
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 

@@ -1,3 +1,5 @@
+//! Work waiting for computer hosts.
+
 use super::*;
 use policy::{Policy, Size};
 use sqlx::SqliteConnection;

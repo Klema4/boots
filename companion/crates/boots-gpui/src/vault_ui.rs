@@ -1,3 +1,5 @@
+//! The Vault dialog: passwords, keys and what the computer of a bot may use.
+
 use crate::a11y::Control;
 use crate::{
     app::{BootsApp, ChatLine, Overlay, Role},

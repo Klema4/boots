@@ -1,3 +1,5 @@
+//! Selecting and copying the text of a message.
+
 use gpui::{
     App, ClipboardItem, Entity, FocusHandle, HighlightStyle, MouseButton, Pixels, Point,
     StyledText, TextLayout, Window, div, prelude::*,

@@ -1,3 +1,5 @@
+//! What a bot did before its answer: tools, memory and steps.
+
 use crate::a11y::Control;
 use super::{ToolActivity, icons, motion, theme};
 use gpui::{AnimationExt, App, ClickEvent, FontWeight, Hsla, Window, div, prelude::*, px, rgb};

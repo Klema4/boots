@@ -1,3 +1,5 @@
+//! The Memory dialog: what a bot remembers.
+
 use crate::a11y::Control;
 use crate::{
     app::{BootsApp, Overlay, SettingsTab},

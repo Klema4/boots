@@ -1,3 +1,5 @@
+//! The first screen: connecting to a server with a code or a new account.
+
 use crate::a11y::{Control, Role};
 use crate::{
     app::{BootsApp, PairSubmit, Screen},

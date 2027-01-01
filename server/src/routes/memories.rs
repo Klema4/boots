@@ -1,3 +1,5 @@
+//! What bots remember: list, add, change and forget.
+
 use axum::{
     Json, Router,
     extract::{Path, Query, State},

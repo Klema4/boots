@@ -1,3 +1,5 @@
+//! `boots-server setup` and pairing codes in the terminal.
+
 use anyhow::Context;
 use crate::config::Config;
 use crate::db;

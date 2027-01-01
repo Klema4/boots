@@ -1,3 +1,5 @@
+//! Model settings and personal instructions.
+
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 
 use crate::auth::AuthPrincipal;

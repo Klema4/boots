@@ -1,3 +1,5 @@
+//! Splits a long reply into more messages.
+
 /// Find boundaries as text arrives. The result is independent of token sizes.
 /// Break before the next word, so a trailing newline never creates an empty message.
 #[derive(Default)]

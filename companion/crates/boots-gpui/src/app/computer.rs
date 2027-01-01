@@ -1,3 +1,5 @@
+//! The computer of a bot: its state, waking it up and putting it to sleep.
+
 use super::*;
 use crate::widgets::computer_status_card;
 use boots_client::runners::{Computer, ComputerAction};
