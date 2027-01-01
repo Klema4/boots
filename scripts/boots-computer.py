@@ -98,9 +98,10 @@ async def handle(pool, job, proxies):
             if not available:
                 raise RuntimeError("Rebuild the guest image to enable desktop mode")
             await pool.output(pool.live[workspace][0], "python3", "-I", "/opt/desktop.py", "capture",
-                              data=b"[]", cap=46080, seconds=5)
+                              data=b"[]", cap=46080, seconds=25)
         return dict(kind="running", inventory=view["inventory"], preview=view["preview"], desktop=available)
-    except (ValueError, RuntimeError, TimeoutError, OSError, KeyError):
+    except (ValueError, RuntimeError, TimeoutError, OSError, KeyError) as err:
+        print("computer start failed:", type(err).__name__, str(err)[:160], flush=True)
         return dict(kind="failed")
 
 
@@ -263,13 +264,14 @@ class Display:
         events = json.dumps(job["events"]).encode()
         args = ["python3", "-I", "/opt/desktop.py"]
         if isinstance(guest, str):
-            if self.process is None:
+            cold = self.process is None
+            if cold:
                 self.process = await asyncio.create_subprocess_exec(
                     *DOCKER, "exec", "-i", guest, *args, "stream",
                     stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.DEVNULL, limit=46080)
             proc = self.process
-            async with asyncio.timeout(4):
+            async with asyncio.timeout(25 if cold else 8):
                 proc.stdin.write(events + b"\n")
                 await proc.stdin.drain()
                 size = int.from_bytes(await proc.stdout.readexactly(4), "big")
@@ -277,7 +279,7 @@ class Display:
                     raise ValueError("Invalid frame")
                 frame = await proc.stdout.readexactly(size)
         else:
-            frame = await pool.output(guest, *args, "capture", data=events, cap=46080, seconds=4)
+            frame = await pool.output(guest, *args, "capture", data=events, cap=46080, seconds=25)
         if job["cached"] and frame == self.last:
             return None
         self.last = frame
@@ -359,7 +361,8 @@ async def serve(api, pool, identity):
                         # Wait for the UI to repaint. Never replay input.
                         await asyncio.sleep(.55)
                         jpeg = await display.capture(pool, dict(job, events=[]))
-                except (OSError, EOFError, ValueError, RuntimeError, TimeoutError):
+                except (OSError, EOFError, ValueError, RuntimeError, TimeoutError) as err:
+                    print("desktop stream failed:", type(err).__name__, str(err)[:160], flush=True)
                     await displays.pop(generation).close()
                     await send(**context, jpeg=None)
                     continue
