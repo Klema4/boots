@@ -19,7 +19,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 COPY --chmod=0444 InstrumentSans.ttf /usr/local/share/fonts/InstrumentSans.ttf
 COPY --chmod=0444 OFL.txt /usr/local/share/doc/instrument-sans/OFL.txt
 RUN fc-cache -f
-RUN sed -i 's|^Exec=xfce4-settings-manager$|Exec=python3 -I /opt/desktop.py settings|' /usr/share/applications/xfce4-settings-manager.desktop
+RUN sed -i 's|^Exec=xfce4-settings-manager$|Exec=python3 -I /opt/desktop.py settings|' /usr/share/applications/xfce-settings-manager.desktop
 COPY --chmod=0444 appearance.py /opt/appearance.py
 RUN python3 -I /opt/appearance.py
 COPY --chmod=0444 boots.svg /opt/boots.svg
