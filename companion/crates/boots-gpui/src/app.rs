@@ -11,7 +11,7 @@ use boots_client::{
 };
 use boots_credentials::StoredCredentials;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, Entity, ExternalPaths, FocusHandle,
+    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Entity, ExternalPaths, FocusHandle,
     Focusable, FontWeight, Image, ImageFormat, IntoElement, KeyBinding, MouseButton,
     MouseMoveEvent, MouseUpEvent, PathPromptOptions, ScrollHandle, SharedString,
     StatefulInteractiveElement, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div,
@@ -46,14 +46,18 @@ mod attachments;
 mod bot_menu;
 mod bots;
 mod chat;
+mod chat_pane;
 mod computer;
 mod desktop;
 mod exchange;
 mod groups;
 mod live;
+mod messages;
 mod photo;
+mod rail;
 mod sessions;
 mod settings;
+mod sidebar;
 mod speech;
 mod startup;
 mod state;
@@ -63,7 +67,7 @@ mod view;
 use attachments::*;
 pub use startup::init;
 pub(crate) use state::*;
-use view::content_size;
+use view::{Shell, content_size};
 
 const DEFAULT_BOT_COLOR: &str = "#ff3546";
 /// Rendering a chat takes time in proportion to its length, so it is loaded in pages.
