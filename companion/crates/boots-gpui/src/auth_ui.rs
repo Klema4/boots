@@ -1,3 +1,4 @@
+use crate::a11y::{Control, Role};
 use crate::{
     app::{BootsApp, PairSubmit, Screen},
     avatars::{Avatar, AvatarMotion, BlobShape},
@@ -465,6 +466,8 @@ impl BootsApp {
         let mode_segment = |id: &'static str, label: &'static str, active: bool, target_register: bool| {
             div()
                 .id(id)
+                .readable(Role::Tab, label)
+                .aria_selected(active)
                 .flex_1()
                 .text_center()
                 .rounded_full()
@@ -483,7 +486,7 @@ impl BootsApp {
                     theme::surface_recessed()
                 })
                 .when(!active && !busy, |el| {
-                    el.cursor_pointer()
+                    el.control(Role::Tab, label).cursor_pointer()
                         .hover(|s| {
                             s.bg(theme::hover_strong())
                                 .text_color(theme::text_primary())
@@ -582,6 +585,8 @@ impl BootsApp {
                     .child(
                         div()
                             .id("auth-log-toggle")
+                            .button("Connection log")
+                            .aria_expanded(self.auth_ui.logs_open)
                             .flex()
                             .items_center()
                             .justify_between()

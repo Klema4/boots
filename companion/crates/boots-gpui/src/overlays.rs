@@ -1,3 +1,4 @@
+use crate::a11y::{Control, Role};
 use gpui::{
     AnimationExt, Context, FontWeight, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, linear_color_stop, linear_gradient,
@@ -135,6 +136,7 @@ impl BootsApp {
                                     ))
                                     .child(circle_button(
                                         "bp-close",
+                                        "Close",
                                         icons::IconName::X,
                                         false,
                                         cx.listener(|this, _, _, cx| {
@@ -527,6 +529,7 @@ impl BootsApp {
                             .child(
                                 div()
                                     .id("cb-cancel")
+                                    .button("Cancel")
                                     .flex_1()
                                     .h(px(32.))
                                     .rounded_full()
@@ -548,6 +551,7 @@ impl BootsApp {
                             .child(
                                 div()
                                     .id("cb-submit")
+                                    .readable(Role::Button, "Create")
                                     .flex_1()
                                     .h(px(32.))
                                     .rounded_full()
@@ -567,7 +571,7 @@ impl BootsApp {
                                         theme::text_secondary()
                                     })
                                     .when(can_create, |el| {
-                                        el.cursor_pointer()
+                                        el.button("Create").cursor_pointer()
                                             .hover(move |s| {
                                                 s.bg(theme::accent_button(preview_color))
                                             })
@@ -802,6 +806,7 @@ impl BootsApp {
                 let is_auto = mode == AccentMode::BotColor;
                 div()
                     .id("accent-opt-auto")
+                    .choice(Role::RadioButton, "Use the bot’s color", is_auto)
                     .px(px(10.))
                     .py(px(4.))
                     .rounded_full()
@@ -832,6 +837,7 @@ impl BootsApp {
                         let is_sel = m == mode;
                         color_swatch(
                             format!("accent-opt-{}", m.label()),
+                            m.label(),
                             rgb(hex).into(),
                             is_sel,
                             18.,
@@ -877,6 +883,7 @@ impl BootsApp {
                     true,
                     toggle_switch(
                         "set-compact",
+                        "Compact chat",
                         compact,
                         accent,
                         cx.listener(|this, _, _, cx| {
@@ -896,6 +903,7 @@ impl BootsApp {
                     false,
                     toggle_switch(
                         "set-cmd-enter",
+                        if cfg!(target_os = "macos") { "Send with ⌘↩" } else { "Send with Ctrl+Enter" },
                         cmd_enter,
                         accent,
                         cx.listener(|this, _, _, cx| {
@@ -913,6 +921,7 @@ impl BootsApp {
                     true,
                     toggle_switch(
                         "set-sidebar",
+                        "Show sidebar",
                         self.prefs.sidebar_open,
                         accent,
                         cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx)),
@@ -1170,6 +1179,7 @@ impl BootsApp {
                                 )
                                 .child(toggle_switch(
                                     "mod-one-for-all",
+                                    "Use one model for everything",
                                     one_for_all,
                                     accent,
                                     cx.listener(|this, _, _, cx| {
@@ -1285,6 +1295,8 @@ impl BootsApp {
             };
             div()
                 .id(id)
+                .readable(Role::Tab, label)
+                .aria_selected(selected)
                 .flex_1()
                 .h(px(34.))
                 .flex()
@@ -1298,7 +1310,7 @@ impl BootsApp {
                 .child(label)
                 .when(selected, |el| el.shadow_sm())
                 .when(!selected, |el| {
-                    el.cursor_pointer()
+                    el.control(Role::Tab, label).cursor_pointer()
                         .hover(|s| s.bg(theme::surface_card_hover()))
                         .on_click(cx.listener(move |app, _, window, cx| {
                             app.open_bot_dialog(target, window, cx)
@@ -1715,6 +1727,7 @@ impl BootsApp {
                     .child(
                         div()
                             .id("confirm-bot-removal")
+                            .button(label)
                             .rounded_full()
                             .px(px(16.))
                             .py(px(8.))

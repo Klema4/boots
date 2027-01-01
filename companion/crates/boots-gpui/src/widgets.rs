@@ -3,6 +3,7 @@ mod selection;
 mod links;
 pub(crate) use selection::BubbleSelection;
 
+use crate::a11y::{Control, Role};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -119,7 +120,8 @@ pub fn primary_button(
         })
         .text_size(px(theme::LABEL))
         .font_weight(FontWeight::MEDIUM)
-        .when(enabled, |el| el.cursor_pointer().on_click(on_click))
+        .readable(Role::Button, label.clone())
+        .when(enabled, |el| el.button(label.clone()).cursor_pointer().on_click(on_click))
         .child(label)
         .feedback(bg, theme::accent_button(accent), enabled)
 }
@@ -138,6 +140,7 @@ pub fn compact_button(
     } else {
         (theme::elevated(), theme::text_primary())
     };
+    let label = label.into();
     div()
         .id(id.into())
         .flex_shrink_0()
@@ -148,8 +151,9 @@ pub fn compact_button(
         .font_weight(FontWeight::MEDIUM)
         .text_color(fg)
         .text_center()
-        .when(enabled, |el| el.cursor_pointer().on_click(on_click))
-        .child(label.into())
+        .readable(Role::Button, label.clone())
+        .when(enabled, |el| el.button(label.clone()).cursor_pointer().on_click(on_click))
+        .child(label)
         .feedback(
             bg,
             accent
@@ -164,8 +168,10 @@ pub fn danger_button(
     label: impl Into<SharedString>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
+    let label = label.into();
     div()
         .id(id.into())
+        .button(label.clone())
         .flex_shrink_0()
         .px(px(14.))
         .py(px(6.))
@@ -175,18 +181,20 @@ pub fn danger_button(
         .text_color(theme::danger_text())
         .cursor_pointer()
         .on_click(on_click)
-        .child(label.into())
+        .child(label)
         .feedback(theme::danger_bg(), rgb(0x542828).into(), true)
 }
 
 pub fn circle_button(
     id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
     icon: icons::IconName,
     active: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id.into())
+        .icon_button(label)
         .flex_shrink_0()
         .size(px(theme::TOOL_BUTTON))
         .flex()
@@ -223,6 +231,7 @@ pub fn circle_button(
 
 pub fn toggle_switch(
     id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
     enabled: bool,
     accent: Hsla,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
@@ -231,6 +240,7 @@ pub fn toggle_switch(
     let spring_id = format!("{id}-thumb-spring");
     div()
         .id(id)
+        .switch(label, enabled)
         .flex_shrink_0()
         .w(px(40.))
         .h(px(24.))
@@ -282,18 +292,21 @@ pub fn sidebar_top_bar(
         .when(cfg!(target_os = "macos"), |bar| bar.window_control_area(WindowControlArea::Drag))
         .child(circle_button(
             "sidebar-search-toggle",
+            "Search bots",
             icons::IconName::Search,
             search_open,
             on_search,
         ))
         .child(circle_button(
             "sidebar-create-group",
+            "New group",
             icons::IconName::FolderPlus,
             false,
             on_create_group,
         ))
         .child(circle_button(
             "sidebar-create-bot",
+            "New bot",
             icons::IconName::Plus,
             false,
             on_create_bot,
@@ -322,6 +335,7 @@ pub fn sidebar_search_input(
             .child(
                 div()
                     .id("search-clear")
+                    .icon_button("Close search")
                     .w(px(22.))
                     .h(px(22.))
                     .flex()
@@ -351,6 +365,7 @@ pub fn pinned_bot_tile(
     let avatar_size = (width - 6.).min(60.);
     div()
         .id(format!("pinned-{bot_id}"))
+        .button(bot_name.clone())
         .flex_shrink_0()
         .w(px(width))
         .py(px(6.))
@@ -491,6 +506,9 @@ pub fn bot_list_row(
     let row_group = format!("bot-row-grp-{bot_id}");
     div()
         .id(format!("bot-row-{bot_id}"))
+        .button(if unread { format!("{bot_name}, unread") } else { bot_name.clone() })
+        .aria_selected(selected)
+        .when(!preview.is_empty(), |el| el.aria_description(preview.clone()))
         .group(row_group.clone())
         .relative()
         .flex_shrink_0()
@@ -555,6 +573,7 @@ pub fn bot_list_row(
         .child(
             div()
                 .id(format!("pin-btn-{bot_id}"))
+                .icon_button(if pinned { "Unpin" } else { "Pin" })
                 .absolute()
                 .right(px(6.))
                 .top(px(15.))
@@ -613,6 +632,8 @@ pub fn profile_footer(
         .child(
             div()
                 .id("footer-profile-btn")
+                .button(format!("{display_name}, menu"))
+                .aria_expanded(menu_open)
                 .flex_1()
                 .min_w(px(0.))
                 .px(px(8.))
@@ -658,6 +679,7 @@ pub fn profile_footer(
         )
         .child(circle_button(
             "footer-connectors-grid",
+            "Connectors",
             icons::IconName::LayoutGrid,
             false,
             on_connectors_click,
@@ -673,6 +695,7 @@ pub(crate) fn popover_menu_item(
 ) -> impl IntoElement {
     div()
         .id(id)
+        .control(Role::MenuItem, label)
         .w_full()
         .px(px(10.))
         .h(px(34.))
@@ -858,6 +881,7 @@ pub fn floating_chat_header(
                 .when(cfg!(target_os = "macos"), |bar| bar.window_control_area(WindowControlArea::Drag))
                 .child(circle_button(
                     "header-new-chat",
+                    "New chat",
                     icons::IconName::MessagePlus,
                     false,
                     on_new_chat,
@@ -865,6 +889,8 @@ pub fn floating_chat_header(
                 .child(
                     div()
                         .id("floating-bot-pill")
+                        .button(bot_name.clone())
+                        .aria_description("Open the bot profile")
                         .min_w(px(0.))
                         .mx(px(8.))
                         .h(px(40.))
@@ -907,6 +933,7 @@ pub fn floating_chat_header(
                 )
                 .child(circle_button(
                     "header-share",
+                    "Share chat",
                     icons::IconName::Share,
                     false,
                     on_share,
@@ -1113,7 +1140,7 @@ fn render_prose_line(
                     .py(px(1.))
                     .rounded(px(6.))
                     .bg(theme::code_chip_bg())
-                    .font_family("Menlo")
+                    .font_family(theme::MONO_FONT)
                     .text_size(px(13.))
                     .line_height(px(18.))
                     .text_color(theme::code_chip_text())
@@ -1287,7 +1314,7 @@ fn assistant_content(text: &str, highlights: &[(std::ops::Range<usize>, f32)], r
                         .bg(theme::code_block_bg())
                         .border_1()
                         .border_color(theme::border_card())
-                        .font_family("Menlo")
+                        .font_family(theme::MONO_FONT)
                         .text_size(px(13.))
                         .line_height(px(18.))
                         .text_color(theme::code_chip_text())
@@ -1323,7 +1350,7 @@ fn assistant_content(text: &str, highlights: &[(std::ops::Range<usize>, f32)], r
                 .bg(theme::code_block_bg())
                 .border_1()
                 .border_color(theme::border_card())
-                .font_family("Menlo")
+                .font_family(theme::MONO_FONT)
                 .text_size(px(13.))
                 .line_height(px(18.))
                 .text_color(theme::code_chip_text())
@@ -1397,12 +1424,14 @@ pub(crate) fn trigger_popup(
 
 fn message_action(
     id: String,
+    label: &'static str,
     icon: icons::IconName,
     active: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     div()
         .id(id)
+        .icon_button(label)
         .size(px(MESSAGE_ACTION_SIZE))
         .flex()
         .items_center()
@@ -1448,6 +1477,10 @@ pub struct MessageRow<'a> {
     pub react_menu_open: bool,
     pub more_menu_open: bool,
     pub speaking_this: bool,
+    /// Nothing hovers over the actions when Tab reaches them.
+    pub keyboard: bool,
+    /// What a screen reader says, when one is running.
+    pub spoken: Option<String>,
 }
 
 pub fn chat_message_row(
@@ -1488,6 +1521,8 @@ pub fn chat_message_row(
         react_menu_open,
         more_menu_open,
         speaking_this,
+        keyboard,
+        spoken,
     } = row;
     // Leave room for all three action buttons, even at minimum window width.
     let max_bubble = (available_width * 0.8)
@@ -1514,6 +1549,7 @@ pub fn chat_message_row(
                 let cb = on_pick_reaction.clone();
                 div()
                     .id(format!("msg-{idx}-rx-{ri}"))
+                    .button(format!("Remove reaction {em}"))
                     .px(px(7.))
                     .py(px(2.))
                     .rounded_full()
@@ -1533,6 +1569,8 @@ pub fn chat_message_row(
     if is_user {
         let hide_placeholder = !images.is_empty() && text.trim() == "[Image]";
         let row = div()
+            .id(format!("msg-row-{idx}"))
+            .when_some(spoken, |el, text| el.readable(Role::Article, text))
             .w_full()
             .flex_shrink_0()
             .pt(top_gap)
@@ -1561,6 +1599,7 @@ pub fn chat_message_row(
                             let open = on_photo.clone();
                             div()
                                 .id(format!("msg-{idx}-photo-{n}"))
+                                .button("Open photo")
                                 .cursor_pointer()
                                 .on_click(move |_, w, cx| open(n, w, cx))
                                 .rounded(px(14.))
@@ -1650,9 +1689,8 @@ pub fn chat_message_row(
                     .gap(px(6.))
                     .rounded(px(10.))
                     .cursor_pointer()
-                    .focusable()
-                    .tab_stop(true)
-                    .focus_visible(|s| s.bg(theme::hover_strong()))
+                    .button(label.clone())
+                    .aria_expanded(tools_expanded)
                     .on_click(on_toggle_tools)
                     .when(!live, |el| {
                         el.px(px(10.)).py(px(5.))
@@ -1731,6 +1769,7 @@ pub fn chat_message_row(
                         let cb = on_pick_reaction.clone();
                         div()
                             .id(format!("rx-pick-{idx}-{ei}"))
+                            .choice(Role::Button, emoji, already)
                             .w(px(34.))
                             .h(px(34.))
                             .flex()
@@ -1794,6 +1833,8 @@ pub fn chat_message_row(
     });
 
     let actions = div()
+        .id(format!("msg-actions-{idx}"))
+        .focusable()
         .relative()
         .flex()
         .flex_row()
@@ -1804,21 +1845,25 @@ pub fn chat_message_row(
         .when(!menu_visible, |el| {
             el.opacity(0.0)
                 .group_hover(msg_group.clone(), |s| s.opacity(1.0))
+                .when(keyboard, |el| el.in_focus(|s| s.opacity(1.0)))
         })
         .child(message_action(
             format!("msg-smile-{idx}"),
+            "Add reaction",
             icons::IconName::MoodSmile,
             react_menu_open,
             on_toggle_react_menu,
         ))
         .child(message_action(
             format!("msg-reply-{idx}"),
+            "Reply",
             icons::IconName::ArrowBackUp,
             false,
             on_reply,
         ))
         .child(message_action(
             format!("msg-more-{idx}"),
+            "More",
             icons::IconName::Dots,
             more_menu_open,
             on_toggle_more,
@@ -1828,6 +1873,7 @@ pub fn chat_message_row(
 
     let row = div()
         .id(format!("msg-row-{idx}"))
+        .when_some(spoken, |el, text| el.readable(Role::Article, text))
         .group(msg_group)
         .w_full()
         .flex_shrink_0()
@@ -1939,6 +1985,8 @@ pub fn composer_bar(
 
     let plus_btn = div()
         .id("composer-prompts-btn")
+        .icon_button("Add to message")
+        .aria_expanded(plus_menu_open)
         .flex_shrink_0()
         .w(px(28.))
         .h(px(28.))
@@ -1966,6 +2014,8 @@ pub fn composer_bar(
 
     let send_btn = div()
         .id("composer-send")
+        .readable(Role::Button, if can_stop { "Stop" } else { "Send" })
+        .when(send_active, |el| el.icon_button(if can_stop { "Stop" } else { "Send" }))
         .flex_shrink_0()
         .w(px(28.))
         .h(px(28.))
@@ -2039,6 +2089,7 @@ pub fn composer_bar(
                     .child(
                         div()
                             .id("composer-reply-clear")
+                            .icon_button("Cancel reply")
                             .w(px(22.))
                             .h(px(22.))
                             .flex()
@@ -2071,6 +2122,7 @@ pub fn composer_bar(
                         match &file.kind {
                             AttachmentKind::Image { preview, .. } => div()
                                 .id(format!("att-photo-{ai}"))
+                                .button("Open photo")
                                 .cursor_pointer()
                                 .on_click(move |_, w, cx| open(ai, w, cx))
                                 .relative()
@@ -2090,6 +2142,7 @@ pub fn composer_bar(
                                 .child(
                                     div()
                                         .id(format!("att-rm-{ai}"))
+                                        .icon_button("Remove")
                                         .absolute()
                                         .top(px(3.))
                                         .right(px(3.))
@@ -2136,6 +2189,7 @@ pub fn composer_bar(
                                 .child(
                                     div()
                                         .id(format!("att-rm-{ai}"))
+                                        .icon_button("Remove")
                                         .w(px(16.))
                                         .h(px(16.))
                                         .flex()
@@ -2213,6 +2267,7 @@ pub fn composer_plus_menu(
         .child(
             div()
                 .id("cpm-connectors")
+                .control(Role::MenuItem, "Connectors")
                 .w_full()
                 .px(px(10.))
                 .h(px(34.))
@@ -2315,6 +2370,7 @@ pub fn composer_prompts_popover(
                 .child(
                     div()
                         .id("prompts-manage-link")
+                        .button("Manage prompts")
                         .text_size(px(12.))
                         .text_color(theme::text_secondary())
                         .cursor_pointer()
@@ -2338,6 +2394,7 @@ pub fn composer_prompts_popover(
             let cb = on_pick.clone();
             div()
                 .id(format!("quick-pick-{i}"))
+                .control(Role::MenuItem, p.title.clone())
                 .w_full()
                 .px(px(10.))
                 .py(px(8.))
@@ -2391,7 +2448,13 @@ pub(crate) fn error_notice(message: impl Into<SharedString>) -> gpui::Div {
 }
 
 pub fn floating_toast(toast: Toast, visible: bool, left: f32, right: f32) -> impl IntoElement {
+    let (role, message) = match &toast {
+        Toast::Info(message) => (Role::Status, message),
+        Toast::Error(message) => (Role::Alert, message),
+    };
     div()
+        .id("toast")
+        .readable(role, message.clone())
         .absolute()
         .top(px(62.))
         .left(px(left))
@@ -2441,6 +2504,7 @@ pub fn right_rail_top_bar(
         .when(cfg!(target_os = "macos"), |bar| bar.window_control_area(WindowControlArea::Drag))
         .child(circle_button(
             "rail-settings",
+            "Bot settings",
             icons::IconName::Settings,
             false,
             on_settings,
@@ -2456,6 +2520,7 @@ pub fn tab_pill(
 ) -> impl IntoElement {
     div()
         .id(id)
+        .choice(Role::Tab, label, selected)
         .px(px(if large { 12. } else { 9. }))
         .py(px(if large { 4. } else { 3. }))
         .rounded_full()
@@ -2511,6 +2576,8 @@ pub fn rail_segmented_tabs(
 
 pub fn rail_section_header(title: &'static str, trailing: Option<AnyElement>) -> impl IntoElement {
     div()
+        .id(title)
+        .readable(Role::Heading, title)
         .w_full()
         .pt(px(24.))
         .flex_shrink_0()
@@ -2573,6 +2640,8 @@ pub fn session_row(
 
     div()
         .id(format!("sess-row-{}", session.id))
+        .choice(Role::Button, if unread { format!("{title}, unread") } else { title.clone() }, active)
+        .aria_description(meta.clone())
         .group(grp.clone())
         .rounded(px(11.))
         .w_full()
@@ -2637,6 +2706,7 @@ pub fn session_row(
             el.child(
                 div()
                     .id(format!("sess-del-{}", session.id))
+                    .icon_button("Delete chat")
                     .w(px(22.))
                     .h(px(22.))
                     .flex()
@@ -2675,6 +2745,8 @@ pub fn computer_status_card(
 
     div()
         .id("bot-computer-card")
+        .button("Bot’s computer")
+        .aria_description(status)
         .flex_shrink_0()
         .w_full()
         .pl(px(13.))
@@ -2769,6 +2841,7 @@ pub fn rail_action_row(
 ) -> AnyElement {
     div()
         .id(id)
+        .button(label)
         .w_full()
         .px(px(12.))
         .py(px(10.))
@@ -2801,6 +2874,8 @@ pub fn rail_action_row(
 
 pub fn rail_kv_row(key: &'static str, value: String, show_divider: bool) -> AnyElement {
     div()
+        .id(key)
+        .readable(Role::Label, format!("{key}: {value}"))
         .w_full()
         .px(px(12.))
         .py(px(9.))
@@ -2838,6 +2913,8 @@ pub fn library_prompt_card(
     let grp = format!("lib-grp-{}", prompt.id);
     div()
         .id(format!("lib-card-{}", prompt.id))
+        .button(prompt.title.clone())
+        .aria_description("Insert into the message")
         .group(grp.clone())
         .rounded(px(11.))
         .w_full()
@@ -2880,6 +2957,7 @@ pub fn library_prompt_card(
         .child(
             div()
                 .id(format!("lib-del-{}", prompt.id))
+                .icon_button("Delete prompt")
                 .w(px(22.))
                 .h(px(22.))
                 .flex()
@@ -2929,6 +3007,7 @@ pub fn avatar_picker_panel(
                 let pick = on_shape.clone();
                 div()
                     .id(format!("{prefix}-{group}-{}", shape.as_slug()))
+                    .choice(Role::RadioButton, format!("{group} {}", shape.as_slug()), selected)
                     .size(px(44.))
                     .flex_shrink_0()
                     .flex()
@@ -2996,6 +3075,7 @@ pub fn avatar_picker_panel(
                     let color = theme::parse_hex_color(hex).unwrap_or_else(theme::accent_primary);
                     color_swatch(
                         format!("{prefix}-swatch-{hex}"),
+                        format!("Color {hex}"),
                         color,
                         selected_color_hex.eq_ignore_ascii_case(hex),
                         22.,
@@ -3007,6 +3087,7 @@ pub fn avatar_picker_panel(
 
 pub fn color_swatch(
     id: String,
+    label: impl Into<SharedString>,
     color: Hsla,
     selected: bool,
     diameter: f32,
@@ -3015,6 +3096,7 @@ pub fn color_swatch(
     let ring = format!("{id}-ring");
     div()
         .id(id)
+        .choice(Role::RadioButton, label, selected)
         .size(px(diameter + 6.))
         .flex_shrink_0()
         .rounded_full()
@@ -3037,6 +3119,7 @@ pub fn modal_close(
 ) -> impl IntoElement {
     div()
         .id(id)
+        .icon_button("Close")
         .size(px(28.))
         .flex_shrink_0()
         .flex()
@@ -3058,6 +3141,7 @@ pub fn settings_nav_item(
 ) -> impl IntoElement {
     div()
         .id(id)
+        .choice(Role::Tab, label, selected)
         .w_full()
         .h(px(36.))
         .px(px(10.))
@@ -3080,6 +3164,8 @@ pub fn settings_nav_item(
 
 pub fn settings_group_title(label: &'static str) -> impl IntoElement {
     div()
+        .id(label)
+        .readable(Role::Heading, label)
         .flex_shrink_0()
         .pt(px(24.))
         .pb(px(9.))
@@ -3096,6 +3182,9 @@ pub fn settings_row(
     control: AnyElement,
 ) -> AnyElement {
     div()
+        .id(title)
+        .readable(Role::Group, title)
+        .when_some(subtitle, |el, text| el.aria_description(text))
         .w_full()
         .flex_shrink_0()
         .px(px(14.))

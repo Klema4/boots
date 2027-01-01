@@ -17,6 +17,24 @@ fn sync_motion_preference(cx: &mut App) {
     }
 }
 
+/// GNOME and the desktops based on it. Others keep the animations.
+#[cfg(target_os = "linux")]
+fn sync_motion_preference(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let reduce = cx
+            .background_executor()
+            .spawn(async {
+                std::process::Command::new("gsettings")
+                    .args(["get", "org.gnome.desktop.interface", "enable-animations"])
+                    .output()
+                    .is_ok_and(|output| output.stdout.starts_with(b"false"))
+            })
+            .await;
+        cx.update(|cx| cx.set_reduce_motion(reduce));
+    })
+    .detach();
+}
+
 pub fn init(cx: &mut App) {
     install(cx);
     open_window(cx);
@@ -28,7 +46,7 @@ pub(super) fn install(cx: &mut App) {
     cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(
         include_bytes!("../../assets/InstrumentSans.ttf"),
     )]).expect("load Instrument Sans");
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     sync_motion_preference(cx);
     let keys = shortcuts(Platform::CURRENT, cx);
     cx.bind_keys(keys);
@@ -37,6 +55,17 @@ pub(super) fn install(cx: &mut App) {
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     // These work even when nothing has keyboard focus, and from the menu.
+    cx.on_action(|_: &FormTab, cx| in_window(cx, |app, window, cx| app.on_form_tab(&FormTab, window, cx)));
+    cx.on_action(|_: &FormTabPrev, cx| {
+        in_window(cx, |app, window, cx| app.on_form_tab_prev(&FormTabPrev, window, cx))
+    });
+    cx.on_action(|_: &CancelOverlay, cx| {
+        in_window(cx, |app, window, cx| {
+            if app.screen == Screen::Main && app.desktop.is_none() {
+                app.on_escape(&CancelOverlay, window, cx);
+            }
+        })
+    });
     cx.on_action(|_: &ToggleSidebar, cx| in_window(cx, BootsApp::toggle_sidebar));
     cx.on_action(|_: &FindBot, cx| in_window(cx, BootsApp::find_bot));
     cx.on_action(|_: &NewChat, cx| {
@@ -225,7 +254,7 @@ pub(super) fn watch_window(window: &mut Window, cx: &mut Context<BootsApp>) {
             app.hide_vault_secret(cx);
         }
         cx.notify();
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if window.is_window_active() {
             sync_motion_preference(cx);
         }

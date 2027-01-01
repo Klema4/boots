@@ -1,3 +1,4 @@
+use crate::a11y::Control;
 use super::*;
 use crate::icons::{IconName as Icon, icon};
 use gpui::{Pixels, Point, RenderImage, rgb};
@@ -351,6 +352,7 @@ impl BootsApp {
                 div()
                     .ml(px(6.))
                     .id("take-control")
+                    .readable(gpui::Role::Button, if view.control { "Release control" } else { "Take control" })
                     .rounded_full()
                     .px(px(15.))
                     .h(px(34.))
@@ -368,7 +370,7 @@ impl BootsApp {
                     })
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(ready, |el| {
-                        el.cursor_pointer()
+                        el.button(if view.control { "Release control" } else { "Take control" }).cursor_pointer()
                             .hover(|s| s.bg(rgb(0xdddddf)))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 if let Some(v) = &mut app.desktop {

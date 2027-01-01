@@ -1,3 +1,4 @@
+use crate::a11y::{Control, Role};
 use crate::{
     app::BootsApp,
     icons::{IconName, icon},
@@ -182,6 +183,7 @@ impl BootsApp {
                 .map(|(i, a)| {
                     div()
                         .id(("avatar", i))
+                        .choice(Role::RadioButton, format!("Avatar {a}"), self.avatar == a)
                         .size(px(34.))
                         .rounded_full()
                         .flex()
@@ -282,7 +284,7 @@ impl BootsApp {
                 .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::text_primary())
                     .child("Public registration"))
                 .child(div().child(description)))
-            .child(toggle_switch("public-registration", public, accent,
+            .child(toggle_switch("public-registration", "Public registration", public, accent,
                 cx.listener(move |app, _, _, cx| {
                     if busy { return; }
                     if public {
@@ -400,7 +402,7 @@ impl BootsApp {
                 "Refresh"
             })
             .when(!self.sharing.loading && !self.sharing.saving, |el| {
-                el.cursor_pointer()
+                el.button("Refresh members").cursor_pointer()
                     .hover(|s| s.bg(theme::surface_card_hover()))
                     .on_click(cx.listener(|app, _, _, cx| app.load_members(cx)))
             });
@@ -538,6 +540,7 @@ impl BootsApp {
                     )
                     .child(toggle_switch(
                         "share-server",
+                        "Share with everyone on the server",
                         global,
                         accent,
                         cx.listener(move |app, _, _, cx| {

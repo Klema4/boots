@@ -1,5 +1,6 @@
 //! The right panel: chats, routines, connectors, actions and saved prompts.
 
+use crate::a11y::Control;
 use super::*;
 
 type Column = gpui::Stateful<gpui::Div>;
@@ -91,6 +92,7 @@ impl BootsApp {
                 Some(
                     div()
                         .id("rail-connectors-manage")
+                        .button("Manage connectors")
                         .text_size(px(theme::CAPTION))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(accent)
@@ -216,6 +218,7 @@ impl BootsApp {
                         el.child(
                             div()
                                 .id("sessions-show-more")
+                                .button(if show_all { "Show fewer chats" } else { "Show more chats" })
                                 .flex_shrink_0()
                                 .w_full()
                                 .py(px(7.))
@@ -274,6 +277,8 @@ impl BootsApp {
                     let radius = theme::radius_card() - px(1.);
                     div()
                         .id(format!("rail-conn-{}", conn.id))
+                        .button(conn.label.clone())
+                        .aria_description(if conn.enabled { conn.status.clone() } else { "Off".into() })
                         .w_full()
                         .px(px(12.))
                         .py(px(9.))
@@ -344,6 +349,7 @@ impl BootsApp {
                 Some(
                     div()
                         .id("lib-add-toggle")
+                        .button(if adding_prompt { "Cancel" } else { "Add a prompt" })
                         .text_size(px(theme::CAPTION))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(accent)

@@ -1,5 +1,6 @@
 //! The right-click menu of a bot and its groups.
 
+use crate::a11y::Control;
 use super::*;
 
 impl BootsApp {
@@ -92,7 +93,8 @@ impl BootsApp {
                 .children(groups.enumerate().map(|(index, name)| {
                     let target = id.to_owned();
                     let active = current == Some(&name);
-                    div().id(("group-option", index)).h(px(32.)).px(px(10.))
+                    div().id(("group-option", index))
+                    .choice(gpui::Role::MenuItemRadio, name.clone(), active).h(px(32.)).px(px(10.))
                         .rounded(theme::radius_md()).flex().items_center().justify_between()
                         .text_size(px(14.)).text_color(theme::text_primary())
                         .cursor_pointer().hover(|s| s.bg(theme::hover_strong()))

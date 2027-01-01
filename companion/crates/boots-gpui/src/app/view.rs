@@ -225,6 +225,7 @@ impl BootsApp {
                 el.child(div().absolute().top(px(12.)).right(px(12.)).child(
                     crate::widgets::circle_button(
                         "toggle-rail",
+                        if rail_open { "Hide details" } else { "Show details" },
                         if rail_open { icons::IconName::X } else { icons::IconName::LayoutSidebarRight },
                         false,
                         cx.listener(|this, _, window, cx| {

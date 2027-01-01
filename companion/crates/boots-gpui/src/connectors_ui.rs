@@ -1,3 +1,4 @@
+use crate::a11y::Control;
 use std::time::Duration;
 
 use boots_client::{
@@ -1717,6 +1718,7 @@ impl BootsApp {
                                 row.child(
                                     div()
                                         .id("clear-connector-search")
+                                        .icon_button("Clear search")
                                         .size(px(24.))
                                         .flex()
                                         .items_center()
@@ -1841,6 +1843,8 @@ impl BootsApp {
         };
         div()
             .id(format!("add-{}", entry.id))
+            .button(format!("Connect {}", entry.name))
+            .aria_description(entry.description.clone())
             .flex()
             .items_start()
             .gap(px(14.))
@@ -1909,6 +1913,8 @@ impl BootsApp {
         };
         div()
             .id(format!("add-preset-{}", preset.id))
+            .button(format!("Connect {}", preset.name))
+            .aria_description(preset.description.clone())
             .flex()
             .items_start()
             .gap(px(14.))
@@ -2040,6 +2046,7 @@ impl BootsApp {
                     )
                     .child(toggle_switch(
                         format!("conn-en-{}", conn.id),
+                        conn.label.clone(),
                         enabled,
                         accent,
                         cx.listener(move |this, _, _, cx| {
@@ -2122,6 +2129,7 @@ impl BootsApp {
                         .child("Allow write")
                         .child(toggle_switch(
                             format!("conn-wr-{}", conn.id),
+                            "Allow write",
                             write,
                             accent,
                             cx.listener(move |this, _, _, cx| {
@@ -2615,6 +2623,7 @@ impl BootsApp {
                                 )
                                 .child(toggle_switch(
                                     "conn-form-write",
+                                    "Allow write",
                                     allow_write,
                                     accent,
                                     cx.listener(|this, _, _, cx| {
@@ -2842,6 +2851,7 @@ impl BootsApp {
                             )
                             .child(toggle_switch(
                                 format!("bp-conn-{}", conn.id),
+                                conn.label.clone(),
                                 cur && conn.enabled,
                                 accent,
                                 cx.listener(move |this, _, _, cx| {

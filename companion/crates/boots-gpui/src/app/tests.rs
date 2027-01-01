@@ -36,6 +36,7 @@ pub(super) fn sample(messages: usize, cx: &mut Context<BootsApp>) -> BootsApp {
     let mut app = BootsApp::new(UiPrefs::default(), None, cx);
     app.screen = Screen::Main;
     app.bots = (0..12).map(bot).collect();
+    app.sync_groups();
     app.sessions = (0..8).map(session).collect();
     app.selected_bot_id = Some("bot-0".into());
     app.session_id = Some("session-0".into());
@@ -113,6 +114,120 @@ fn tab_stays_in_a_dialog_and_comes_back(cx: &mut TestAppContext) {
     assert_eq!(focused(&app, cx), "message");
 }
 
+/// What a screen reader gets, one line for each element.
+fn spoken(cx: &mut VisualTestContext) -> Vec<(String, serde_json::Value)> {
+    fn walk(value: &serde_json::Value, found: &mut Vec<(String, serde_json::Value)>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                if let Some(role) = map.get("role").and_then(|role| role.as_str()) {
+                    found.push((role.to_owned(), value.clone()));
+                }
+                map.values().for_each(|value| walk(value, found));
+            }
+            serde_json::Value::Array(list) => list.iter().for_each(|value| walk(value, found)),
+            _ => {}
+        }
+    }
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    let tree = cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.debug_a11y_tree_json()
+    });
+    let mut found = Vec::new();
+    walk(&serde_json::from_str(&tree.expect("accessibility is on")).unwrap(), &mut found);
+    found
+}
+
+/// The names of everything that can be clicked. Each of them must have a name
+/// and take focus, or it works only with a mouse and good eyes.
+fn controls(cx: &mut VisualTestContext) -> Vec<String> {
+    let actions = |node: &serde_json::Value, name: &str| {
+        node["on_action"].as_array().is_some_and(|all| all.iter().any(|action| action == name))
+    };
+    spoken(cx)
+        .iter()
+        .filter(|(_, node)| actions(node, "Click"))
+        .map(|(role, node)| {
+            let label = node["label"].as_str().unwrap_or_default();
+            assert!(!label.trim().is_empty(), "{role} without a name: {node}");
+            assert!(actions(node, "Focus"), "{label} does not take focus");
+            label.to_owned()
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn screen_readers_can_use_the_main_screen(cx: &mut TestAppContext) {
+    let (_, cx) = open(2, cx);
+    let names = controls(cx);
+    for name in ["Search bots", "Bot 3", "New chat", "Reply", "Add to message", "Library", "Chat 2"] {
+        assert!(names.iter().any(|it| it == name), "{name} is missing in {names:?}");
+    }
+    let nodes = spoken(cx);
+    let field = nodes.iter().find(|(role, _)| role == "MultilineTextInput").expect("message field");
+    assert!(field.1["label"].as_str().is_some_and(|label| label.contains("Message")), "{}", field.1);
+    assert!(nodes.iter().any(|(role, node)| {
+        role == "Article" && node["label"].as_str().is_some_and(|label| label.starts_with("You: Question 0"))
+    }));
+}
+
+#[gpui::test]
+fn screen_readers_can_use_every_dialog(cx: &mut TestAppContext) {
+    let (app, cx) = open(2, cx);
+    let dialogs = [
+        Overlay::CreateBot,
+        Overlay::Memory,
+        Overlay::Connectors,
+        Overlay::Settings(SettingsTab::General),
+        Overlay::Settings(SettingsTab::Models),
+        Overlay::Settings(SettingsTab::Computers),
+        Overlay::Settings(SettingsTab::Account),
+        Overlay::Settings(SettingsTab::Usage),
+        Overlay::Bot(BotTab::Settings),
+    ];
+    for dialog in dialogs {
+        app.update(cx, |app, cx| {
+            app.overlay = dialog;
+            cx.notify();
+        });
+        let names = controls(cx);
+        assert!(names.len() > 3, "{}: {names:?}", dialog.title());
+        assert!(
+            spoken(cx).iter().any(|(role, node)| role == "Dialog" && node["label"] == dialog.title()),
+            "{} is not announced",
+            dialog.title()
+        );
+    }
+}
+
+#[gpui::test]
+fn enter_presses_the_focused_button(cx: &mut TestAppContext) {
+    let (app, cx) = open(0, cx);
+    // The first place Tab reaches is the search button of the sidebar.
+    cx.simulate_keystrokes("tab");
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    assert!(app.read_with(cx, |app, _| app.search_open));
+}
+
+#[gpui::test]
+fn escape_closes_things_without_focus(cx: &mut TestAppContext) {
+    let (app, cx) = open(0, cx);
+    app.update(cx, |app, cx| {
+        app.profile_menu_open = true;
+        cx.notify();
+    });
+    assert_eq!(focused(&app, cx), "nothing");
+    cx.simulate_keystrokes("escape");
+    assert!(!app.read_with(cx, |app, _| app.profile_menu_open));
+}
+
 /// The same key must not do two things in one place on any platform.
 #[gpui::test]
 fn no_shortcut_is_bound_twice(cx: &mut TestAppContext) {
@@ -163,6 +278,11 @@ fn headless(
 fn screenshot() {
     let path = std::env::var("BOOTS_SCREENSHOT").expect("BOOTS_SCREENSHOT is the output path");
     let (mut cx, window) = headless(gpui::size(px(1280.), px(800.)), |cx| sample(6, cx));
+    for _ in 0..30 {
+        cx.update(|cx| window.update(cx, |_, _, cx| cx.notify())).unwrap();
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(20));
+    }
     cx.capture_screenshot(window.into()).unwrap().save(path).unwrap();
 }
 

@@ -134,6 +134,12 @@ impl BootsApp {
                     .as_ref()
                     .filter(|_| !streaming && idx + 1 == messages.len())
                     .map(|q| q.render(accent, cx)),
+                keyboard: window.last_input_was_keyboard(),
+                spoken: window.is_a11y_active().then(|| {
+                    let bot = self.selected_bot().map(|bot| bot.label());
+                    let author = if is_user { line.author.clone().or(Some("You".into())) } else { bot };
+                    format!("{}: {}", author.unwrap_or_default(), line.text)
+                }),
                 idx,
                 available_width: message_width,
                 is_user,

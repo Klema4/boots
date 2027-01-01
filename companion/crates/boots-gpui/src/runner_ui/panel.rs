@@ -1,3 +1,4 @@
+use crate::a11y::{Control, Role};
 use super::{BootsApp, Destination, FIELDS, Install, MANUAL_SETUP_CMD, Setup};
 use crate::{
     icons::{self, IconName as Icon},
@@ -51,6 +52,8 @@ fn segment(
 ) -> gpui::Stateful<Div> {
     div()
         .id(id)
+        .readable(Role::Tab, label)
+        .aria_selected(active)
         .rounded_full()
         .px(px(11.))
         .py(px(5.))
@@ -154,6 +157,8 @@ fn disclosure(
 ) -> impl IntoElement {
     row()
         .id(id)
+        .button(label)
+        .aria_expanded(open)
         .px(px(14.))
         .min_h(px(48.))
         .py(px(10.))
@@ -575,6 +580,7 @@ impl BootsApp {
                     !behavior_rows.is_empty(),
                     toggle_switch(
                         "web-toggle",
+                        "Web access",
                         web && !unavailable,
                         accent,
                         cx.listener(move |app, _, _, cx| {
@@ -604,6 +610,7 @@ impl BootsApp {
                     !behavior_rows.is_empty(),
                     toggle_switch(
                         "vault-env-toggle",
+                        "Vault connections",
                         enabled,
                         accent,
                         cx.listener(move |app, _, _, cx| {
@@ -661,7 +668,7 @@ impl BootsApp {
             tabs = tabs.child(segment(value, label, active, accent).when(
                 !active && !ui.busy,
                 |el| {
-                    el.cursor_pointer()
+                    el.control(Role::Tab, label).cursor_pointer()
                         .hover(|s| {
                             s.bg(theme::hover_strong())
                                 .text_color(theme::text_primary())
@@ -701,7 +708,7 @@ impl BootsApp {
                 accent,
             )
             .when(!active && !ui.busy && !ui.installing && ui.install.is_none(), |el| {
-                el.cursor_pointer()
+                el.control(Role::Tab, runtime_name(key)).cursor_pointer()
                     .hover(|s| {
                         s.bg(theme::hover_strong())
                             .text_color(theme::text_primary())
@@ -743,6 +750,8 @@ impl BootsApp {
                 locations = locations.child(
                     row()
                         .id(label)
+                    .readable(Role::RadioButton, label)
+                    .aria_selected(active)
                         .flex_1()
                         .min_w_0()
                         .rounded(theme::radius_lg())
@@ -761,7 +770,7 @@ impl BootsApp {
                             theme::surface_recessed()
                         })
                         .when(enabled, |s| {
-                            s.cursor_pointer()
+                            s.control(Role::RadioButton, label).cursor_pointer()
                                 .hover(|h| h.bg(theme::hover_strong()))
                                 .on_click(cx.listener(move |app, _, _, cx| {
                                     app.runner_ui.destination = Some(dest);

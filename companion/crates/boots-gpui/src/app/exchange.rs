@@ -1,3 +1,4 @@
+use crate::a11y::Control;
 use super::*;
 use boots_client::Dialogue;
 use chrono::{DateTime, Local};
@@ -140,6 +141,7 @@ impl BootsApp {
             .child(
                 div()
                     .id(("exchange", index))
+                    .button("Open the chat between the bots")
                     .flex()
                     .items_center()
                     .gap(px(5.))
@@ -302,6 +304,7 @@ impl BootsApp {
                     .child(
                         div()
                             .id("close-exchange")
+                            .button("Close chat")
                             .rounded_full()
                             .bg(theme::surface_card())
                             .cursor_pointer()

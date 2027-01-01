@@ -210,6 +210,7 @@ impl BootsApp {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(circle_button(
                             "photo-close",
+                            "Close",
                             Icon::X,
                             false,
                             cx.listener(|this, _, window, cx| {

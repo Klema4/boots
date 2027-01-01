@@ -1,3 +1,4 @@
+use crate::a11y::Control;
 use crate::{
     app::{BootsApp, ChatLine, Overlay, Role},
     icons::{IconName, icon},
@@ -515,6 +516,7 @@ fn primary(
 ) -> impl IntoElement {
     div()
         .id(id)
+        .readable(gpui::Role::Button, text)
         .rounded_full()
         .px(px(15.))
         .h(px(34.))
@@ -531,7 +533,7 @@ fn primary(
         .text_color(theme::chat_bg())
         .child(text)
         .when(enabled, |el| {
-            el.cursor_pointer()
+            el.button(text).cursor_pointer()
                 .hover(|s| s.bg(theme::control_icon()))
                 .on_click(click)
         })
@@ -887,6 +889,7 @@ impl BootsApp {
                         let count = list.items.iter().filter(|i| matches(i, filter)).count();
                         div()
                             .id(text)
+                            .choice(gpui::Role::Tab, text, v.filter == filter)
                             .px(px(10.))
                             .py(px(5.))
                             .rounded_full()
@@ -942,6 +945,7 @@ impl BootsApp {
                 };
                 div()
                     .id(("vault-item", idx))
+                    .button(label.clone())
                     .flex()
                     .items_center()
                     .gap(px(12.))
@@ -997,6 +1001,7 @@ impl BootsApp {
         };
         let visibility = div()
             .id("vault-visibility")
+            .icon_button(if f.visible { "Hide" } else { "Show" })
             .size(px(34.))
             .flex()
             .flex_shrink_0()
@@ -1068,6 +1073,7 @@ impl BootsApp {
             fields = fields.child(
                 div()
                     .id("vault-options")
+                    .button("Edit details")
                     .cursor_pointer()
                     .text_color(theme::text_secondary())
                     .child(format!("{} · Edit details", f.name.read(cx).text()))
@@ -1131,7 +1137,9 @@ impl BootsApp {
                 fields = fields.child(div().flex().gap(px(8.)).children(modes));
             }
             fields = fields.child(caption("Boots sends the credential to this URL and shares the JSON response, label and hint with the model."))
-                .child(div().id("vault-computer").flex().items_center().gap(px(8.)).cursor_pointer()
+                .child(div().id("vault-computer")
+                    .control(gpui::Role::CheckBox, "Also allow a protected computer variable")
+                    .aria_toggled(if f.computer { gpui::Toggled::True } else { gpui::Toggled::False }).flex().items_center().gap(px(8.)).cursor_pointer()
                     .child(icon(if f.computer { IconName::SquareCheck } else { IconName::Square },19.,theme::text_primary()))
                     .child("Also allow a protected computer variable")
                     .on_click(cx.listener(|app,_,_,cx| {

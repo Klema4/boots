@@ -1,3 +1,4 @@
+use crate::a11y::Control;
 use crate::{
     app::{BootsApp, Overlay, SettingsTab},
     icons::{IconName, icon},
@@ -256,6 +257,7 @@ impl BootsApp {
                             el.child(
                                 div()
                                     .id(format!("forget-{id}"))
+                                    .icon_button(if confirm { "Keep" } else { "Forget" })
                                     .p(px(4.))
                                     .cursor_pointer()
                                     .rounded_full()

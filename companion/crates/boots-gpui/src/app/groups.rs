@@ -1,3 +1,4 @@
+use crate::a11y::Control;
 use super::*;
 use crate::avatars::{Avatar, AvatarMotion};
 use crate::prefs::Sidebar;
@@ -288,6 +289,8 @@ impl BootsApp {
         let accent = self.effective_accent();
         let header = div()
             .id(hover_id.clone())
+            .button(label.clone())
+            .aria_expanded(self.expanded(group))
             .group(hover_id.clone())
             .h(px(32.))
             .w_full()
@@ -341,6 +344,7 @@ impl BootsApp {
                         d.child(
                             div()
                                 .id(("edit-sidebar-group", group))
+                                .icon_button("Edit group")
                                 .absolute()
                                 .inset_0()
                                 .flex()
