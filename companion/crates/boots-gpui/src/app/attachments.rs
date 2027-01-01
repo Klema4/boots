@@ -1,9 +1,11 @@
 //! Images and files the user adds to a message.
 
 use super::*;
+use std::io::Read as _;
 
 pub(super) const MAX_IMAGES_PER_MESSAGE: usize = 4;
 pub(super) const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+const MAX_TEXT_BYTES: usize = 65_536;
 
 pub(super) const PLACEHOLDER_IMAGE_TEXT: &str = "[Image]";
 
@@ -58,6 +60,49 @@ pub(super) fn chat_images_from_records(records: Vec<MessageImage>) -> Vec<ChatIm
         .collect()
 }
 
+/// Reads files for a message, and why some of them were left out.
+fn read_attachments(paths: Vec<PathBuf>, mut image_count: usize) -> (Vec<AttachedFile>, Option<&'static str>) {
+    let mut added = Vec::new();
+    let mut skipped_notice = None;
+    for path in paths.into_iter().take(5) {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string();
+        // The start of a file tells what it is. A text file is cut there anyway.
+        let Ok(mut file) = std::fs::File::open(&path) else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        if file.by_ref().take(MAX_TEXT_BYTES as u64).read_to_end(&mut bytes).is_err() {
+            continue;
+        }
+        if let Some(format) = detect_image_format(&bytes) {
+            if image_count >= MAX_IMAGES_PER_MESSAGE {
+                skipped_notice = Some("Up to 4 images per message");
+                continue;
+            }
+            let rest = (MAX_IMAGE_BYTES + 1 - bytes.len()) as u64;
+            if file.take(rest).read_to_end(&mut bytes).is_err() {
+                continue;
+            }
+            if bytes.len() > MAX_IMAGE_BYTES {
+                skipped_notice = Some("Image skipped (max 5 MB)");
+                continue;
+            }
+            image_count += 1;
+            added.push(build_image_attachment(name, format, bytes));
+        } else if is_image_extension(&path) {
+            skipped_notice = Some("Unsupported or invalid image file");
+        } else {
+            let content = String::from_utf8_lossy(&bytes).to_string();
+            added.push(AttachedFile { name, kind: AttachmentKind::Text { content } });
+        }
+    }
+    (added, skipped_notice)
+}
+
 impl BootsApp {
     pub(super) fn attach_pasted_image(&mut self, image: Image, cx: &mut Context<Self>) {
         if !matches!(
@@ -97,44 +142,8 @@ impl BootsApp {
             .filter(|a| matches!(a.kind, AttachmentKind::Image { .. }))
             .count();
         cx.spawn(async move |this, cx| {
-            let mut added = Vec::new();
-            let mut image_count = existing_images;
-            let mut skipped_notice: Option<&'static str> = None;
-            for path in paths.into_iter().take(5) {
-                let name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("file")
-                    .to_string();
-                let Ok(bytes) = std::fs::read(&path) else {
-                    continue;
-                };
-                if let Some(format) = detect_image_format(&bytes) {
-                    if image_count >= MAX_IMAGES_PER_MESSAGE {
-                        skipped_notice = Some("Up to 4 images per message");
-                        continue;
-                    }
-                    if bytes.len() > MAX_IMAGE_BYTES {
-                        skipped_notice = Some("Image skipped (max 5 MB)");
-                        continue;
-                    }
-                    image_count += 1;
-                    added.push(build_image_attachment(name, format, bytes));
-                } else if is_image_extension(&path) {
-                    skipped_notice = Some("Unsupported or invalid image file");
-                } else {
-                    let clipped = if bytes.len() > 65_536 {
-                        &bytes[..65_536]
-                    } else {
-                        &bytes
-                    };
-                    let content = String::from_utf8_lossy(clipped).to_string();
-                    added.push(AttachedFile {
-                        name,
-                        kind: AttachmentKind::Text { content },
-                    });
-                }
-            }
+            let read = cx.background_executor().spawn(async move { read_attachments(paths, existing_images) });
+            let (added, skipped_notice) = read.await;
             if !added.is_empty() || skipped_notice.is_some() {
                 let count = added.len();
                 let added_images = added
@@ -181,4 +190,30 @@ impl BootsApp {
         })
         .detach();
     }
+}
+
+#[test]
+fn attachments_are_cut_or_left_out_by_size() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str, start: &[u8], size: usize| {
+        let mut bytes = start.to_vec();
+        bytes.resize(size, b'a');
+        let path = folder.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let long = file("log.txt", b"", 200_000);
+    let largest = file("fits.png", PNG, MAX_IMAGE_BYTES);
+    let (added, notice) = read_attachments(vec![long, largest], 0);
+    assert_eq!(notice, None);
+    assert!(matches!(&added[0].kind, AttachmentKind::Text { content } if content.len() == MAX_TEXT_BYTES));
+    assert!(matches!(&added[1].kind, AttachmentKind::Image { preview, .. } if preview.bytes.len() == MAX_IMAGE_BYTES));
+
+    let (added, notice) = read_attachments(vec![file("big.png", PNG, MAX_IMAGE_BYTES + 1)], 0);
+    assert!(added.is_empty() && notice == Some("Image skipped (max 5 MB)"));
+    let (added, notice) = read_attachments(vec![file("one.png", PNG, 100)], MAX_IMAGES_PER_MESSAGE);
+    assert!(added.is_empty() && notice == Some("Up to 4 images per message"));
+    let (added, notice) = read_attachments(vec![file("fake.png", b"no", 100)], 0);
+    assert!(added.is_empty() && notice == Some("Unsupported or invalid image file"));
 }

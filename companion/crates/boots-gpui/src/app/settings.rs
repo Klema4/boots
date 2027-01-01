@@ -104,7 +104,7 @@ impl BootsApp {
             return;
         };
         cx.spawn(async move |this, cx| {
-            match runtime::block_on(client.patch_model_settings(patch)) {
+            match runtime::save(async move { client.patch_model_settings(patch).await }).await {
                 Ok(updated) => {
                     let _ = this.update(cx, |app, cx| {
                         app.settings_view = Some(updated);
@@ -136,7 +136,7 @@ impl BootsApp {
         self.health_status = Some("Checking…".into());
         cx.notify();
         cx.spawn(
-            async move |this, cx| match runtime::block_on(client.health()) {
+            async move |this, cx| match runtime::run(async move { client.health().await }).await {
                 Ok(()) => {
                     let _ = this.update(cx, |app, cx| {
                         app.health_status = Some("Online".into());

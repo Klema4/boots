@@ -742,7 +742,7 @@ pub fn profile_popover_menu(
     sidebar_width: f32,
     server_host: String,
     bot_count: usize,
-    session_count: usize,
+    session_count: String,
     on_settings: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_create_bot: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     on_reload: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,

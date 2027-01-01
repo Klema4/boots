@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// Messages from the server. Pictures that are already on the screen are left out.
+pub(super) struct MessagePage {
+    messages: boots_client::SessionMessagesResponse,
+    images: std::collections::HashMap<i64, Vec<ChatImage>>,
+}
+
 impl BootsApp {
     pub(crate) fn start_load_bots(&mut self, cx: &mut Context<Self>) {
         let Ok(client) = self.client() else {
@@ -11,16 +17,7 @@ impl BootsApp {
         let request = self.bots_request;
         let account = self.creds.as_ref().map(|c| c.paired_at.clone());
         cx.spawn(async move |this, cx| {
-            let bots_res = runtime::run({
-                let c = client.clone();
-                async move { c.list_bots().await }
-            })
-            .await;
-            let all_sessions_len = runtime::run(async move { client.list_sessions(None).await })
-                .await
-                .map(|v| v.len())
-                .unwrap_or(0);
-            match bots_res {
+            match runtime::run(async move { client.list_bots().await }).await {
                 Ok(bots) => {
                     let _ = this.update(cx, |app, cx| {
                         if request != app.bots_request
@@ -31,7 +28,7 @@ impl BootsApp {
                         app.bots = bots;
                         app.sync_groups();
                         app.load_members(cx);
-                        app.all_sessions_count = all_sessions_len;
+                        app.load_chat_count(cx);
                         let valid = app
                             .selected_bot_id
                             .as_deref()
@@ -73,6 +70,27 @@ impl BootsApp {
             }
         })
         .detach();
+    }
+
+    fn load_chat_count(&self, cx: &mut Context<Self>) {
+        let Ok(client) = self.client() else { return };
+        cx.spawn(async move |this, cx| {
+            if let Ok(all) = runtime::run(async move { client.list_sessions(None).await }).await {
+                let _ = this.update(cx, |app, cx| {
+                    app.all_sessions_count = all.len();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// The server lists only the newest 50 chats of all bots.
+    pub(crate) fn chat_count(&self) -> String {
+        match self.all_sessions_count {
+            count @ 0..50 => count.to_string(),
+            _ => "50+".into(),
+        }
     }
 
     pub(super) fn load_sessions_for_bot(
@@ -137,7 +155,8 @@ impl BootsApp {
         .detach();
     }
 
-    pub(super) fn apply_messages(&mut self, resp: boots_client::SessionMessagesResponse) {
+    pub(super) fn apply_messages(&mut self, page: MessagePage) {
+        let MessagePage { messages: resp, mut images } = page;
         let same_chat = self.session_id.as_ref() == Some(&resp.session_id);
         self.turn_motion = None;
         self.has_older = resp.has_more;
@@ -159,6 +178,9 @@ impl BootsApp {
                     line.author = m.author;
                     line.routine = m.routine;
                     line.reactions = m.reactions;
+                    if let Some(images) = images.remove(&m.seq) {
+                        line.images = images;
+                    }
                     return line;
                 }
                 ChatLine {
@@ -168,7 +190,7 @@ impl BootsApp {
                     seq: Some(m.seq),
                     role,
                     text: m.content,
-                    images: chat_images_from_records(m.images),
+                    images: images.remove(&m.seq).unwrap_or_default(),
                     reactions: m.reactions,
                     dialogue: m.bot_exchange.as_ref().and_then(|e| e.transcript(m.created_at)),
                     tool_calls: m.tool_results.into_iter().map(|result| ToolActivity {
@@ -199,6 +221,31 @@ impl BootsApp {
         }
     }
 
+    /// Messages of a chat with their pictures decoded, all away from the UI thread.
+    pub(super) fn message_page(
+        &self,
+        client: BootsClient,
+        session: String,
+        limit: usize,
+    ) -> impl Future<Output = anyhow::Result<MessagePage>> + Send + use<> {
+        let shown: std::collections::HashSet<i64> = self
+            .messages
+            .iter()
+            .filter(|line| !line.images.is_empty() && self.session_id.as_ref() == Some(&session))
+            .filter_map(|line| line.seq)
+            .collect();
+        async move {
+            let mut messages = client.list_messages(&session, limit).await?;
+            let images = messages
+                .messages
+                .iter_mut()
+                .filter(|message| !message.images.is_empty() && !shown.contains(&message.seq))
+                .map(|message| (message.seq, chat_images_from_records(std::mem::take(&mut message.images))))
+                .collect();
+            Ok(MessagePage { messages, images })
+        }
+    }
+
     pub(super) fn message_limit(&self) -> usize {
         // A live update must not hide messages the user has already loaded.
         self.messages.len().max(MESSAGE_PAGE)
@@ -214,8 +261,9 @@ impl BootsApp {
         let limit = self.messages.len() + MESSAGE_PAGE;
         let request = self.session_request_seq;
         let first = self.messages.first().and_then(|line| line.seq);
+        let page = self.message_page(client, session, limit);
         cx.spawn(async move |this, cx| {
-            let page = runtime::run(async move { client.list_messages(&session, limit).await }).await;
+            let page = runtime::run(page).await;
             let _ = this.update(cx, |app, cx| {
                 if app.streaming || app.session_request_seq != request {
                     return;
@@ -266,9 +314,9 @@ impl BootsApp {
         self.session_request_seq = self.session_request_seq.wrapping_add(1);
         let req_seq = self.session_request_seq;
         let expected_bot_id = self.selected_bot_id.clone();
-        let sid = session_id.to_string();
+        let page = self.message_page(client, session_id.to_string(), MESSAGE_PAGE);
         cx.spawn(async move |this, cx| {
-            match runtime::run(async move { client.list_messages(&sid, MESSAGE_PAGE).await }).await {
+            match runtime::run(page).await {
                 Ok(resp) => {
                     let _ = this.update(cx, |app, cx| {
                         if app.streaming
@@ -278,7 +326,7 @@ impl BootsApp {
                             return;
                         }
                         if let Some(bid) = expected_bot_id {
-                            app.last_session_by_bot.insert(bid, resp.session_id.clone());
+                            app.last_session_by_bot.insert(bid, resp.messages.session_id.clone());
                         }
                         app.apply_messages(resp);
                         app.react_menu_idx = None;
@@ -316,8 +364,16 @@ impl BootsApp {
         self.session_request_seq = self.session_request_seq.wrapping_add(1);
         let req_seq = self.session_request_seq;
         let bot_id = bot_id.to_string();
+        // Show the empty chat at once. Messages can be sent when the server knows it.
+        let previous = self.session_id.take();
+        self.continuation_token = None;
+        self.messages.clear();
+        cx.notify();
         cx.spawn(
-            async move |this, cx| match runtime::block_on(client.create_session(&bot_id)) {
+            async move |this, cx| match runtime::save({
+                let bot_id = bot_id.clone();
+                async move { client.create_session(&bot_id).await }
+            }).await {
                 Ok(session) => {
                     let _ = this.update(cx, |app, cx| {
                         if app.streaming
@@ -345,6 +401,9 @@ impl BootsApp {
                         {
                             return;
                         }
+                        if let Some(previous) = previous {
+                            app.open_existing_session(&previous, cx);
+                        }
                         app.status_line = format!("Session error: {e}").into();
                         app.show_error(format!("Session error: {e}"), cx);
                         cx.notify();
@@ -360,11 +419,14 @@ impl BootsApp {
             return;
         };
         let bot_id = self.selected_bot_id.clone();
-        let was_active = self.session_id.as_deref() == Some(session_id.as_str());
+        self.sessions.retain(|s| s.id != session_id);
+        cx.notify();
         cx.spawn(async move |this, cx| {
-            match runtime::block_on(client.delete_session(&session_id)) {
+            let (api, id) = (client.clone(), session_id.clone());
+            match runtime::save(async move { api.delete_session(&id).await }).await {
                 Ok(()) => {
                     let _ = this.update(cx, |app, cx| {
+                        let was_active = app.session_id.as_ref() == Some(&session_id);
                         app.sessions.retain(|s| s.id != session_id);
                         app.last_session_by_bot.retain(|_, v| v != &session_id);
                         app.all_sessions_count = app.all_sessions_count.saturating_sub(1);

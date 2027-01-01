@@ -1,7 +1,9 @@
 mod sidebar;
 pub(crate) use sidebar::Sidebar;
+use anyhow::Context as _;
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 
 use gpui::{Pixels, Size, px, size};
 use serde::{Deserialize, Serialize};
@@ -250,13 +252,19 @@ impl UiPrefs {
     }
 
     pub fn save(&self) {
-        let path = Self::default_path();
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
+        if let Err(error) = self.write(&Self::default_path()) {
+            eprintln!("Could not save settings: {error}");
         }
-        if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = fs::write(path, json);
-        }
+    }
+
+    /// Replaces the file in one step, so a crash cannot leave half of it.
+    fn write(&self, path: &Path) -> anyhow::Result<()> {
+        let folder = path.parent().context("no folder for settings")?;
+        fs::create_dir_all(folder)?;
+        let mut file = tempfile::NamedTempFile::new_in(folder)?;
+        file.write_all(&serde_json::to_vec_pretty(self)?)?;
+        file.persist(path)?;
+        Ok(())
     }
 
     pub fn user_initials(&self) -> String {
@@ -365,6 +373,20 @@ mod tests {
         assert_eq!(restored.phone_providers["paired"], [Provider::Codex]);
         assert!(!restored.phone_providers.contains_key("other"));
         assert_eq!(restored.routes["private"], route);
+    }
+
+    #[test]
+    fn settings_replace_the_old_file_and_leave_nothing_behind() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("new/ui_prefs.json");
+        let mut prefs = UiPrefs::default();
+        for name in ["A long name to begin with", "Ada"] {
+            prefs.display_name = name.into();
+            prefs.write(&path).unwrap();
+        }
+        let saved: UiPrefs = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.display_name, "Ada");
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
 
     #[test]

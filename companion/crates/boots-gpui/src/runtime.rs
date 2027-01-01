@@ -1,12 +1,15 @@
 use std::future::Future;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use tokio::runtime::Runtime;
+use tokio::task::JoinHandle;
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 
 pub fn init() {
     let _ = runtime();
+    // Reading the system certificates takes a while. Do it before the first request.
+    std::thread::spawn(http);
 }
 
 fn runtime() -> &'static Runtime {
@@ -15,9 +18,10 @@ fn runtime() -> &'static Runtime {
     })
 }
 
-/// Blocks the caller. Use `run` for requests on the GPUI foreground executor.
-pub fn block_on<F: Future>(future: F) -> F::Output {
-    runtime().block_on(future)
+/// One set of connections for all requests to the server.
+pub fn http() -> reqwest::Client {
+    static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
+    HTTP.get_or_init(reqwest::Client::new).clone()
 }
 
 /// Keep both the HTTP request and the NDJSON decoder on Tokio workers.
@@ -102,6 +106,24 @@ pub async fn run<T: Send + 'static>(
     runtime().spawn(request).await?
 }
 
+/// Like `run`, but one after another in the order of the calls. Without it two
+/// quick clicks on a switch could reach the server the wrong way round.
+pub fn save<T: Send + 'static>(
+    request: impl Future<Output = anyhow::Result<T>> + Send + 'static,
+) -> impl Future<Output = anyhow::Result<T>> {
+    static LAST: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+    let (done, result) = futures::channel::oneshot::channel();
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let before = last.take();
+    *last = Some(runtime().spawn(async move {
+        if let Some(before) = before {
+            let _ = before.await;
+        }
+        let _ = done.send(request.await);
+    }));
+    async move { result.await.map_err(|_| anyhow::anyhow!("The request did not finish"))? }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +132,25 @@ mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::time::Duration;
+
+    #[test]
+    fn saves_finish_in_the_order_of_the_calls() {
+        let done = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let saves: Vec<_> = (0..20u64)
+            .map(|n| {
+                let done = done.clone();
+                save(async move {
+                    tokio::time::sleep(Duration::from_millis(20 - n)).await;
+                    done.lock().unwrap().push(n);
+                    if n == 3 { anyhow::bail!("one failure does not stop the rest") }
+                    Ok(n)
+                })
+            })
+            .collect();
+        let results = futures::executor::block_on(futures::future::join_all(saves));
+        assert!(results[3].is_err() && results.iter().filter(|r| r.is_ok()).count() == 19);
+        assert_eq!(*done.lock().unwrap(), (0..20).collect::<Vec<_>>());
+    }
 
     #[test]
     fn reply_yields_before_headers_and_between_events() {

@@ -1597,7 +1597,6 @@ impl BootsApp {
 
     fn render_settings_usage(&self) -> impl IntoElement {
         let bots_count = self.bots.len();
-        let all_sessions = self.all_sessions_count;
         let current_msgs = self.messages.len();
 
         div()
@@ -1612,7 +1611,7 @@ impl BootsApp {
                     .flex_row()
                     .gap(px(12.))
                     .child(stat_tile("Bots", bots_count.to_string(), None))
-                    .child(stat_tile("Chats", all_sessions.to_string(), None))
+                    .child(stat_tile("Chats", self.chat_count(), None))
                     .child(stat_tile(
                         "Current chat",
                         format!("{current_msgs}"),

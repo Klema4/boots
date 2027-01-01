@@ -244,7 +244,7 @@ impl BootsApp {
                     panes.sidebar,
                     self.server_host(),
                     self.bots.len(),
-                    self.all_sessions_count,
+                    self.chat_count(),
                     cx.listener(|this, _, window, cx| {
                         this.open_settings(SettingsTab::General, window, cx);
                     }),

@@ -180,6 +180,7 @@ pub struct BootsApp {
     pub(crate) connector_form_error: Option<String>,
     pub(crate) connector_oauth_waiting: bool,
     pub(crate) connector_oauth_manual: bool,
+    pub(crate) connector_patch_seq: u64,
     pub(crate) connector_oauth_poll_seq: u64,
     pub(crate) connector_testing_id: Option<String>,
     pub(crate) discord: Option<boots_client::Discord>,
@@ -381,6 +382,7 @@ impl BootsApp {
             connector_form_error: None,
             connector_oauth_waiting: false,
             connector_oauth_manual: false,
+            connector_patch_seq: 0,
             connector_oauth_poll_seq: 0,
             connector_testing_id: None,
             discord: None,
@@ -516,7 +518,7 @@ impl BootsApp {
 
     pub(crate) fn client(&self) -> anyhow::Result<BootsClient> {
         let creds = self.creds.as_ref().context("not paired")?;
-        Ok(BootsClient::new(&creds.base_url).with_token(&creds.device_token))
+        Ok(BootsClient::with_http(&creds.base_url, runtime::http()).with_token(&creds.device_token))
     }
 
     pub(crate) fn server_host(&self) -> String {

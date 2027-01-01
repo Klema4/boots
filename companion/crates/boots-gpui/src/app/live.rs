@@ -35,14 +35,14 @@ impl BootsApp {
                     }
                     continue;
                 }
-                let Ok((bot, sid, seq, sending, token, limit)) = this.update(cx, |app, _| {
+                let Ok((bot, sid, seq, sending, token, page)) = this.update(cx, |app, _| {
                     (
                         app.selected_bot_id.clone(),
                         app.session_id.clone(),
                         app.session_request_seq,
                         app.streaming,
                         app.continuation_token.clone(),
-                        app.message_limit(),
+                        app.session_id.clone().map(|id| app.message_page(client.clone(), id, app.message_limit())),
                     )
                 }) else {
                     break;
@@ -70,27 +70,29 @@ impl BootsApp {
                 let current = sid.clone();
                 // Serialize snapshots so a slower request cannot overwrite a newer event.
                 let snapshot = runtime::run(async move {
-                    let bots = if refresh_bots {
-                        Some(c.list_bots().await?)
-                    } else {
-                        None
+                    let bots = async {
+                        anyhow::Ok(if refresh_bots { Some(c.list_bots().await?) } else { None })
                     };
-                    let sessions = if refresh_sessions && let Some(id) = selected {
-                        Some(c.list_sessions(Some(&id)).await?)
-                    } else {
-                        None
+                    let chats = async {
+                        let sessions = if refresh_sessions && let Some(id) = selected {
+                            Some(c.list_sessions(Some(&id)).await?)
+                        } else {
+                            None
+                        };
+                        let messages = if refresh_messages
+                            && !sending
+                            && let (Some(id), Some(page)) = (current, page)
+                            && sessions
+                                .as_ref()
+                                .is_none_or(|rows| rows.iter().any(|s| s.id == id))
+                        {
+                            Some(page.await?)
+                        } else {
+                            None
+                        };
+                        anyhow::Ok((sessions, messages))
                     };
-                    let messages = if refresh_messages
-                        && !sending
-                        && let Some(id) = current
-                        && sessions
-                            .as_ref()
-                            .is_none_or(|rows| rows.iter().any(|s| s.id == id))
-                    {
-                        Some(c.list_messages(&id, limit).await?)
-                    } else {
-                        None
-                    };
+                    let (bots, (sessions, messages)) = futures::try_join!(bots, chats)?;
                     Ok((bots, sessions, messages))
                 })
                 .await;

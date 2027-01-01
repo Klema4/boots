@@ -135,7 +135,10 @@ impl BootsApp {
             ..Default::default()
         };
         cx.spawn(
-            async move |this, cx| match runtime::block_on(client.update_bot(&bot_id, &req)) {
+            async move |this, cx| match runtime::save({
+                let bot_id = bot_id.clone();
+                async move { client.update_bot(&bot_id, &req).await }
+            }).await {
                 Ok(updated) => {
                     let _ = this.update(cx, |app, cx| {
                         if app.shape_patch_seq != seq {
@@ -213,7 +216,10 @@ impl BootsApp {
             ..Default::default()
         };
         cx.spawn(
-            async move |this, cx| match runtime::block_on(client.update_bot(&bot_id, &req)) {
+            async move |this, cx| match runtime::save({
+                let bot_id = bot_id.clone();
+                async move { client.update_bot(&bot_id, &req).await }
+            }).await {
                 Ok(updated) => {
                     let _ = this.update(cx, |app, cx| {
                         if app.color_patch_seq != seq {
@@ -294,7 +300,10 @@ impl BootsApp {
         self.saving_bot = true;
         cx.notify();
         cx.spawn(
-            async move |this, cx| match runtime::block_on(client.update_bot(&bot_id, &req)) {
+            async move |this, cx| match runtime::save({
+                let bot_id = bot_id.clone();
+                async move { client.update_bot(&bot_id, &req).await }
+            }).await {
                 Ok(updated) => {
                     let _ = this.update(cx, |app, cx| {
                         let shape_missing = updated.avatar_shape.is_none();
@@ -377,13 +386,15 @@ impl BootsApp {
         };
         let verb = if permanent { "Delete" } else { "Archive" };
         cx.spawn(async move |this, cx| {
-            let result = runtime::block_on(async {
+            let id = bot_id.clone();
+            let result = runtime::save(async move {
                 if permanent {
-                    client.delete_bot(&bot_id).await
+                    client.delete_bot(&id).await
                 } else {
-                    client.archive_bot(&bot_id).await
+                    client.archive_bot(&id).await
                 }
-            });
+            })
+            .await;
             match result {
                 Ok(()) => {
                     let _ = this.update(cx, |app, cx| {

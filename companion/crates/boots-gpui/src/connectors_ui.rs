@@ -885,7 +885,7 @@ impl BootsApp {
                     username: (!username.is_empty()).then_some(username),
                     ..Default::default()
                 };
-                runtime::block_on(client.update_connector(&cid, &req))
+                runtime::save(async move { client.update_connector(&cid, &req).await }).await
             } else {
                 let req = CreateConnectorRequest {
                     provider: provider.clone(),
@@ -902,7 +902,7 @@ impl BootsApp {
                     allow_write,
                     ..Default::default()
                 };
-                runtime::block_on(client.create_connector(&req))
+                runtime::save(async move { client.create_connector(&req).await }).await
             };
 
             let _ = this.update(cx, |app, cx| {
@@ -930,7 +930,7 @@ impl BootsApp {
             return;
         };
         cx.spawn(
-            async move |this, cx| match runtime::block_on(client.delete_google_oauth()) {
+            async move |this, cx| match runtime::save(async move { client.delete_google_oauth().await }).await {
                 Ok(status) => {
                     let _ = this.update(cx, |app, cx| {
                         app.google_oauth_status = Some(status);
@@ -969,7 +969,8 @@ impl BootsApp {
         self.connector_form_error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            match runtime::block_on(client.save_google_oauth(&client_id, &client_secret)) {
+            let saved = runtime::save(async move { client.save_google_oauth(&client_id, &client_secret).await });
+            match saved.await {
                 Ok(status) => {
                     let _ = this.update(cx, |app, cx| {
                         app.connector_form_saving = false;
@@ -1057,7 +1058,12 @@ impl BootsApp {
                 tenant_id: (!tenant.is_empty()).then_some(tenant),
                 allow_write,
             };
-            let res = runtime::block_on(client.start_connector_oauth(&provider, &req));
+            let started = {
+                let provider = provider.clone();
+                let client = client.clone();
+                runtime::run(async move { client.start_connector_oauth(&provider, &req).await })
+            };
+            let res = started.await;
             let _ = this.update(cx, |app, cx| {
                 app.connector_form_saving = false;
                 match res {
@@ -1111,7 +1117,7 @@ impl BootsApp {
         self.connector_form_error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let res = runtime::block_on(client.complete_connector_oauth(&url));
+            let res = runtime::run(async move { client.complete_connector_oauth(&url).await }).await;
             let _ = this.update(cx, |app, cx| {
                 app.connector_form_saving = false;
                 match res {
@@ -1158,7 +1164,11 @@ impl BootsApp {
                 if !still_active {
                     break;
                 }
-                if let Ok(list) = runtime::block_on(client.list_connectors(bot_id.as_deref())) {
+                let list = {
+                    let (client, bot_id) = (client.clone(), bot_id.clone());
+                    runtime::run(async move { client.list_connectors(bot_id.as_deref()).await }).await
+                };
+                if let Ok(list) = list {
                     let completed = list.iter().find(|c| {
                         c.provider == provider
                             && (mcp_url.is_none() || c.mcp_url == mcp_url)
@@ -1190,7 +1200,7 @@ impl BootsApp {
         self.connector_testing_id = Some(id.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let res = runtime::block_on(client.test_connector(&id));
+            let res = runtime::run(async move { client.test_connector(&id).await }).await;
             let _ = this.update(cx, |app, cx| {
                 app.connector_testing_id = None;
                 match res {
@@ -1232,16 +1242,20 @@ impl BootsApp {
         if let Some(c) = self.connectors.iter_mut().find(|c| c.id == id) {
             c.enabled = enabled;
         }
+        self.connector_patch_seq += 1;
+        let seq = self.connector_patch_seq;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let req = UpdateConnectorRequest {
                 enabled: Some(enabled),
                 ..Default::default()
             };
-            match runtime::block_on(client.update_connector(&id, &req)) {
+            match runtime::save(async move { client.update_connector(&id, &req).await }).await {
                 Ok(updated) => {
                     let _ = this.update(cx, |app, cx| {
-                        if let Some(slot) = app.connectors.iter_mut().find(|c| c.id == updated.id) {
+                        // A newer click decides what the switch shows.
+                        if app.connector_patch_seq == seq
+                            && let Some(slot) = app.connectors.iter_mut().find(|c| c.id == updated.id) {
                             *slot = updated;
                         }
                         if app.discord.is_some() {
@@ -1273,16 +1287,20 @@ impl BootsApp {
         if let Some(c) = self.connectors.iter_mut().find(|c| c.id == id) {
             c.allow_write = allow_write;
         }
+        self.connector_patch_seq += 1;
+        let seq = self.connector_patch_seq;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let req = UpdateConnectorRequest {
                 allow_write: Some(allow_write),
                 ..Default::default()
             };
-            match runtime::block_on(client.update_connector(&id, &req)) {
+            match runtime::save(async move { client.update_connector(&id, &req).await }).await {
                 Ok(updated) => {
                     let _ = this.update(cx, |app, cx| {
-                        if let Some(slot) = app.connectors.iter_mut().find(|c| c.id == updated.id) {
+                        // A newer click decides what the switch shows.
+                        if app.connector_patch_seq == seq
+                            && let Some(slot) = app.connectors.iter_mut().find(|c| c.id == updated.id) {
                             *slot = updated;
                         }
                         app.show_toast(
@@ -1319,7 +1337,10 @@ impl BootsApp {
         };
         self.connector_confirm_delete_id = None;
         cx.spawn(
-            async move |this, cx| match runtime::block_on(client.delete_connector(&id)) {
+            async move |this, cx| match runtime::save({
+                let id = id.clone();
+                async move { client.delete_connector(&id).await }
+            }).await {
                 Ok(()) => {
                     let _ = this.update(cx, |app, cx| {
                         app.connectors.retain(|c| c.id != id);
@@ -1354,9 +1375,10 @@ impl BootsApp {
         }
         cx.notify();
         cx.spawn(async move |this, cx| {
-            if let Err(e) =
-                runtime::block_on(client.set_bot_connector_enabled(&bot_id, &connector_id, enabled))
-            {
+            let saved = runtime::save(async move {
+                client.set_bot_connector_enabled(&bot_id, &connector_id, enabled).await
+            });
+            if let Err(e) = saved.await {
                 let _ = this.update(cx, |app, cx| {
                     app.fetch_connectors(cx);
                     app.show_error(format!("Update failed: {e}"), cx);
