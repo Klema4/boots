@@ -49,7 +49,22 @@ Elsewhere, download [Boots-Linux-amd64.tar.gz](https://github.com/Klema4/boots/r
 
 Press **⌘B** on macOS or **Ctrl+B** on Windows and Linux to show or hide the left sidebar. You can also use **Settings → General → Show sidebar** or **View → Toggle Sidebar** on macOS. Boots remembers the layout.
 
-To quit, press **⌘Q** on macOS or **Alt+F4** on Windows and Linux.
+| | macOS | Windows and Linux |
+| --- | --- | --- |
+| New chat | ⌘N | Ctrl+N |
+| Find a bot | ⌘F | Ctrl+F |
+| Settings | ⌘, | Ctrl+, |
+| Scroll the chat | Page Up, Page Down | Page Up, Page Down |
+| Next or previous control | Tab, ⇧Tab | Tab, Shift+Tab |
+| Close a dialog or menu | Esc | Esc |
+| Move by words | ⌥← ⌥→ | Ctrl+← Ctrl+→ |
+| Delete a word | ⌥⌫ | Ctrl+Backspace |
+| Delete to the start of the line | ⌘⌫ | |
+| Select all, undo, redo | ⌘A, ⌘Z, ⇧⌘Z | Ctrl+A, Ctrl+Z, Ctrl+Y |
+| Full screen | ⌃⌘F | F11 |
+| Quit | ⌘Q | Alt+F4 |
+
+Add Shift to a key that moves the caret to select text. Every button can be reached with Tab and pressed with Enter or Space, and screen readers such as VoiceOver and Narrator read its name.
 
 ## Connecting
 

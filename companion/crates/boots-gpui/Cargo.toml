@@ -37,6 +37,14 @@ tabler-gpui = { git = "https://github.com/Klema4/tabler-gpui", branch = "main", 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSWorkspace"] }
 
+[dev-dependencies]
+# Draws the real app in tests, without a window or a server.
+gpui = { version = "0.3", features = ["test-support"] }
+gpui_platform = { version = "0.3", features = ["test-support"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform_apple = "0.3"
+
 [build-dependencies]
 embed-resource = "3"
 

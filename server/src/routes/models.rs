@@ -1,3 +1,5 @@
+//! Models, model providers and personal keys.
+
 use axum::{
     Json, Router,
     extract::{Path, Query, State},

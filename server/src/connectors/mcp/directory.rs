@@ -1,3 +1,5 @@
+//! Known MCP servers.
+
 use serde::{Deserialize, Serialize};
 
 /// Curated directory of real, official, and public remote Streamable HTTP MCP servers.

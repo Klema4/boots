@@ -1,3 +1,6 @@
+//! What a bot did before its answer: tools, memory and steps.
+
+use crate::a11y::Control;
 use super::{ToolActivity, icons, motion, theme};
 use gpui::{AnimationExt, App, ClickEvent, FontWeight, Hsla, Window, div, prelude::*, px, rgb};
 
@@ -110,8 +113,7 @@ impl<'a> Activity<'a> {
                             .child(div().min_w(px(0.)).child(label))
                             .when(memory && call.ok, |el| {
                                 el.cursor_pointer()
-                                    .focusable()
-                                    .tab_stop(true)
+                                    .button("View memory")
                                     .hover(|s| s.bg(rgb(0x204535)))
                                     .focus_visible(|s| s.bg(rgb(0x204535)))
                                     .on_click(on_memory.clone())

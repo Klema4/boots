@@ -1,6 +1,9 @@
+//! Model providers in Settings and the choice of a model for a chat.
+
 mod picker;
 mod router;
 
+use crate::a11y::{Control, Role};
 use crate::{
     app::{BootsApp, SettingsTab},
     icons::{self, IconName},
@@ -320,6 +323,9 @@ impl BootsApp {
 
         div()
             .id(format!("choose-{name}"))
+            .readable(Role::RadioButton, name)
+            .aria_selected(selected)
+            .aria_description(description.clone())
             .px(px(14.))
             .py(px(11.))
             .flex()
@@ -330,9 +336,7 @@ impl BootsApp {
             })
             .when(selectable, |el| {
                 el.cursor_pointer()
-                    .focusable()
-                    .tab_stop(true)
-                    .focus_visible(|s| s.bg(theme::hover_strong()))
+                    .control(Role::RadioButton, name)
                     .hover(|s| s.bg(theme::surface_card_hover()))
                     .on_click(cx.listener(move |app, _, _, cx| app.select_provider(provider, cx)))
             })
@@ -543,9 +547,7 @@ fn provider_action(
         .text_size(px(theme::CAPTION))
         .text_color(theme::text_secondary())
         .cursor_pointer()
-        .focusable()
-        .tab_stop(true)
-        .focus_visible(|s| s.bg(theme::hover_strong()))
+        .button(label)
         .hover(|s| s.bg(theme::hover_strong()))
         .on_click(on_click)
         .child(icons::icon(icon, 15., theme::text_secondary()))

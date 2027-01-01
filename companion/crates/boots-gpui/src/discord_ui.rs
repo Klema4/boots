@@ -78,10 +78,10 @@ impl BootsApp {
             })
         };
         let small = || div().text_size(px(13.)).text_color(theme::text_secondary());
-        let chat = toggle_switch("discord-chat", enabled, accent, cx.listener(move |app, _, _, cx| {
+        let chat = toggle_switch("discord-chat", "Chat in Discord", enabled, accent, cx.listener(move |app, _, _, cx| {
             app.save_discord(SaveDiscord { enabled: Some(!enabled), ..Default::default() }, cx)
         }));
-        let results = toggle_switch("discord-routines", routines, accent, cx.listener(move |app, _, _, cx| {
+        let results = toggle_switch("discord-routines", "Routine results in Discord", routines, accent, cx.listener(move |app, _, _, cx| {
             app.save_discord(SaveDiscord { routines: Some(!routines), ..Default::default() }, cx)
         }));
         let section = div()

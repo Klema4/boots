@@ -1,3 +1,5 @@
+//! The list of services shown in the apps.
+
 use std::sync::LazyLock;
 
 use crate::connectors::ConnectorCatalogEntry;

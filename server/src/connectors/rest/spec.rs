@@ -1,3 +1,5 @@
+//! The format of the tables in `catalog/*.toml`.
+
 use anyhow::{Context, bail, ensure};
 use reqwest::Method;
 use serde::Deserialize;

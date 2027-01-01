@@ -1,3 +1,5 @@
+//! Connecting devices: codes, invitations and registration.
+
 use super::members::{admin, db};
 use crate::{
     auth::{AuthPrincipal, issue_device_token},

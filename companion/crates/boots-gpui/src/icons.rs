@@ -1,3 +1,5 @@
+//! Icons and how they are drawn.
+
 use std::time::Duration;
 
 use gpui::{

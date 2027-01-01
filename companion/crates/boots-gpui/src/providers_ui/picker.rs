@@ -1,3 +1,6 @@
+//! The menu with models above the message field.
+
+use crate::a11y::{Control, Role};
 use super::{BootsApp, Provider, SettingsTab, Status, mark, provider_action, runtime};
 use crate::{
     icons::{self, IconName},
@@ -50,9 +53,8 @@ impl BootsApp {
             .when(open, |el| el.bg(theme::hover_strong()))
             .when(!self.streaming, |el| {
                 el.cursor_pointer()
-                    .focusable()
-                    .tab_stop(true)
-                    .focus_visible(|s| s.bg(theme::hover_strong()))
+                    .icon_button("Choose a model")
+                    .aria_expanded(open)
                     .hover(|s| s.bg(theme::hover_strong()))
                     .on_click(cx.listener(|app, _, _, cx| app.toggle_picker(cx)))
             })
@@ -254,6 +256,8 @@ impl BootsApp {
                 list = list.child(
                     div()
                         .id(format!("router-{key}"))
+                        .button(label.clone())
+                        .aria_expanded(expanded)
                         .flex_shrink_0()
                         .flex()
                         .items_center()
@@ -355,8 +359,7 @@ impl BootsApp {
                             .gap(px(7.))
                             .rounded(theme::radius_md())
                             .cursor_pointer()
-                            .focusable()
-                            .tab_stop(true)
+                            .choice(Role::MenuItemRadio, model.clone(), chosen)
                             .when(chosen, |el| el.bg(theme::elevated()))
                             .hover(|s| s.bg(theme::hover_strong()))
                             .child(
@@ -490,7 +493,7 @@ impl BootsApp {
                                 .text_color(theme::text_primary())
                                 .bg(theme::elevated())
                                 .when(!signing_in, |el| {
-                                    el.cursor_pointer()
+                                    el.button(action).cursor_pointer()
                                         .hover(|s| s.bg(theme::hover_strong()))
                                         .on_click(cx.listener(move |app, _, _, cx| {
                                             app.provider_action(provider, cx)
@@ -508,6 +511,8 @@ impl BootsApp {
                 list = list.child(
                     header
                         .id(format!("picker-header-{provider:?}"))
+                        .button(provider.label())
+                        .aria_expanded(!collapsed)
                         .rounded(theme::radius_md())
                         .cursor_pointer()
                         .hover(|s| s.bg(theme::hover_strong()))
@@ -583,9 +588,8 @@ impl BootsApp {
                             .text_size(px(12.))
                             .text_color(theme::text_primary())
                             .cursor_pointer()
-                            .focusable()
-                            .tab_stop(true)
-                            .focus_visible(|s| s.bg(theme::nested_control_hover()))
+                            .button(format!("Effort: {}", effort.label()))
+                .aria_expanded(expanded)
                             .hover(|s| s.bg(theme::nested_control_hover()))
                             .on_click(cx.listener(move |app, _, _, cx| {
                                 cx.stop_propagation();
@@ -617,9 +621,7 @@ impl BootsApp {
                                     .justify_between()
                                     .rounded(px(6.))
                                     .cursor_pointer()
-                                    .focusable()
-                                    .tab_stop(true)
-                                    .focus_visible(|s| s.bg(theme::hover_strong()))
+                                    .choice(Role::MenuItemRadio, effort.label(), checked)
                                     .hover(|s| s.bg(theme::hover_strong()))
                                     .text_size(px(12.5))
                                     .text_color(theme::text_primary())
@@ -749,8 +751,7 @@ impl BootsApp {
             .gap(px(7.))
             .rounded(theme::radius_md())
             .cursor_pointer()
-            .focusable()
-            .tab_stop(true)
+            .choice(Role::MenuItemRadio, name.clone(), selected)
             .when(selected, |el| el.bg(theme::elevated()))
             .focus_visible(|s| s.bg(theme::hover_strong()))
             .hover(|s| s.bg(theme::hover_strong()))

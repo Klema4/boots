@@ -1,3 +1,6 @@
+//! Routines: their list, details, runs and notices in a chat.
+
+use crate::a11y::{Control, Role};
 use crate::{
     app::{BootsApp, Overlay},
     avatars::{Avatar, AvatarMotion},
@@ -334,7 +337,8 @@ fn routine_action(
         .text_color(fg)
         .child(icon(glyph, 16., fg))
         .child(label)
-        .when(enabled, |el| el.cursor_pointer().on_click(on_click))
+        .readable(Role::Button, label)
+        .when(enabled, |el| el.button(label).cursor_pointer().on_click(on_click))
         .feedback(
             accent
                 .filter(|_| enabled)
@@ -438,13 +442,6 @@ impl BootsApp {
                     return;
                 }
                 app.routines.error = false;
-                if app.chat_at_bottom()
-                    && items.iter().any(|r| {
-                        r.status.as_deref() == Some("running") && r.session_id == app.session_id
-                    })
-                {
-                    app.chat_scroll.scroll_to_bottom();
-                }
                 app.routines.items = items;
                 if app.overlay == Overlay::Routine {
                     if app.selected_routine().is_some() {
@@ -594,6 +591,7 @@ impl BootsApp {
         let add = (!bot.shared).then(|| {
             div()
                 .id("new-routine")
+                .button("Add a routine")
                 .text_size(px(theme::CAPTION))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(self.effective_accent())
@@ -627,6 +625,7 @@ impl BootsApp {
                 let id = item.id.clone();
                 div()
                     .id(format!("routine-{id}"))
+                    .button(item.spec.title.clone())
                     .w_full()
                     .flex_shrink_0()
                     .flex()
@@ -804,7 +803,7 @@ impl BootsApp {
                                 .child(icon(IconName::ArrowUpRight, 15., theme::text_secondary()))
                                 .when(self.streaming, |el| el.opacity(0.5))
                                 .when(!self.streaming, |el| {
-                                    el.cursor_pointer()
+                                    el.button("Open chat").cursor_pointer()
                                         .hover(|s| s.bg(theme::surface_card_hover()))
                                         .on_click(cx.listener(move |app, _, _, cx| {
                                             app.overlay = Overlay::None;
@@ -877,6 +876,7 @@ impl BootsApp {
                 el.child(
                     div()
                         .id("delete-routine")
+                        .button("Delete routine")
                         .flex()
                         .items_center()
                         .gap(px(6.))

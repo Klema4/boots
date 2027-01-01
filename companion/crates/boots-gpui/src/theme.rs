@@ -1,4 +1,15 @@
+//! Colors, sizes and small text helpers.
+
 use gpui::{Hsla, Pixels, hsla, px, rgb, rgba};
+
+/// Comes with each system, so code lines up everywhere.
+pub const MONO_FONT: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else if cfg!(target_os = "windows") {
+    "Consolas"
+} else {
+    "DejaVu Sans Mono"
+};
 
 // Dimensions in logical pixels, shared by the chat, composer and both panels.
 pub const GUTTER: f32 = 16.;
@@ -85,6 +96,11 @@ pub fn border_subtle() -> Hsla {
 
 pub fn border_card() -> Hsla {
     rgb(0x2d2d2d).into()
+}
+
+/// Around a control with keyboard focus. Bright enough on every background.
+pub fn focus_ring() -> Hsla {
+    rgb(0xb8b8b8).into()
 }
 
 pub fn border_focus() -> Hsla {

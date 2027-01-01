@@ -1,3 +1,6 @@
+//! Questions from a bot with answers to click.
+
+use crate::a11y::{Control, Role};
 use crate::{
     app::BootsApp,
     icons::{self, IconName},
@@ -96,6 +99,7 @@ impl Choices {
                     });
                 div()
                     .id(("question-option", i))
+                    .choice(Role::RadioButton, label.clone(), active)
                     .cursor_pointer()
                     .flex()
                     .items_center()

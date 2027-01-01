@@ -1,3 +1,5 @@
+//! Chats and messages, and the turn that answers one.
+
 mod reactions;
 
 use axum::{
@@ -95,8 +97,8 @@ struct MessageRow {
     content: String,
     #[serde(default)]
     reactions: Vec<String>,
-    #[serde(default)]
-    images: Vec<MessageImage>,
+    /// As stored. Pictures are large, so they are not decoded and encoded again.
+    images: Box<serde_json::value::RawValue>,
     created_at: i64,
 }
 
@@ -349,9 +351,9 @@ async fn list_messages(
                     .and_then(|j| serde_json::from_str::<Vec<String>>(j).ok())
                     .unwrap_or_default();
                 let images = images_json
-                    .as_deref()
-                    .and_then(|j| serde_json::from_str::<Vec<MessageImage>>(j).ok())
-                    .unwrap_or_default();
+                    .and_then(|json| serde_json::value::RawValue::from_string(json).ok())
+                    .filter(|json| json.get().starts_with('['))
+                    .unwrap_or_else(|| serde_json::value::to_raw_value(&[(); 0]).expect("empty list"));
                 MessageRow {
                     tool_results: tool_results_json.map(|value| value.0).unwrap_or_default(),
                     bot_exchange: bot_exchange_json.map(|value| value.0),

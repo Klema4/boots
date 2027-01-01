@@ -1,6 +1,9 @@
+//! Starts the desktop app.
+
 // Without this, a release on Windows opens a console window too.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod a11y;
 mod app;
 mod auth_ui;
 mod avatars;
@@ -52,7 +55,7 @@ impl gpui::AssetSource for TablerAssetSource {
 
 fn main() {
     runtime::init();
-    application()
-        .with_assets(TablerAssetSource)
-        .run(app::init);
+    let app = application().with_assets(TablerAssetSource);
+    app.on_reopen(app::reopen);
+    app.run(app::init);
 }

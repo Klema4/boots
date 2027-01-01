@@ -1,3 +1,6 @@
+//! The live screen of a bot's computer, with mouse and keyboard.
+
+use crate::a11y::Control;
 use super::*;
 use crate::icons::{IconName as Icon, icon};
 use gpui::{Pixels, Point, RenderImage, rgb};
@@ -351,6 +354,7 @@ impl BootsApp {
                 div()
                     .ml(px(6.))
                     .id("take-control")
+                    .readable(gpui::Role::Button, if view.control { "Release control" } else { "Take control" })
                     .rounded_full()
                     .px(px(15.))
                     .h(px(34.))
@@ -368,7 +372,7 @@ impl BootsApp {
                     })
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(ready, |el| {
-                        el.cursor_pointer()
+                        el.button(if view.control { "Release control" } else { "Take control" }).cursor_pointer()
                             .hover(|s| s.bg(rgb(0xdddddf)))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 if let Some(v) = &mut app.desktop {
@@ -405,6 +409,11 @@ impl BootsApp {
             .on_action(cx.listener(|app, _: &FormTabPrev, _, cx| {
                 app.desktop_key("tab", false, true, false, cx)
             }))
+            // Shortcuts of the app belong to the other computer here.
+            .on_action(cx.listener(|app, _: &ToggleSidebar, _, cx| app.desktop_key("b", true, false, false, cx)))
+            .on_action(cx.listener(|app, _: &NewChat, _, cx| app.desktop_key("n", true, false, false, cx)))
+            .on_action(cx.listener(|app, _: &OpenSettings, _, cx| app.desktop_key(",", true, false, false, cx)))
+            .on_action(cx.listener(|app, _: &FindBot, _, cx| app.desktop_key("f", true, false, false, cx)))
             .on_key_down(cx.listener(|app, e: &gpui::KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
                 let m = k.modifiers;

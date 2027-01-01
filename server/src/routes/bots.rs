@@ -1,3 +1,5 @@
+//! Bots: list, create and change.
+
 use axum::{
     Json, Router,
     extract::{Path, State},

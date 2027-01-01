@@ -1,3 +1,5 @@
+//! Identifiers, tokens and time.
+
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 

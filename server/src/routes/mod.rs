@@ -1,3 +1,5 @@
+//! The HTTP API. Every file adds its own routes.
+
 mod bots;
 mod desktop;
 pub(crate) mod relay;

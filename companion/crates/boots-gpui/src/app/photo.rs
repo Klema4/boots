@@ -1,3 +1,5 @@
+//! A picture over the whole window, with zoom and panning.
+
 use super::*;
 use crate::icons::IconName as Icon;
 use crate::widgets::circle_button;
@@ -13,7 +15,7 @@ pub(super) struct Photo {
     view: View,
     drag: Option<Drag>,
     /// So that Esc reaches the app and typing does not reach the message under the photo.
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
     previous_focus: Option<FocusHandle>,
 }
 
@@ -210,6 +212,7 @@ impl BootsApp {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(circle_button(
                             "photo-close",
+                            "Close",
                             Icon::X,
                             false,
                             cx.listener(|this, _, window, cx| {

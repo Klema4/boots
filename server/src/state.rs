@@ -1,3 +1,5 @@
+//! What all handlers share: database, keys, running replies and live events.
+
 use axum::extract::FromRef;
 use sqlx::SqlitePool;
 use std::sync::Arc;

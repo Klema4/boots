@@ -1,3 +1,5 @@
+//! Reactions to messages and how a bot answers them.
+
 use super::*;
 use futures::stream::BoxStream;
 use openrouter::TurnEvent;

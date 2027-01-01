@@ -1,3 +1,6 @@
+//! Models that answer through the server: its own list and personal keys.
+
+use crate::a11y::{Control, Role};
 use super::{BootsApp, Provider, Status, provider_action, runtime};
 use crate::{
     icons::{self, IconName},
@@ -198,6 +201,7 @@ impl BootsApp {
                     )
                     .child(toggle_switch(
                         format!("phone-{provider:?}"),
+                        provider.label(),
                         enabled,
                         accent,
                         cx.listener(move |app, _, _, cx| app.toggle_phone(provider, cx)),
@@ -547,6 +551,7 @@ impl BootsApp {
                 rows = rows.child(
                     div()
                         .id(format!("api-{id}"))
+                        .choice(Role::MenuItemRadio, p.name.clone(), selected)
                         .flex_shrink_0()
                         .flex()
                         .items_center()
@@ -599,6 +604,7 @@ impl BootsApp {
                             .when(ui.provider != "sonar", |el| {
                                 el.child(toggle_switch(
                                     "api-tools",
+                                    "Use tools",
                                     ui.tools,
                                     accent,
                                     cx.listener(|app, _, _, cx| {
@@ -639,6 +645,7 @@ impl BootsApp {
                     )
                     .child(toggle_switch(
                         "limit-models",
+                        "Limit server models",
                         ui.limited,
                         accent,
                         cx.listener(|app, _, _, cx| {
@@ -682,6 +689,7 @@ impl BootsApp {
                 rows = rows.child(
                     div()
                         .id(format!("allow-{id}"))
+                        .choice(Role::CheckBox, id.clone(), selected)
                         .flex_shrink_0()
                         .flex()
                         .items_center()

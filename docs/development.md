@@ -14,6 +14,8 @@ vm-runner/        computers for bots
 docs/             guides
 ```
 
+[AGENTS.md](../AGENTS.md) has a more detailed map of the code, for AI tools and for people.
+
 ## Server
 
 Needs [Rust](https://rustup.rs) 1.100 or newer.

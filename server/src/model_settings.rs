@@ -1,3 +1,5 @@
+//! Which model is used for what: bot, then server, then `config/models.toml`.
+
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::collections::HashMap;

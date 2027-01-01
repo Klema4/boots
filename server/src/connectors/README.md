@@ -13,6 +13,10 @@ server/src/connectors/
 ├── mcp/
 │   ├── mod.rs        # Streamable HTTP JSON-RPC 2.0 client (initialize, list w/ pagination, call)
 │   └── directory.rs  # Curated directory of public & official hosted remote MCP endpoints
+├── rest/
+│   ├── mod.rs        # Runs the tools of REST services
+│   ├── spec.rs       # Format of the tables
+│   └── catalog/      # One TOML table for each service. Start here for a simple REST API
 └── providers/
     ├── mod.rs        # Registry combining every domain module (single source of truth)
     ├── google.rs     # Gmail, Calendar, Drive, Tasks, Contacts, Docs, Sheets, YouTube

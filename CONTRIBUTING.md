@@ -34,6 +34,6 @@ Report security problems [privately](SECURITY.md), not in an issue.
 - **Text in the apps** is short, plain English.
 - **Connectors** start read-only. Everything that writes needs to be marked as a write. Most REST connectors are one table in `server/src/connectors/rest/catalog`.
 - **Faces and shapes** of bots are in `assets/avatars.json`, see [Bot avatars](docs/development.md#bot-avatars).
-- **AI tools** are fine. You are responsible for the result, so read it, run it and be able to explain it.
+- **AI tools** are fine. They find their way around with [AGENTS.md](AGENTS.md), so keep it true when you move things. You are responsible for the result, so read it, run it and be able to explain it.
 
 By contributing you agree that your work is released under the [Apache License 2.0](LICENSE). Please follow the [code of conduct](CODE_OF_CONDUCT.md).

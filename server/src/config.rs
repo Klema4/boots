@@ -1,3 +1,5 @@
+//! Settings from the command line and the environment.
+
 use std::path::PathBuf;
 
 #[derive(Clone, Debug)]

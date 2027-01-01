@@ -1,3 +1,5 @@
+//! A client for MCP servers.
+
 pub mod directory;
 pub mod oauth;
 

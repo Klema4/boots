@@ -1,3 +1,5 @@
+//! Opens SQLite, runs the migrations and locks the data folder.
+
 use crate::config::Config;
 use sqlx::{
     SqlitePool,

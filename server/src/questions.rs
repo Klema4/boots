@@ -1,3 +1,5 @@
+//! The tool that lets a bot ask with ready answers.
+
 use crate::{
     connectors::tools::{ToolDefinition, fn_def},
     models::ModelRole,

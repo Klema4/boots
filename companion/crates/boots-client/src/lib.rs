@@ -522,6 +522,12 @@ impl BootsClient {
         }
     }
 
+    /// Reuses the open connections of `http`. A new client has none, so its
+    /// first request waits for a new TCP and TLS handshake.
+    pub fn with_http(base_url: impl Into<String>, http: Client) -> Self {
+        Self { base_url: base_url.into().trim_end_matches('/').to_string(), token: None, http }
+    }
+
     pub fn with_token(mut self, token: impl Into<String>) -> Self {
         self.token = Some(token.into());
         self

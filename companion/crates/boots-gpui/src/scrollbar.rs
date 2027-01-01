@@ -1,28 +1,79 @@
-use gpui::{ScrollHandle, div, point, prelude::*, px};
+//! The scrollbar of chats and dialogs.
+
+use gpui::{ListState, Pixels, ScrollHandle, div, point, prelude::*, px};
+
+/// What a scrollbar moves. Offsets are negative, as in GPUI.
+pub(crate) enum Content {
+    Div(ScrollHandle),
+    List(ListState),
+}
+
+impl From<&ScrollHandle> for Content {
+    fn from(handle: &ScrollHandle) -> Self {
+        Self::Div(handle.clone())
+    }
+}
+
+impl From<&ListState> for Content {
+    fn from(list: &ListState) -> Self {
+        Self::List(list.clone())
+    }
+}
+
+impl Content {
+    fn bounds(&self) -> gpui::Bounds<Pixels> {
+        match self {
+            Self::Div(handle) => handle.bounds(),
+            Self::List(list) => list.viewport_bounds(),
+        }
+    }
+
+    pub fn max(&self) -> Pixels {
+        match self {
+            Self::Div(handle) => handle.max_offset().y,
+            Self::List(list) => list.max_offset_for_scrollbar().y,
+        }
+    }
+
+    pub fn offset(&self) -> Pixels {
+        match self {
+            Self::Div(handle) => handle.offset().y,
+            Self::List(list) => list.scroll_px_offset_for_scrollbar().y,
+        }
+    }
+
+    pub fn set_offset(&self, y: Pixels) {
+        let offset = point(px(0.), y.clamp(-self.max(), px(0.)));
+        match self {
+            Self::Div(handle) => handle.set_offset(offset),
+            Self::List(list) => list.set_offset_from_scrollbar(offset),
+        }
+    }
+}
 
 pub(crate) struct Bar {
-    handle: ScrollHandle,
+    pub content: Content,
     inset: f32,
 }
 
 impl Bar {
-    pub fn new(handle: &ScrollHandle, inset: f32) -> Self {
+    pub fn new(content: impl Into<Content>, inset: f32) -> Self {
         Self {
-            handle: handle.clone(),
+            content: content.into(),
             inset,
         }
     }
 
     fn thumb(&self) -> Option<(f32, f32, f32)> {
         thumb_geometry(
-            self.handle.bounds().size.height.as_f32() - self.inset,
-            self.handle.max_offset().y.as_f32(),
-            -self.handle.offset().y.as_f32(),
+            self.content.bounds().size.height.as_f32() - self.inset,
+            self.content.max().as_f32(),
+            -self.content.offset().as_f32(),
         )
     }
 
     fn top(&self) -> f32 {
-        self.handle.bounds().top().as_f32() + self.inset
+        self.content.bounds().top().as_f32() + self.inset
     }
 
     pub fn grab(&self, y: f32) -> Option<f32> {
@@ -39,8 +90,7 @@ impl Bar {
     pub fn drag(&self, y: f32, grab: f32) {
         if let Some((_, _, travel)) = self.thumb() {
             let ratio = ((y - self.top() - grab) / travel).clamp(0., 1.);
-            self.handle
-                .set_offset(point(px(0.), -self.handle.max_offset().y * ratio));
+            self.content.set_offset(-self.content.max() * ratio);
         }
     }
 

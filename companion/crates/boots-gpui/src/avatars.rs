@@ -1,3 +1,5 @@
+//! Shapes, faces and colors of bots from `assets/avatars.json`, and how they move.
+
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::Location;
 use std::sync::LazyLock;
