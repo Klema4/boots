@@ -365,7 +365,12 @@ fn headless(
     );
     cx.update(startup::install);
     let window = cx.open_window(size, |_, cx| cx.new(build)).unwrap();
-    cx.run_until_parked();
+    // Animations follow the clock of the test.
+    for _ in 0..30 {
+        cx.update(|cx| window.update(cx, |_, _, cx| cx.notify())).unwrap();
+        cx.advance_clock(Duration::from_millis(20));
+        cx.run_until_parked();
+    }
     (cx, window)
 }
 
@@ -376,11 +381,6 @@ fn headless(
 fn screenshot() {
     let path = std::env::var("BOOTS_SCREENSHOT").expect("BOOTS_SCREENSHOT is the output path");
     let (mut cx, window) = headless(gpui::size(px(1280.), px(800.)), |cx| sample(6, cx));
-    for _ in 0..30 {
-        cx.update(|cx| window.update(cx, |_, _, cx| cx.notify())).unwrap();
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(20));
-    }
     cx.capture_screenshot(window.into()).unwrap().save(path).unwrap();
 }
 
@@ -427,4 +427,71 @@ fn frame_cost() {
             frames[190].as_secs_f64() * 1000.,
         );
     }
+}
+
+/// Uses a running server with an empty database and a fresh code from `boots-server pair`:
+/// `BOOTS_TEST_SERVER=http://127.0.0.1:18080 BOOTS_TEST_CODE=… cargo test -p boots-gpui real_server -- --ignored`
+#[gpui::test]
+#[ignore = "needs a server"]
+fn chats_work_with_a_real_server(cx: &mut TestAppContext) {
+    let server = std::env::var("BOOTS_TEST_SERVER").expect("BOOTS_TEST_SERVER is its address");
+    let code = std::env::var("BOOTS_TEST_CODE").expect("BOOTS_TEST_CODE is a code for pairing");
+    cx.executor().allow_parking();
+    cx.update(startup::install);
+    let client = BootsClient::with_http(&server, runtime::http());
+    let paired = futures::executor::block_on(runtime::run(async move { client.pairing_complete(&code).await }));
+    let creds = boots_credentials::StoredCredentials {
+        base_url: server,
+        device_token: paired.unwrap().device_token,
+        paired_at: "test".into(),
+    };
+    let (app, cx) = cx.add_window_view(|window, cx| {
+        startup::watch_window(window, cx);
+        let mut app = BootsApp::new(UiPrefs::default(), Some(creds), cx);
+        app.screen = Screen::Main;
+        app.start_load_bots(cx);
+        app.watch_shared(cx);
+        app
+    });
+    let until = |what: &str, cx: &mut VisualTestContext, done: &dyn Fn(&BootsApp) -> bool| {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if app.read_with(cx, |app, _| done(app)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            cx.executor().advance_clock(Duration::from_millis(20));
+        }
+        let status = app.read_with(cx, |app, _| {
+            format!("{} {:?} {} chats", app.status_line, app.session_id, app.sessions.len())
+        });
+        panic!("{what}: {status}");
+    };
+    until("a chat opens", cx, &|app| app.session_id.is_some() && !app.bots.is_empty());
+
+    // A new chat is empty at once and gets its identifier later.
+    let first = app.read_with(cx, |app, _| app.session_id.clone());
+    cx.simulate_keystrokes(&line_input::Platform::CURRENT.main("n"));
+    assert!(app.read_with(cx, |app, _| app.session_id != first && app.messages.is_empty()));
+    until("the new chat is ready", cx, &|app| app.session_id.is_some() && app.sessions.len() == 2);
+
+    // Quick changes arrive in order: the last one wins.
+    let bot = app.read_with(cx, |app, _| app.selected_bot_id.clone().unwrap());
+    for color in ["#2086ff", "#11c973", "#ec3589", "#a855f7"] {
+        app.update(cx, |app, cx| app.set_active_bot_color(color, cx));
+    }
+    let client = app.read_with(cx, |app, _| app.client().unwrap());
+    let color = || {
+        let (client, bot) = (client.clone(), bot.clone());
+        futures::executor::block_on(runtime::save(async move { client.get_bot(&bot).await }))
+            .unwrap()
+            .accent_color
+    };
+    cx.run_until_parked();
+    assert_eq!(color().as_deref(), Some("#a855f7"));
+
+    let second = app.read_with(cx, |app, _| app.session_id.clone().unwrap());
+    app.update(cx, |app, cx| app.delete_session_by_id(second.clone(), cx));
+    assert_eq!(app.read_with(cx, |app, _| app.sessions.len()), 1);
+    until("the older chat opens", cx, &|app| app.session_id == first);
 }
