@@ -189,24 +189,15 @@ impl LineInput {
     }
 
     pub fn composer(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
-        Self {
-            area: None,
-            focus_handle: cx.focus_handle(),
-            content: "".into(),
-            placeholder: placeholder.into(),
-            variant: LineInputVariant::Composer,
-            caret_color: Some(theme::accent_primary()),
-            key_context: "ComposerInput",
-            selected_range: 0..0,
-            selection_reversed: false,
-            marked_range: None,
-            last_layout: None,
-            last_bounds: None,
-            scroll_x: px(0.),
-            is_selecting: false,
-            masked: false,
-            on_paste_image: None,
-        }
+        let mut field = Self::textarea(placeholder, cx);
+        field.variant = LineInputVariant::Composer;
+        field.caret_color = Some(theme::accent_primary());
+        field.key_context = "ComposerInput";
+        field
+    }
+
+    pub fn insert_newline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.replace_text_in_range(None, "\n", window, cx);
     }
 
     pub fn search(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
@@ -902,8 +893,13 @@ impl LineInput {
         scroll: gpui::ScrollHandle,
     ) -> impl IntoElement + use<> {
         let empty = self.content.is_empty();
+        let composer = self.variant == LineInputVariant::Composer;
+        let caret_color = self.caret_color.unwrap_or_else(theme::accent);
         let text = if empty {
             self.placeholder.clone()
+        } else if self.content.ends_with('\n') {
+            // Give the final empty line a layout and a caret position.
+            format!("{}\u{200b}", self.content).into()
         } else {
             self.content.clone()
         };
@@ -926,14 +922,14 @@ impl LineInput {
         div()
             .id("area-scroll")
             .w_full()
-            .h(px(120.))
+            .max_h(px(120.))
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .child(
                 div()
                     .relative()
                     .w_full()
-                    .min_h(px(120.))
+                    .min_h(px(if composer { 20. } else { 120. }))
                     .pr(px(2.))
                     .text_color(if empty {
                         theme::muted()
@@ -979,7 +975,7 @@ impl LineInput {
                                 {
                                     window.paint_quad(fill(
                                         Bounds::new(pos, size(px(1.75), height)),
-                                        theme::accent(),
+                                        caret_color,
                                     ));
                                 }
                             },
@@ -1032,7 +1028,7 @@ impl Render for LineInput {
             .flex()
             .items_center()
             .on_action(cx.listener(|this, _: &NewLine, window, cx| {
-                this.replace_text_in_range(None, "\n", window, cx);
+                this.insert_newline(window, cx);
             }))
             .on_action(cx.listener(|this, _: &Up, w, cx| this.move_row(-1., false, w, cx)))
             .on_action(cx.listener(|this, _: &Down, w, cx| this.move_row(1., false, w, cx)))
@@ -1146,15 +1142,16 @@ pub fn register_line_input_bindings(cx: &mut App) {
         gpui::KeyBinding::new("ctrl-c", Copy, bubble),
         gpui::KeyBinding::new("ctrl-a", SelectAll, bubble),
     ]);
-    let area = Some("TextArea");
-    bindings.extend([
-        gpui::KeyBinding::new("enter", NewLine, area),
-        gpui::KeyBinding::new("shift-enter", NewLine, area),
-        gpui::KeyBinding::new("up", Up, area),
-        gpui::KeyBinding::new("down", Down, area),
-        gpui::KeyBinding::new("shift-up", SelectUp, area),
-        gpui::KeyBinding::new("shift-down", SelectDown, area),
-    ]);
+    bindings.push(gpui::KeyBinding::new("enter", NewLine, Some("TextArea")));
+    for area in [Some("TextArea"), Some("ComposerInput")] {
+        bindings.extend([
+            gpui::KeyBinding::new("shift-enter", NewLine, area),
+            gpui::KeyBinding::new("up", Up, area),
+            gpui::KeyBinding::new("down", Down, area),
+            gpui::KeyBinding::new("shift-up", SelectUp, area),
+            gpui::KeyBinding::new("shift-down", SelectDown, area),
+        ]);
+    }
     cx.bind_keys(bindings);
 }
 

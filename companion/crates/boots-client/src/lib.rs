@@ -11,6 +11,7 @@ use std::pin::Pin;
 
 #[derive(Debug, Clone)]
 pub enum StreamItem {
+    MessageBreak,
     DialogueUpdated(Dialogue),
     Question(Question),
     TextDelta(String),
@@ -751,6 +752,7 @@ impl BootsClient {
         route: Option<providers::ChatRoute>,
         reaction_to: Option<(i64, String)>,
     ) -> anyhow::Result<MessageStream> {
+        let server = matches!(route, None | Some(providers::ChatRoute::Server { .. }));
         let path = if route.is_some() {
             "routed"
         } else {
@@ -772,6 +774,9 @@ impl BootsClient {
             })
             .send()
             .await?;
+        if server && resp.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+            anyhow::bail!("Server chat is unavailable. Add or select a provider in Settings → Models.");
+        }
         resp.error_for_status_ref()?;
         let byte_stream = resp.bytes_stream();
         Ok(Box::pin(stream! {
@@ -1310,6 +1315,7 @@ fn stream_item(event: boots_stream::StreamEvent) -> Option<anyhow::Result<Stream
     Some(Ok(match event.event_type.as_str() {
         "dialogue.updated" => StreamItem::DialogueUpdated(event.dialogue?),
         "question" => StreamItem::Question(event.question?),
+        "message.break" => StreamItem::MessageBreak,
         "text.delta" => StreamItem::TextDelta(event.text?),
         "tool.started" => StreamItem::ToolStarted {
             dialogue: event.dialogue,

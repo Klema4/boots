@@ -378,6 +378,16 @@ mod tests {
             session["session_id"].as_str().unwrap()
         );
         let token = &session["continuation_token"];
+        assert_eq!(call(&app, "GET", "models/providers", &root, Value::Null, 200).await["server"], false);
+        for route in [Value::Null, json!({"source":"server","model":"small/one"})] {
+            let target = if route.is_null() { path.clone() } else { path.replace("/messages", "/routed") };
+            let error = call(&app, "POST", &target, &root,
+                json!({"continuation_token":token,"message":"hello","route":route}), 503).await;
+            assert!(error["error"].as_str().unwrap().contains("add or select a provider"));
+        }
+        let unchanged = call(&app, "GET", &path, &root, Value::Null, 200).await;
+        assert_eq!(unchanged["messages"], json!([]));
+        assert_eq!(&unchanged["continuation_token"], token);
         let allowed = json!(["small/one", "small/two"]);
         call(&app, "PUT", "models/allowed", &member, allowed.clone(), 403).await;
         call(&app, "PUT", "models/allowed", &root, allowed.clone(), 204).await;

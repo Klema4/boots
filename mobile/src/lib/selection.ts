@@ -2,25 +2,29 @@ import * as SecureStore from 'expo-secure-store';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { useApi } from './session';
-import type { ChatRoute } from './models';
+import { storedChoice, type ChatRoute } from './models';
 
-// Only an opaque key ID or a provider name is saved. The server verifies
-// access on every turn, including after a key is removed or a bot is shared.
-export function useSelection(bot: string) {
+// Only opaque IDs and model names are stored. Shared chats never inherit a
+// private choice. An explicit server default ("null") overrides the last choice.
+export function useSelection(bot: string, privateChat: boolean) {
   const { credentials } = useApi();
-  const key = `boots.model.${credentials.principal}.${bot}`;
+  const prefix = `boots.model.${credentials.principal}`;
+  const key = `${prefix}.${bot}`;
+  const last = `${prefix}.last`;
   const read = useCallback((): ChatRoute | undefined => {
     try {
-      const raw = SecureStore.getItem(key);
-      if (raw) return JSON.parse(raw);
+      const explicit = SecureStore.getItem(key);
+      return storedChoice(explicit, privateChat && explicit === null ? SecureStore.getItem(last) : null);
     } catch {}
-  }, [key]);
-  const [route, setRoute] = useState(read);
-  useFocusEffect(useCallback(() => setRoute(read()), [read]));
+  }, [key, last, privateChat]);
+  const [saved, setSaved] = useState(() => ({ read, route: read() }));
+  useFocusEffect(useCallback(() => setSaved({ read, route: read() }), [read]));
+  const route = saved.read === read ? saved.route : read();
   const select = async (choice?: ChatRoute) => {
-    if (choice) await SecureStore.setItemAsync(key, JSON.stringify(choice));
-    else await SecureStore.deleteItemAsync(key);
-    setRoute(choice);
+    const value = JSON.stringify(choice ?? null);
+    await SecureStore.setItemAsync(key, value);
+    if (privateChat) await SecureStore.setItemAsync(last, value);
+    setSaved({ read, route: choice });
   };
   return { route, select };
 }

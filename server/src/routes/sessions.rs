@@ -29,10 +29,13 @@ const MAX_IMAGES_PER_MESSAGE: usize = 4;
 const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 pub(super) const MAX_MESSAGE_BODY_BYTES: usize = 28 * 1024 * 1024;
 const PLACEHOLDER_IMAGE_TEXT: &str = "[Image]";
-const FORMATTING_MINI_PROMPT: &str = "Formatting rules: Write primarily in plain text. \
-The chat UI only renders plain paragraphs, simple '-' list items, sparing **bold**, inline `code`, and fenced ``` code blocks. \
-Do NOT use Markdown tables (| ... |), headings (#, ##, ###), italics (*text* or _text_), strikethrough, blockquotes (>), horizontal rules (---), HTML, or [label](url) links (write bare URLs instead). \
-For structured comparisons or tabular data, use compact plain lines like '- Name: value — detail'.";
+const CHAT_GUIDANCE: &str = "Follow the bot's voice and the user's requested format. By default, reply in the user's language and match their tone. \
+Answer the actual question first. Use relevant details from the conversation without recapping it. \
+For a simple exchange a sentence may be enough. For complex work give the reasoning, concrete details and caveats the user needs. \
+Check what tools actually returned before claiming success. Say what remains uncertain or incomplete. \
+Skip stock openings, repetitive summaries and routine offers to help. Ask a follow-up only when the answer matters. \
+Write in short paragraphs, one thought per paragraph. Use lists only when they help. \
+Chat supports plain text, dash lists, **bold**, inline `code`, fenced code and bare URLs. Avoid headings, tables, HTML and other Markdown.";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -550,7 +553,7 @@ async fn post_routed(
     if body.route.is_none() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    run_turn(state, auth, session_id, body, None).await
+    post_message(State(state), auth, Path(session_id), Json(body)).await
 }
 
 async fn post_message(
@@ -559,7 +562,15 @@ async fn post_message(
     Path(session_id): Path<String>,
     Json(body): Json<PostMessageBody>,
 ) -> Result<axum::response::Response, axum::http::StatusCode> {
-    run_turn(state, auth, session_id, body, None).await
+    use axum::response::IntoResponse;
+    let server = matches!(body.route, None | Some(ChatRoute::Server { .. }));
+    match run_turn(state, auth, session_id, body, None).await {
+        Err(StatusCode::SERVICE_UNAVAILABLE) if server => Ok((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"Server chat is unavailable. Open Settings → Models to add or select a provider."})),
+        ).into_response()),
+        result => result,
+    }
 }
 
 pub(super) async fn run_turn(
@@ -660,9 +671,6 @@ pub(super) async fn run_turn(
             computer_images = provider != boots_stream::providers::Provider::Antigravity;
         }
         Some(ChatRoute::Personal { model, .. } | ChatRoute::Server { model }) => {
-            if key.is_none() {
-                return Err(StatusCode::SERVICE_UNAVAILABLE);
-            }
             selected = Some(model);
         }
         None => {}
@@ -676,6 +684,9 @@ pub(super) async fn run_turn(
         }
     }
 
+    if desktop.is_none() && key.is_none() {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
     let reacting = feedback.is_some();
     let seq = if let Some((last, _)) = &feedback {
         *last
@@ -743,7 +754,6 @@ pub(super) async fn run_turn(
         }
         Some(tools)
     };
-    let connector_names: Vec<String> = active_connectors.iter().map(|c| c.label.clone()).collect();
     let notes = [body.place.as_deref(), tool_set.as_ref().map(|ts| ts.system_note.as_str())];
     let connector_note = notes.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
 
@@ -799,52 +809,30 @@ pub(super) async fn run_turn(
                 .await
                 .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
         };
-        match key {
-            Some(api_key) => {
-                let provider = api_key.name();
-                let client = match &api_key {
-                    openrouter::ChatKey::Personal(account) => account.client(),
-                    _ => model_client(),
-                };
-                match openrouter::stream_chat_with_tools(
-                    client,
-                    api_key,
-                    model,
-                    history,
-                    tool_set,
-                    state.clone(),
-                )
-                .await
-                {
-                    Ok(s) => s,
-                    Err(e) => {
-                        let message = format!(
-                            "{provider} request failed. {}",
-                            openrouter::request_error(&e)
-                        );
-                        futures::stream::once(async move { openrouter::TurnEvent::Failed(message) })
-                            .boxed()
-                    }
-                }
-            }
-            None if reacting => futures::stream::empty().boxed(),
-            None => {
-                let apps_hint = if connector_names.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        " (Connected apps: {} — set OPENROUTER_API_KEY for live tool calls)",
-                        connector_names.join(", ")
-                    )
-                };
-                openrouter::mock_stream(format!(
-                    "[mock stream] Boots received: {stored_message}{}{apps_hint}",
-                    if images.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" ({} image{})", images.len(), if images.len() == 1 { "" } else { "s" })
-                    }
-                ))
+        let api_key = key.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        let provider = api_key.name();
+        let client = match &api_key {
+            openrouter::ChatKey::Personal(account) => account.client(),
+            _ => model_client(),
+        };
+        match openrouter::stream_chat_with_tools(
+            client,
+            api_key,
+            model,
+            history,
+            tool_set,
+            state.clone(),
+        )
+        .await
+        {
+            Ok(s) => s,
+            Err(e) => {
+                let message = format!(
+                    "{provider} request failed. {}",
+                    openrouter::request_error(&e)
+                );
+                futures::stream::once(async move { openrouter::TurnEvent::Failed(message) })
+                    .boxed()
             }
         }
     };
@@ -862,45 +850,45 @@ pub(super) async fn run_turn(
 
     tokio::spawn(async move {
         let mut explicit_memory = false;
-        if let Ok(super::stream::TurnReply { full, tool_results, question, exchange }) = rx.await {
+        if let Ok(super::stream::TurnReply { mut previous, full, tool_results, question, exchange }) = rx.await {
             explicit_memory = tool_results.iter().any(|result| result.tool == crate::memory::TOOL);
             let now_ts = now_unix();
-            let mut inserted = false;
-            if !full.is_empty() || exchange.is_some() || !tool_results.is_empty() {
-                match sqlx::query(
-                    "INSERT INTO messages (session_id, seq, role, content, created_at, question_json, bot_exchange_json, tool_results_json) VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?)",
-                )
-                .bind(&sid)
-                .bind(assistant_seq)
-                .bind(&full)
-                .bind(now_ts)
-                .bind(question.map(sqlx::types::Json))
-                .bind(exchange.map(sqlx::types::Json))
-                .bind((!tool_results.is_empty()).then_some(sqlx::types::Json(tool_results)))
-                .execute(&pool)
-                .await
-                {
-                    Ok(_) => inserted = true,
-                    Err(e) => tracing::warn!(%e, "failed to persist assistant message"),
-                }
+            if !full.is_empty() || exchange.is_some() || !tool_results.is_empty() || question.is_some() {
+                previous.push(full);
             }
-
-            let count_delta: i64 = if inserted { 1 } else { 0 };
-            if let Err(e) = sqlx::query(
-                r#"
-                UPDATE sessions
-                SET continuation_token = ?, message_count = message_count + ?, last_message_at = ?
-                WHERE id = ?
-                "#,
-            )
-            .bind(entity_id_bytes(&new_token).as_slice())
-            .bind(count_delta)
-            .bind(now_ts)
-            .bind(&sid)
-            .execute(&pool)
-            .await
-            {
-                tracing::warn!(%e, "failed to update session after assistant turn");
+            // Publish all bubbles and the new continuation token together.
+            let persist = async {
+                let mut tx = pool.begin().await?;
+                for (i, part) in previous.iter().enumerate() {
+                    let first = i == 0;
+                    let last = i + 1 == previous.len();
+                    sqlx::query(
+                        "INSERT INTO messages (session_id, seq, role, content, created_at, question_json, bot_exchange_json, tool_results_json) VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?)",
+                    )
+                    .bind(&sid)
+                    .bind(assistant_seq + i as i64)
+                    .bind(part.trim_end())
+                    .bind(now_ts)
+                    .bind(question.as_ref().filter(|_| last).map(sqlx::types::Json))
+                    .bind(exchange.as_ref().filter(|_| first).map(sqlx::types::Json))
+                    .bind((first && !tool_results.is_empty()).then_some(sqlx::types::Json(&tool_results)))
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                sqlx::query(
+                    "UPDATE sessions SET continuation_token = ?, message_count = message_count + ?, last_message_at = ? WHERE id = ?",
+                )
+                .bind(entity_id_bytes(&new_token).as_slice())
+                .bind(previous.len() as i64)
+                .bind(now_ts)
+                .bind(&sid)
+                .execute(&mut *tx)
+                .await?;
+                tx.commit().await
+            };
+            if let Err(e) = persist.await {
+                tracing::warn!(%e, "failed to persist assistant reply");
+                return;
             }
         }
         drop(turn);
@@ -908,6 +896,10 @@ pub(super) async fn run_turn(
         let _ = done_tx.send(());
         // Personal and desktop turns must not silently incur server charges.
         if local || personal || reacting {
+            return;
+        }
+        #[cfg(test)]
+        if memory_state.test_chat_endpoint.is_some() {
             return;
         }
         memory::schedule_post_turn_jobs(
@@ -925,6 +917,7 @@ pub(super) async fn run_turn(
         done_rx,
         new_token.to_string(),
         !direct,
+        interactive,
     ))
 }
 
@@ -1105,7 +1098,7 @@ async fn load_chat_history(
              These are not a request to perform actions or contact anyone.\n{personal}"
         )));
     }
-    messages.push(ChatMessage::text("system", FORMATTING_MINI_PROMPT));
+    messages.push(ChatMessage::text("system", CHAT_GUIDANCE));
     if !shared_desktop { messages.push(ChatMessage::text("system", memory::CAPABILITY)); }
     if let Some(mem) = memories_block.filter(|s| !s.trim().is_empty()) {
         messages.push(ChatMessage::text("system", mem));
@@ -1116,16 +1109,28 @@ async fn load_chat_history(
     if let Some(summary) = summary_block.filter(|s| !s.trim().is_empty()) {
         messages.push(ChatMessage::text("system", summary));
     }
-    messages.extend(rows.into_iter().map(|(role, mut content, images_json, question_json)| {
+    for (role, mut content, images_json, question_json) in rows {
         if let Some(q) = question_json.as_deref().and_then(boots_stream::Question::parse) {
             content.push_str(&format!("\nOptions: {}", q.options.join(" / ")));
+        }
+        // Keep consecutive bubbles in a single model turn, even for providers
+        // that require alternating user and assistant messages.
+        if role == "assistant"
+            && let Some(last) = messages.last_mut()
+            && last.role == "assistant"
+            && let Some(openrouter::MessageContent::Text(previous)) = &mut last.content
+        {
+            previous.push_str("\n\n");
+            previous.push_str(&content);
+            continue;
         }
         let images = images_json
             .as_deref()
             .and_then(|j| serde_json::from_str::<Vec<MessageImage>>(j).ok())
             .unwrap_or_default();
         if images.is_empty() || role != "user" {
-            return ChatMessage::text(role, content);
+            messages.push(ChatMessage::text(role, content));
+            continue;
         }
         let mut parts = Vec::with_capacity(images.len() + 1);
         if !content.trim().is_empty() && content != PLACEHOLDER_IMAGE_TEXT {
@@ -1138,8 +1143,8 @@ async fn load_chat_history(
                 },
             });
         }
-        ChatMessage::parts(role, parts)
-    }));
+        messages.push(ChatMessage::parts(role, parts));
+    }
     Ok(messages)
 }
 

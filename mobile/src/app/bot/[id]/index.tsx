@@ -7,7 +7,7 @@ import { FlatList, Image, Pressable, ScrollView, TextInput, View } from 'react-n
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { routeName } from '../../../lib/models';
+import { needsProvider, routeName } from '../../../lib/models';
 import { useSelection } from '../../../lib/selection';
 import { useChat } from '../../../lib/chat';
 import { activity, plain, splitQuote, together, withQuote, type Line } from '../../../lib/protocol';
@@ -53,9 +53,10 @@ export default function Chat() {
   const t = tones(color);
   const session = picked ?? sessions.data?.[0]?.id;
   const chat = useChat(session, ui.toast);
-  const { route } = useSelection(id);
+  const { route, select } = useSelection(id, !!bot?.owned && !bot.shared);
   const providers = useResource('providers', api.providers, ['providers']);
-  const modelLabel = routeName(route, providers.data);
+  const missing = needsProvider(route, providers.data) || (route?.source === 'personal' && (!bot?.owned || bot.shared === true));
+  const modelLabel = missing ? 'Choose a provider' : routeName(route, providers.data);
   const chooseModel = () => router.push({ pathname: '/models', params: { bot: id } });
   const [text, setText] = useState('');
   const headerInset = useChatInset();
@@ -111,10 +112,15 @@ export default function Chat() {
     const parts = answer !== undefined ? [answer] : [...chosen, typed];
     const outgoing = parts.filter(Boolean).join('\n');
     if ((!outgoing && !images.length) || chat.replying) return;
+    if (missing) {
+      chooseModel();
+      return;
+    }
     if (route?.source === 'desktop' && route.provider === 'Antigravity' && images.length) {
       ui.toast('Antigravity supports text only. Remove photos or choose another model.');
       return;
     }
+    void select(route).catch(() => ui.toast('Could not remember this provider.'));
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const attached = images;
     const answered = quoted;
@@ -169,11 +175,11 @@ export default function Chat() {
           },
         ],
         REACTIONS.map((emoji) => ({
-          emoji, selected: line.reactions.includes(emoji), onPress: () => chat.react(line.seq, emoji, route),
+          emoji, selected: line.reactions.includes(emoji), onPress: () => chat.react(line.seq, emoji, route, !missing),
         })),
       );
     },
-    [chat.react, reply, route, ui],
+    [chat.react, reply, route, missing, ui],
   );
 
   const history = () =>
@@ -338,7 +344,7 @@ export default function Chat() {
             ))}
           </ScrollView>
         )}
-        {route && (
+        {(route || missing) && (
           <Pressable onPress={chooseModel} accessibilityRole="button" accessibilityLabel="Choose model"
             style={{ alignSelf: 'center', maxWidth: '90%', flexDirection: 'row', alignItems: 'center', gap: 6,
               backgroundColor: t.top, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6, marginTop: 6 }}>
@@ -354,6 +360,7 @@ export default function Chat() {
               ref={field}
               accessibilityLabel="Message"
               multiline
+              submitBehavior="newline"
               value={text}
               onChangeText={setText}
               placeholder={question ? 'Or type your answer' : `Message ${bot?.name ?? ''}`}

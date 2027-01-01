@@ -35,6 +35,7 @@ export default function EditBot() {
   const ui = useUi();
   const { tones } = useLook();
   const bots = useResource('bots', api.bots);
+  const providers = useResource('providers', api.providers, ['providers']);
   const members = useResource('members', api.members, ['members', 'bots']);
   const connectors = useResource(`connectors:${id}`, () => (isNew ? Promise.resolve([]) : api.connectors(id)));
   const index = bots.data?.findIndex((b) => b.id === id) ?? -1;
@@ -89,7 +90,7 @@ export default function EditBot() {
         onChangeText={(instructions) => set({ instructions })}
         placeholder="What is the bot for, and how should it behave?"
       />
-      <ModelField value={draft.model} onChange={(model) => set({ model })} />
+      {providers.data?.server && <ModelField value={draft.model} onChange={(model) => set({ model })} />}
       {!isNew && bot?.owned && (
         <>
           <Card>

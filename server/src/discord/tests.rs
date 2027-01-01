@@ -153,7 +153,8 @@ async fn chats_with_the_owner_and_nobody_else() -> Result<()> {
         public_url: None,
         setup_complete: false,
     };
-    let state = AppState::new(pool.clone(), config, ModelRegistry::load(None)?, Default::default());
+    let mut state = AppState::new(pool.clone(), config, ModelRegistry::load(None)?, Default::default());
+    crate::routes::chat_tests::serve_chat(&mut state).await?;
     let (owner, first): (Uuid, Uuid) =
         sqlx::query_as("SELECT owner_principal_id,id FROM bots WHERE slug='default'").fetch_one(&pool).await?;
     let auth = || AuthPrincipal { principal_id: owner.to_string() };

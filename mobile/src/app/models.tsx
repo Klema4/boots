@@ -1,7 +1,7 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
-  acceptsModelId, canSaveModelKey, keyProvider, matchingModels, matchingProviders, providerName,
+  needsProvider, acceptsModelId, canSaveModelKey, keyProvider, matchingModels, matchingProviders, providerName,
   providerSubtitle, routeName, validModelId, type ApiProvider, type ChatRoute, type ModelKey, type Providers,
 } from '../lib/models';
 import { useSelection } from '../lib/selection';
@@ -37,7 +37,7 @@ function Picker({ id, info, reload }: Connections & { id: string }) {
   const bots = useResource('bots', api.bots, ['bots']);
   const bot = bots.data?.find((b) => b.id === id);
   const own = !!bot?.owned && !bot.shared;
-  const { route, select } = useSelection(id);
+  const { route, select } = useSelection(id, own);
   const [expanded, setExpanded] = useState<string | null>(
     route?.source === 'personal' ? route.key_id : route?.source === 'server' ? 'server' : null,
   );
@@ -58,12 +58,12 @@ function Picker({ id, info, reload }: Connections & { id: string }) {
   const check = <Icon name="check" color={theme.accent} />;
   return (
     <>
-      <Card>
-        <Row title="Boots server" subtitle="Use the bot’s default model" onPress={() => choose()} right={!route ? check : null} />
-        {!!route && <Row title="Current choice" subtitle={routeName(route, info)} lines={3} />}
-      </Card>
+      {(needsProvider(route, info) || (route?.source === 'personal' && !own)) ? (
+        <Notice>{own ? 'Add a provider or choose a model below to start chatting.' : 'Choose an available model for this shared chat.'}</Notice>
+      ) : route && <Card><Row title="Current choice" subtitle={routeName(route, info)} lines={3} /></Card>}
       <Heading>Model providers</Heading>
       <Card>
+        {info.server && <Row title="Boots server" subtitle="Use the bot’s default model" onPress={() => choose()} right={!route ? check : null} />}
         {info.server && <Row title="Server OpenRouter"
           subtitle={info.allowed_models.length ? `${info.allowed_models.length} allowed` : 'All models'}
           onPress={() => setExpanded(expanded === 'server' ? null : 'server')}

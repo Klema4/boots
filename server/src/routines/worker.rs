@@ -376,7 +376,9 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let client = BootsClient::new(format!("http://{}", listener.local_addr()?))
             .with_token(crate::auth::issue_device_token(&state, &owner)?);
-        let api = crate::routes::api_v1().with_state(state.clone());
+        let mut api_state = state.clone();
+        crate::routes::chat_tests::serve_chat(&mut api_state).await?;
+        let api = crate::routes::api_v1().with_state(api_state);
         let server = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
 
         let newer = client.create_session(&bot).await?;

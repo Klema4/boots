@@ -49,7 +49,34 @@ fn mark(provider: Option<Provider>) -> IconName {
 
 impl BootsApp {
     pub(crate) fn desktop_selection(&self) -> Option<&Selection> {
-        self.prefs.providers.get(self.selected_bot_id.as_ref()?)
+        self.prefs.providers.get(self.provider_choice()?)
+    }
+
+    fn provider_choice(&self) -> Option<&str> {
+        let bot = self.selected_bot()?;
+        Some(self.prefs.choice_for(&bot.id, bot.owned && !bot.shared))
+    }
+
+    pub(crate) fn remember_provider(&mut self) {
+        if let Some(bot) = self.selected_bot().filter(|b| b.owned && !b.shared) {
+            let id = bot.id.clone();
+            self.prefs.remember_choice(&id);
+        }
+        self.sync_phone_providers();
+        self.prefs.save();
+    }
+
+    pub(crate) fn server_available(&self) -> bool {
+        self.provider_settings.router.info.as_ref().is_some_and(|i| i.server)
+    }
+
+    pub(crate) fn needs_provider(&self) -> bool {
+        self.desktop_selection().is_none() && match self.router_selection() {
+            Some(boots_client::providers::ChatRoute::Personal { key_id, .. }) =>
+                !self.selected_bot().is_some_and(|b| b.owned && !b.shared) ||
+                self.provider_settings.router.info.as_ref().is_some_and(|info| !info.keys.iter().any(|k| &k.id == key_id)),
+            _ => !self.server_available(),
+        }
     }
 
     pub(crate) fn refresh_providers(&mut self, cx: &mut Context<Self>) {
@@ -148,6 +175,7 @@ impl BootsApp {
                 self.show_error(e.to_string(), cx);
                 return;
             }
+            self.prefs.server_defaults.remove(&id);
             self.prefs.routes.remove(&id);
             self.prefs.providers.insert(
                 id,
@@ -158,14 +186,15 @@ impl BootsApp {
                 },
             );
         } else {
+            if !self.server_available() { return; }
             self.prefs.providers.remove(&id);
             self.prefs.routes.remove(&id);
+            self.prefs.server_defaults.insert(id);
         }
         self.provider_settings
             .model
             .update(cx, |f, cx| f.set_content(model, cx));
-        self.sync_phone_providers();
-        self.prefs.save();
+        self.remember_provider();
         cx.notify();
     }
 
@@ -178,7 +207,9 @@ impl BootsApp {
             None => "Chat provider".into(),
         };
         let active = selection.map(|s| s.provider);
-        let note = if self.router_selection().is_some() {
+        let note = if self.needs_provider() && has_bot {
+            "Choose a desktop model or connect a provider below to start chatting.".into()
+        } else if self.router_selection().is_some() {
             format!(
                 "Selected in the model picker · {}",
                 self.effective_chat_model()
@@ -197,7 +228,7 @@ impl BootsApp {
         };
 
         let mut rows = panel();
-        for provider in std::iter::once(None).chain(Provider::ALL.map(Some)) {
+        for provider in self.server_available().then_some(None).into_iter().chain(Provider::ALL.map(Some)) {
             let selected = active == provider && self.router_selection().is_none();
             rows = rows.child(self.provider_row(provider, selected, has_bot, accent, cx));
             if let Some(selection) = selection.filter(|_| selected && has_bot) {

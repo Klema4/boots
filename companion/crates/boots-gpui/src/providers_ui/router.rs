@@ -125,7 +125,7 @@ pub(super) fn matches_query(model: &str, query: &str) -> bool {
 
 impl BootsApp {
     pub(crate) fn router_selection(&self) -> Option<&ChatRoute> {
-        self.prefs.routes.get(self.selected_bot_id.as_ref()?)
+        self.prefs.routes.get(self.provider_choice()?)
     }
 
     pub(crate) fn sync_phone_providers(&mut self) {
@@ -284,7 +284,7 @@ impl BootsApp {
                     ui.limited = !ui.draft.is_empty();
                 }
                 let full = admin || info.keys.iter().any(|k| k.provider == "openrouter");
-                let need = full || (info.server && info.allowed_models.is_empty());
+                let need = (editing || app.provider_settings.picker.open) && (full || (info.server && info.allowed_models.is_empty()));
                 if !need {
                     ui.catalog.clear();
                 }

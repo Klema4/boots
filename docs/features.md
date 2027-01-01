@@ -60,9 +60,15 @@ You can contact one other private bot you own per turn. Try “Have a three-roun
 
 **For admins.** Open **Settings → Models**, turn on **Limit server models**, select one or more IDs and click **Save access**. The server enforces this list even for older clients. If an existing bot or role specifies a model outside the list, Boots uses the permitted global chat model or the first selected model. Choose specific model IDs to control costs. Routing aliases can choose different underlying models. Until you enable the limit, all models are available.
 
-**For private chats.** In **Settings → Models → Personal model providers**, [choose a provider](model-providers.md), name the connection, enter the key and click **Save key**. For Kilo Free, use **Connect**. In the chat, click the logo beside Send or tap **+ → Models** on a phone. Choose the connection by name and select a model. Each device remembers the choice per bot. Personal keys have their own catalog and work even without a server key. A failed request never switches to server credits. Personal turns skip automatic memory extraction and summarization.
+**For private chats.** In **Settings → Models → Personal model providers**, [choose a provider](model-providers.md), name the connection, enter the key and click **Save key**. For Kilo Free, use **Connect**. In the chat, click the logo beside Send or tap **+ → Models** on a phone. Choose the connection by name and select a model. Each device remembers the choice per bot. Private bots without a saved choice start with the last provider and model you used in a private chat. Shared bots never inherit this choice. Without a server OpenRouter key, Boots hides the server option and asks you to connect or select a provider before sending. Personal keys have their own catalog and work even without a server key. A failed request never switches to server credits. Personal turns skip automatic memory extraction and summarization.
 
 The server encrypts personal keys in its database and decrypts them to call the selected provider. Only your account can list and use your keys through Boots. Use a server you trust and set a spending limit on each key. Discord and scheduled jobs use server credits.
+
+## Writing and reading messages
+
+On desktop, **Enter** sends and **Shift+Enter** adds a line. To use Enter for a new line, enable **Send with ⌘↩** on Mac or **Send with Ctrl+Enter** on other platforms. Double-click a word in a bubble and drag to select whole words.
+
+Long replies appear as several messages. Each part can be copied, quoted or reacted to separately. Fenced code blocks stay together.
 
 ## Chat reactions
 
@@ -92,7 +98,7 @@ Boots supplies the current model ID with each reply, including follow-up tool ca
 
 See [model providers](model-providers.md) for account requirements and model defaults. Use recent official CLI builds. On macOS, Boots prefers the Codex CLI bundled with ChatGPT for both model discovery and replies. Boots also looks on PATH, in `~/.local/bin`, and in common macOS install locations, including Claude Desktop's bundled Claude Code and `~/Library/Application Support/Boots/bin`. A desktop app may require a separate CLI login. Each CLI manages its own credentials, quota, billing and history. Check which account is active and whether it uses paid credits.
 
-The choice is saved per bot on this device. **Boots server** returns to the server model. Signing out of Boots clears local choices and leaves the CLI accounts signed in. In a [shared chat](people.md), each person chooses independently. Scheduled jobs use the server. Simple reminders still work without an OpenRouter key.
+The choice is saved per bot on this device. When available, **Boots server** returns to the server model. Signing out of Boots clears local choices and leaves the CLI accounts signed in. In a [shared chat](people.md), each person chooses independently. Scheduled jobs use the server. Simple reminders still work without an OpenRouter key.
 
 For each local turn the paired server sends chat context, instructions, relevant memories and available tool descriptions over an authenticated WebSocket at `/v1/sessions/{id}/desktop`. The app passes that context and any current attachments to the selected CLI or local model server. Boots runs requested bot tools on the server and returns their results to the selected provider. Keep the app open until the reply finishes. Tool activity appears as it happens, then the final text appears together. Stopping a reply cannot undo completed actions.
 

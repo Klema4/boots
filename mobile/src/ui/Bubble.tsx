@@ -20,7 +20,7 @@ function Spans({ spans, color, link }: { spans: Span[]; color: string; link: str
   const { text } = useLook();
   const styles = useStyles();
   return (
-    <Text style={[{ color }, text('chat')]}>
+    <Text selectable style={[{ color }, text('chat')]}>
       {spans.map((span, i) => {
         switch (span.kind) {
           case 'bold':
@@ -56,7 +56,7 @@ function Content({ text, color, link, onHold }: { text: string; color: string; l
         block.kind === 'code' ? (
           <View key={i} style={styles.codeBlock}>
             <Wide onLongPress={onHold} style={{ padding: 12, paddingRight: 44 }}>
-              <Text style={styles.codeText}>{block.text}</Text>
+              <Text selectable style={styles.codeText}>{block.text}</Text>
             </Wide>
             <Pressable
               accessibilityRole="button"

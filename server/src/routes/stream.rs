@@ -1,3 +1,4 @@
+mod bubbles;
 use futures::{StreamExt, stream::BoxStream};
 use serde::Serialize;
 
@@ -61,6 +62,7 @@ fn turn_completed(continuation_token: &str) -> StreamEvent {
 
 #[derive(Default)]
 pub struct TurnReply {
+    pub previous: Vec<String>,
     pub full: String,
     pub tool_results: Vec<boots_stream::ToolResult>,
     pub question: Option<boots_stream::Question>,
@@ -73,6 +75,7 @@ pub fn into_ndjson_response(
     persisted_rx: tokio::sync::oneshot::Receiver<()>,
     continuation_token: String,
     survive_disconnect: bool,
+    split: bool,
 ) -> axum::response::Response {
     use axum::body::Body;
     use axum::response::Response;
@@ -80,6 +83,7 @@ pub fn into_ndjson_response(
     let stream = async_stream::stream! {
         yield Ok::<_, std::convert::Infallible>(ndjson_line(&turn_started()));
         let mut reply = TurnReply::default();
+        let mut bubbles = bubbles::Bubbles::default();
         while let Some(ev) = token_stream.next().await {
             match ev {
                 TurnEvent::DialogueUpdated(dialogue) => {
@@ -118,8 +122,20 @@ pub fn into_ndjson_response(
                     yield Ok(ndjson_line(&text_delta(&message)));
                 }
                 TurnEvent::TextDelta(delta) => {
-                    reply.full.push_str(&delta);
-                    yield Ok(ndjson_line(&text_delta(&delta)));
+                    let mut start = 0;
+                    if split && reply.question.is_none() {
+                        for end in bubbles.breaks(&delta) {
+                            if start < end {
+                                reply.full.push_str(&delta[start..end]);
+                                yield Ok(ndjson_line(&text_delta(&delta[start..end])));
+                            }
+                            reply.previous.push(std::mem::take(&mut reply.full));
+                            yield Ok(ndjson_line(&StreamEvent { event_type: "message.break", ..Default::default() }));
+                            start = end;
+                        }
+                    }
+                    reply.full.push_str(&delta[start..]);
+                    yield Ok(ndjson_line(&text_delta(&delta[start..])));
                 }
                 TurnEvent::ToolStarted { connector, tool, summary } => {
                     yield Ok(ndjson_line(&tool_started(&connector, &tool, &summary)));
@@ -138,8 +154,11 @@ pub fn into_ndjson_response(
             }
         }
         let _ = full_reply_sink.send(reply);
-        let _ = persisted_rx.await;
-        yield Ok(ndjson_line(&turn_completed(&continuation_token)));
+        if persisted_rx.await.is_ok() {
+            yield Ok(ndjson_line(&turn_completed(&continuation_token)));
+        } else {
+            yield Ok(format!("{}\n", serde_json::json!({"type":"error","message":"Could not save this reply. Reopen the chat."})));
+        }
     };
 
     let body = if survive_disconnect {
@@ -180,7 +199,7 @@ async fn question_survives_stream_and_persistence_handoff() {
     ]).boxed();
     let (tx, rx) = tokio::sync::oneshot::channel();
     let (done, persisted) = tokio::sync::oneshot::channel();
-    let response = into_ndjson_response(stream, tx, persisted, "next".into(), false);
+    let response = into_ndjson_response(stream, tx, persisted, "next".into(), false, true);
     let read = axum::body::to_bytes(response.into_body(), 4096);
     let persist = async {
         let TurnReply { full: text, question, .. } = rx.await.unwrap();
@@ -205,7 +224,7 @@ async fn reply_is_finished_after_the_client_disconnects() {
     };
     let (tx, rx) = tokio::sync::oneshot::channel();
     let (_done, persisted) = tokio::sync::oneshot::channel();
-    let response = into_ndjson_response(stream.boxed(), tx, persisted, "next".into(), true);
+    let response = into_ndjson_response(stream.boxed(), tx, persisted, "next".into(), true, true);
     next.send("Ahoj").unwrap();
     drop(response);
     tokio::task::yield_now().await;

@@ -127,6 +127,9 @@ pub struct UiPrefs {
     /// Local chat overrides keyed by bot UUID. No login data lives here.
     pub providers: std::collections::HashMap<String, crate::providers::Selection>,
     pub routes: std::collections::HashMap<String, boots_client::providers::ChatRoute>,
+    /// Remember the last private bot's choice for other unconfigured private chats.
+    pub last_provider_bot: Option<String>,
+    pub server_defaults: std::collections::HashSet<String>,
     /// Opt-in belongs to this pairing, never to the next signed-in account.
     pub phone_providers: std::collections::HashMap<String, Vec<crate::providers::Provider>>,
     pub(crate) sidebars: std::collections::HashMap<String, Sidebar>,
@@ -150,6 +153,8 @@ impl Default for UiPrefs {
             display_name: "You".into(),
             providers: Default::default(),
             routes: Default::default(),
+            last_provider_bot: None,
+            server_defaults: Default::default(),
             phone_providers: Default::default(),
             sidebars: Default::default(),
             bot_groups: Default::default(),
@@ -187,7 +192,31 @@ impl UiPrefs {
         true
     }
 
+    pub fn choice_for<'a>(&'a self, bot: &'a str, private: bool) -> &'a str {
+        if private && !self.providers.contains_key(bot) && !self.routes.contains_key(bot)
+            && !self.server_defaults.contains(bot)
+        {
+            return self.last_provider_bot.as_deref().unwrap_or(bot);
+        }
+        bot
+    }
+
+    pub fn remember_choice(&mut self, bot: &str) {
+        let source = self.choice_for(bot, true);
+        let desktop = self.providers.get(source).cloned();
+        let route = self.routes.get(source).cloned();
+        if let Some(desktop) = desktop {
+            self.providers.insert(bot.into(), desktop);
+        } else if let Some(route) = route {
+            self.routes.insert(bot.into(), route);
+        } else {
+            self.server_defaults.insert(bot.into());
+        }
+        self.last_provider_bot = Some(bot.into());
+    }
+
     pub fn select_route(&mut self, bot: String, route: boots_client::providers::ChatRoute) {
+        self.server_defaults.remove(&bot);
         self.providers.remove(&bot);
         self.routes.insert(bot, route);
     }
@@ -243,6 +272,24 @@ impl UiPrefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_private_chats_inherit_the_last_choice_without_changing_existing_or_shared_chats() {
+        use boots_client::providers::ChatRoute;
+        let mut prefs = UiPrefs::default();
+        prefs.remember_choice("default");
+        let route = ChatRoute::Personal { key_id: "id".into(), model: "model".into() };
+        prefs.select_route("one".into(), route.clone());
+        prefs.remember_choice("one");
+        let mut prefs: UiPrefs = serde_json::from_str(&serde_json::to_string(&prefs).unwrap()).unwrap();
+        assert_eq!(prefs.choice_for("new", true), "one");
+        assert_eq!(prefs.choice_for("shared", false), "shared");
+        assert_eq!(prefs.choice_for("default", true), "default");
+        prefs.remember_choice("new");
+        prefs.remember_choice("default");
+        assert_eq!(prefs.routes["new"], route);
+        assert_eq!(prefs.choice_for("other", true), "default");
+    }
 
     #[test]
     fn legacy_memberships_migrate_without_changing_pins() {

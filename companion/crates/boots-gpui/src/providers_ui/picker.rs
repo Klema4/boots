@@ -57,7 +57,9 @@ impl BootsApp {
                     .on_click(cx.listener(|app, _, _, cx| app.toggle_picker(cx)))
             })
             .child(icons::icon(
-                if matches!(self.router_selection(), Some(ChatRoute::Personal { .. })) {
+                if self.needs_provider() {
+                    IconName::Settings
+                } else if matches!(self.router_selection(), Some(ChatRoute::Personal { .. })) {
                     IconName::Lock
                 } else {
                     mark(active)
@@ -72,7 +74,7 @@ impl BootsApp {
             .into_any_element()
     }
 
-    fn toggle_picker(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_picker(&mut self, cx: &mut Context<Self>) {
         let opening = !self.provider_settings.picker.open;
         self.prepare_modal();
         self.provider_settings.picker.open = opening;
@@ -180,8 +182,7 @@ impl BootsApp {
             return;
         };
         self.prefs.select_route(id, route.clone());
-        self.sync_phone_providers();
-        self.prefs.save();
+        self.remember_provider();
         window.focus(&self.composer_field.read(cx).focus_handle(cx), cx);
         self.show_toast(format!("Selected {}", self.effective_chat_model()), cx);
     }
@@ -408,6 +409,13 @@ impl BootsApp {
                 }
             }
         }
+        if self.needs_provider() && ui.info.is_some() && !available {
+            list = list.child(message(if private {
+                "Add a provider in Provider settings or choose a desktop model below."
+            } else {
+                "Choose a desktop model for this shared chat."
+            }));
+        }
         if let Some(error) = ui.error {
             list = list.child(crate::widgets::error_notice(error));
         }
@@ -420,7 +428,7 @@ impl BootsApp {
             list = list.child(crate::widgets::error_notice("Connection removed. Choose another model."));
         }
         if let Some(ChatRoute::Server { model }) = selection
-            && !ui.allowed(model)
+            && self.server_available() && !ui.allowed(model)
         {
             list = list.child(crate::widgets::error_notice("Model no longer allowed. Choose a server model."));
         }
@@ -704,14 +712,14 @@ impl BootsApp {
                     .my(px(5.))
                     .bg(theme::border_subtle()),
             )
-            .child(self.model_row(
+            .when(self.server_available(), |el| el.child(self.model_row(
                 None,
                 String::new(),
                 "Boots server · Default".into(),
                 active.is_none() && selection.is_none(),
                 None,
                 cx,
-            ))
+            )))
             .child(provider_action(
                 "manage-models",
                 IconName::Settings,

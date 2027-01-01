@@ -969,16 +969,6 @@ async fn fetch_model_catalog() -> anyhow::Result<Vec<String>> {
     Ok(parsed.data.into_iter().map(|m| m.id).collect())
 }
 
-pub fn mock_stream(reply: String) -> BoxStream<'static, TurnEvent> {
-    async_stream::stream! {
-        for word in reply.split_whitespace() {
-            yield TurnEvent::TextDelta(format!("{word} "));
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
-    }
-    .boxed()
-}
-
 #[test]
 fn final_round_keeps_tool_results_but_omits_tools() {
     let mut messages = vec![

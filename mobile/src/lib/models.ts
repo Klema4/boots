@@ -46,7 +46,18 @@ export function validModelId(id: string) {
   return /^[a-zA-Z0-9_./:~-]{1,200}$/.test(id);
 }
 
+export function storedChoice(explicit: string | null, last: string | null): ChatRoute | undefined {
+  return JSON.parse(explicit ?? last ?? 'null') ?? undefined;
+}
+
+export function needsProvider(route?: ChatRoute, info?: Providers) {
+  if (!route || route.source === 'server') return !info?.server;
+  if (route.source === 'personal' && info) return !info.keys.some((k) => k.id === route.key_id);
+  return false;
+}
+
 export function routeName(route?: ChatRoute, info?: Providers) {
+  if (info && needsProvider(route, info)) return 'Choose a provider';
   if (!route) return 'Boots server · Default';
   if (route.source === 'desktop') {
     const offline = info && !info.desktop.includes(route.provider);
@@ -83,7 +94,11 @@ export function matchingProviders(providers: ApiProvider[], query: string) {
     .sort((a, b) => rank(a.id) - rank(b.id));
 }
 
-export function routeError(route: ChatRoute, status: number): string | undefined {
+export function routeError(route: ChatRoute | undefined, status: number): string | undefined {
+  if (!route || route.source === 'server') {
+    if (status === 503) return 'Server chat is unavailable. Open Models and add or select a provider.';
+    if (!route) return;
+  }
   if (route.source === 'desktop') {
     if (status === 503) return 'Your computer is offline or busy. Check Boots on your computer or choose another model.';
     if (status === 422 && route.provider === 'Antigravity') return 'Antigravity supports text only. Remove photos or choose another model.';

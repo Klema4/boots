@@ -21,11 +21,11 @@ impl Chat {
             .await?;
         crate::db::run_migrations(&pool).await?;
         let mut config = crate::config::Config::from_env()?;
-        // Without a key the server answers with a slow echo of the message.
         config.openrouter_api_key = None;
         config.data_dir = std::env::temp_dir().join("boots-chat-tests");
         let models = crate::models::ModelRegistry::load(None)?;
-        let state = AppState::new(pool.clone(), config, models, Default::default());
+        let mut state = AppState::new(pool.clone(), config, models, Default::default());
+        serve_chat(&mut state).await?;
         let owner = new_entity_id();
         sqlx::query("INSERT INTO principals(id,created_at) VALUES(?,1)")
             .bind(owner.as_bytes().as_slice())
@@ -144,5 +144,45 @@ async fn bot_changes_touch_only_the_sent_fields() -> anyhow::Result<()> {
     call(&chat.app, "PATCH", &path, &chat.token, json!({"name":"x"}), 404).await;
     let unchanged = patch(json!({}), 200).await;
     assert_eq!(unchanged["name"], "Petra");
+    Ok(())
+}
+
+/// Only tests that need a stream get an explicit local provider.
+pub(crate) async fn serve_chat(state: &mut AppState) -> anyhow::Result<()> {
+    use axum::{Json, routing::post};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    state.test_chat_endpoint = Some(format!("http://{}/", listener.local_addr()?));
+    std::sync::Arc::make_mut(&mut state.config).openrouter_api_key = Some("fixture".into());
+    let app = Router::new().route("/", post(|Json(body): Json<Value>| async move {
+        let messages = body["messages"].as_array().unwrap();
+        let text = messages.last().unwrap()["content"].as_str().unwrap_or("image").to_owned();
+        Body::from_stream(async_stream::stream! {
+            for word in text.split_inclusive(' ') {
+                let delta = json!({"choices":[{"delta":{"content":word}}]});
+                yield Ok::<_, std::convert::Infallible>(format!("data: {delta}\n\n"));
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+            yield Ok("data: [DONE]\n\n".to_owned());
+        })
+    }));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    Ok(())
+}
+
+#[tokio::test]
+async fn long_reply_streams_as_separate_saved_messages() -> anyhow::Result<()> {
+    let chat = Chat::new().await?;
+    let first = "ě".repeat(330);
+    let text = format!("{first}\n\nDruhá zpráva.");
+    let response = chat.send(&text).await;
+    let bytes = axum::body::to_bytes(response.into_body(), 8192).await?;
+    let events: Vec<_> = std::str::from_utf8(&bytes)?.lines().filter_map(boots_stream::parse_ndjson_line).collect();
+    assert_eq!(events.iter().filter(|e| e.event_type == "message.break").count(), 1);
+    let saved = chat.finished().await;
+    assert_eq!(saved["messages"][1]["content"], first);
+    assert_eq!(saved["messages"][2]["content"], "Druhá zpráva.");
+    assert_eq!(saved["messages"][2]["seq"], 3);
+    drop(chat.send("Další").await);
+    assert_eq!(chat.finished().await["messages"][4]["seq"], 5);
     Ok(())
 }

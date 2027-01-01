@@ -160,7 +160,7 @@ export class Api {
         signal,
       },
     );
-    if (!response.ok) throw await explain(response, body.route && routeError(body.route, response.status));
+    if (!response.ok) throw await explain(response, routeError(body.route, response.status));
     const reader = response.body!.getReader();
     const lines = new LineReader();
     while (true) {

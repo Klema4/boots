@@ -7,10 +7,33 @@ use std::{ops::Range, rc::Rc};
 use crate::{icons::IconName, line_input, theme};
 use gpui::{MouseDownEvent, px};
 
+#[derive(Clone, Copy)]
+enum Anchor {
+    Caret(usize),
+    Word(usize, usize),
+}
+
+impl Anchor {
+    fn extend(self, text: &str, at: usize) -> Range<usize> {
+        match self {
+            Self::Caret(start) => start.min(at)..start.max(at),
+            Self::Word(start, end) => {
+                let word = line_input::word_at(text, at);
+                let range = start.min(word.start)..end.max(word.end);
+                if at >= end && text[word].trim().is_empty() {
+                    start..start + text[range].trim_end().len()
+                } else {
+                    range
+                }
+            }
+        }
+    }
+}
+
 struct Selection {
     menu: Option<Point<Pixels>>,
     focus: FocusHandle,
-    anchor: Option<usize>,
+    anchor: Option<Anchor>,
     range: Range<usize>,
 }
 
@@ -111,7 +134,7 @@ impl Runs {
             return self.text.len();
         }
         let local = layout.index_for_position(point).unwrap_or_else(|i| i);
-        (start + local).min(self.text.len())
+        self.text.floor_char_boundary((start + local).min(self.text.len()))
     }
 }
 
@@ -181,7 +204,7 @@ impl BubbleSelection {
                 drag.update(cx, |s, cx| {
                     let anchor = s.anchor.take().unwrap();
                     let end = positions.index(ev.position);
-                    s.range = anchor.min(end)..anchor.max(end);
+                    s.range = anchor.extend(&positions.text, end);
                     cx.notify();
                 });
             }
@@ -195,6 +218,8 @@ impl BubbleSelection {
             .key_context("BubbleText")
             .cursor_text()
             .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
                 window.focus(&focus, cx);
                 let at = hit.index(ev.position);
                 down.update(cx, |s, cx| {
@@ -202,10 +227,14 @@ impl BubbleSelection {
                     s.anchor = None;
                     s.range = match ev.click_count {
                         1 => {
-                            s.anchor = Some(at);
+                            s.anchor = Some(Anchor::Caret(at));
                             at..at
                         }
-                        2 => line_input::word_at(&hit.text, at),
+                        2 => {
+                            let word = line_input::word_at(&hit.text, at);
+                            s.anchor = Some(Anchor::Word(word.start, word.end));
+                            word
+                        }
                         _ => 0..len,
                     };
                     cx.notify();
@@ -228,7 +257,7 @@ impl BubbleSelection {
             .on_mouse_move(move |ev, _, cx| {
                 if let Some(anchor) = moving.read(cx).anchor {
                     let end = layout.index(ev.position);
-                    let range = anchor.min(end)..anchor.max(end);
+                    let range = anchor.extend(&layout.text, end);
                     if moving.read(cx).range != range {
                         moving.update(cx, |s, cx| {
                             s.range = range;
@@ -354,4 +383,14 @@ fn copied_text_preserves_paragraphs_and_code_without_markdown_delimiters() {
         runs.text,
         "Příliš žluťoučký kůň.\n\nViz kód, PR (#123).\nlet x = 1;\n    x\nKonec."
     );
+}
+
+#[test]
+fn double_click_drag_extends_by_whole_words_in_both_directions() {
+    let text = "Příliš žluťoučký kůň.";
+    let word = line_input::word_at(text, text.find('ť').unwrap());
+    let anchor = Anchor::Word(word.start, word.end);
+    assert_eq!(&text[anchor.extend(text, word.start)], "žluťoučký");
+    assert_eq!(&text[anchor.extend(text, 1)], "Příliš žluťoučký");
+    assert_eq!(&text[anchor.extend(text, text.find('ů').unwrap())], "žluťoučký kůň");
 }

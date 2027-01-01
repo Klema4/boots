@@ -114,6 +114,7 @@ export function useChat(session: string | undefined, onError: (text: string) => 
         key: `${seq}`, seq, role, content, created_at: now, reactions: [], images: [], tools: [],
       });
       const question: Line = { ...draft(last + 1, 'user', text), images };
+      const complete: Line[] = [];
       let reply = draft(last + 2, 'assistant', '');
       if (!reaction_to) setLines((current) => [...(current ?? []), question, reply]);
       setReplying(true);
@@ -124,13 +125,16 @@ export function useChat(session: string | undefined, onError: (text: string) => 
       const paint = () => {
         frame = null;
         if (reaction_to) return;
-        const next = reply;
-        setLines((current) => current && [...current.slice(0, -1), next]);
+        const next = [...complete, reply];
+        setLines((current) => current && [...current.filter((l) => l.seq <= last + 1), ...next]);
       };
       const apply = (event: StreamEvent) => {
         if (event.type === 'turn.completed') {
           finished = true;
           token.current = event.continuation_token ?? token.current;
+        } else if (event.type === 'message.break') {
+          complete.push({ ...reply, content: reply.content.trimEnd() });
+          reply = draft(reply.seq + 1, 'assistant', '');
         } else if (event.type === 'error') {
           throw new TurnError(event.message || 'The reply failed.');
         } else {
@@ -186,13 +190,13 @@ export function useChat(session: string | undefined, onError: (text: string) => 
   }, [api, session]);
 
   const react = useCallback(
-    async (seq: number, emoji: string, route?: ChatRoute) => {
+    async (seq: number, emoji: string, route?: ChatRoute, allowReply = true) => {
       if (!session) return;
       try {
         const { reactions, added } = await api.react(session, seq, emoji);
         if (sessionRef.current !== session) return;
         setLines((current) => current && current.map((l) => (l.seq === seq ? { ...l, reactions } : l)));
-        if (added && !replying && lines?.some((l) => l.seq === seq && l.role === 'assistant')) {
+        if (allowReply && added && !replying && lines?.some((l) => l.seq === seq && l.role === 'assistant')) {
           await send('', [], route, [seq, emoji]);
         }
       } catch (e) {

@@ -221,6 +221,22 @@ pub(crate) struct ChatLine {
 }
 
 impl ChatLine {
+    fn assistant(seq: Option<i64>) -> Self {
+        Self {
+            author: None,
+            routine: None,
+            choices: None,
+            seq,
+            role: Role::Assistant,
+            text: String::new(),
+            images: Vec::new(),
+            reactions: Vec::new(),
+            dialogue: None,
+            tool_calls: Vec::new(),
+            tools_expanded: false,
+        }
+    }
+
     fn apply_delta(&mut self, event: StreamItem) {
         match event {
             StreamItem::DialogueUpdated(d) => self.dialogue = Some(d),
@@ -266,7 +282,7 @@ impl ChatLine {
                     self.tool_calls.push(completed);
                 }
             }
-            StreamItem::TurnCompleted { .. } => unreachable!("handled by the chat session"),
+            StreamItem::MessageBreak | StreamItem::TurnCompleted { .. } => unreachable!("handled by the chat session"),
         }
     }
 }
@@ -866,7 +882,7 @@ impl BootsApp {
                 let target = app.messages.iter_mut().find(|m| m.seq == Some(resp.seq))?;
                 target.reactions = resp.reactions;
                 cx.notify();
-                if !assistant || !resp.added || app.streaming || app.continuation_token != continuation {
+                if !assistant || !resp.added || app.streaming || app.needs_provider() || app.continuation_token != continuation {
                     return None;
                 }
                 let token = continuation?;
@@ -1557,6 +1573,8 @@ impl BootsApp {
         self.finish_reply();
         self.live_task = None;
         self.removal = None;
+        self.prefs.last_provider_bot = None;
+        self.prefs.server_defaults.clear();
         self.prefs.providers.clear();
         self.prefs.routes.clear();
         self.prefs.phone_providers.clear();
@@ -2290,6 +2308,10 @@ impl BootsApp {
                     let _ = this.update(cx, |app, cx| {
                         app.bots.retain(|b| b.id != bot_id);
                         app.prefs.pinned_bot_ids.retain(|id| id != &bot_id);
+                        if app.prefs.last_provider_bot.as_ref() == Some(&bot_id) {
+                            app.prefs.last_provider_bot = None;
+                        }
+                        app.prefs.server_defaults.remove(&bot_id);
                         app.prefs.providers.remove(&bot_id);
                         app.prefs.routes.remove(&bot_id);
                         app.sync_phone_providers();
@@ -2612,16 +2634,20 @@ impl BootsApp {
         }
         let desktop = selection.is_some();
         let route = self.router_selection().cloned();
-        if matches!(
-            route,
-            Some(boots_client::providers::ChatRoute::Personal { .. })
-        ) && !self.selected_bot().is_some_and(|b| b.owned && !b.shared)
-        {
-            self.show_error("Choose a desktop subscription or server model for this shared bot", cx);
+        if self.needs_provider() {
+            if !self.provider_settings.picker.open {
+                self.toggle_picker(cx);
+            }
+            let hint = if self.selected_bot().is_some_and(|bot| bot.shared) {
+                "Choose an available model for this shared chat."
+            } else {
+                "Choose a model or add a provider in Provider settings."
+            };
+            self.show_toast(hint, cx);
             return;
         }
-        let routed = route.is_some();
-        let mut retry_files = (desktop || routed).then(|| self.attachments.clone());
+        self.remember_provider();
+        let mut retry_files = Some(self.attachments.clone());
         let mut payload = String::new();
         if let Some(quote) = self.reply_preview.take() {
             let short = theme::truncate_preview(&quote, 220);
@@ -2688,19 +2714,7 @@ impl BootsApp {
             tool_calls: Vec::new(),
             tools_expanded: false,
         });
-        self.messages.push(ChatLine {
-            author: None,
-            routine: None,
-            choices: None,
-            seq: Some(next_seq + 1),
-            role: Role::Assistant,
-            text: String::new(),
-            images: Vec::new(),
-            reactions: Vec::new(),
-            dialogue: None,
-            tool_calls: Vec::new(),
-            tools_expanded: false,
-        });
+        self.messages.push(ChatLine::assistant(Some(next_seq + 1)));
         self.turn_motion = Some(crate::motion::Turn::new(cx.background_executor().now()));
         self.streaming = true;
         self.chat_scroll.scroll_to_bottom();
@@ -2746,22 +2760,27 @@ impl BootsApp {
                             }
                             Err(error) => {
                                 app.finish_reply();
-                                if desktop || routed || app.selected_bot().is_some_and(|b| b.shared)
-                                {
-                                    if app.composer_field.read(cx).text().is_empty() {
-                                        if app.attachments.is_empty() && let Some(files) = retry_files.take() {
-                                            app.attachments = files;
-                                        }
-                                        app.composer_field.update(cx, |f, cx| {
-                                            f.set_content(raw_text.clone(), cx)
-                                        });
+                                if app.composer_field.read(cx).text().is_empty() {
+                                    if app.attachments.is_empty() && let Some(files) = retry_files.take() {
+                                        app.attachments = files;
                                     }
-                                    if let Some(sid) = app.session_id.clone() {
-                                        app.open_existing_session(&sid, cx);
-                                    }
+                                    app.composer_field.update(cx, |f, cx| {
+                                        f.set_content(raw_text.clone(), cx)
+                                    });
+                                }
+                                if let Some(sid) = app.session_id.clone() {
+                                    app.open_existing_session(&sid, cx);
                                 }
                                 app.show_error(format!("Reply failed: {error}"), cx);
                                 break;
+                            }
+                            Ok(StreamItem::MessageBreak) => {
+                                if let Some(line) = app.messages.last_mut() {
+                                    line.text.truncate(line.text.trim_end().len());
+                                    let next = line.seq.map(|n| n + 1);
+                                    app.messages.push(ChatLine::assistant(next));
+                                    app.turn_motion = None;
+                                }
                             }
                             Ok(event) => {
                                 if let StreamItem::ToolCompleted { tool, ok: true, .. } = &event
@@ -2895,6 +2914,9 @@ impl BootsApp {
             } else {
                 format!("{label} · {}", selection.model)
             };
+        }
+        if self.needs_provider() {
+            return "Choose a provider".into();
         }
         match self.router_selection() {
             Some(boots_client::providers::ChatRoute::Server { model }) => model.clone(),
@@ -3676,8 +3698,10 @@ impl BootsApp {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.attach_paths(paths.0.iter().cloned().collect(), cx);
             }))
-            .on_action(cx.listener(|this, _: &SendMessage, _, cx| {
-                if !this.prefs.send_with_cmd_enter {
+            .on_action(cx.listener(|this, _: &SendMessage, window, cx| {
+                if this.prefs.send_with_cmd_enter {
+                    this.composer_field.update(cx, |field, cx| field.insert_newline(window, cx));
+                } else {
                     this.send_message(cx);
                 }
             }))
@@ -4612,6 +4636,7 @@ impl BootsApp {
         use futures::StreamExt;
         let Ok(client) = self.client() else { return };
         self.sync_phone_providers();
+        self.refresh_router(false, cx);
         let (events, connection) = runtime::live_events(client.clone());
         let (tx, missed) = futures::channel::mpsc::channel(1);
         self.routines.chat_refresh = Some(tx);
@@ -4619,10 +4644,10 @@ impl BootsApp {
         self.live_task = Some(cx.spawn(async move |this, cx| {
             let _connection = connection;
             while let Some(event) = events.next().await {
-                if event == LiveEvent::Providers {
+                if matches!(event, LiveEvent::Providers | LiveEvent::Sync) {
                     if this
                         .update(cx, |app, cx| {
-                            if app.provider_settings.picker.open {
+                            if !matches!(app.overlay, Overlay::Settings(SettingsTab::Models)) {
                                 app.refresh_router(false, cx);
                             }
                         })
@@ -4630,7 +4655,7 @@ impl BootsApp {
                     {
                         break;
                     }
-                    continue;
+                    if event == LiveEvent::Providers { continue; }
                 }
                 if event == LiveEvent::Routines {
                     if this.update(cx, |app, cx| app.refresh_routines(cx)).is_err() {

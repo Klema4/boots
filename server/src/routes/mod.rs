@@ -53,6 +53,6 @@ async fn info() -> Json<InfoResponse> {
     })
 }
 #[cfg(test)]
-mod chat_tests;
+pub(crate) mod chat_tests;
 #[cfg(test)]
 mod multiplayer;

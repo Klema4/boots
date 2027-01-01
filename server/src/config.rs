@@ -45,7 +45,7 @@ impl Config {
         if openrouter_api_key.is_some() {
             tracing::info!("OPENROUTER_API_KEY set — live chat enabled");
         } else {
-            tracing::warn!("OPENROUTER_API_KEY unset — server chat uses mock replies, desktop providers remain available");
+            tracing::warn!("OPENROUTER_API_KEY unset — users must select a personal or desktop provider for chat");
         }
 
         Ok(Self {

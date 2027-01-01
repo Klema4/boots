@@ -38,12 +38,13 @@ async fn shared_chats_follow_membership_and_keep_account_data_private() -> anyho
     let mut config = crate::config::Config::from_env()?;
     config.openrouter_api_key = None;
     config.allow_registration = false;
-    let s = AppState::new(
+    let mut s = AppState::new(
         pool.clone(),
         config,
         crate::models::ModelRegistry::load(None)?,
         Default::default(),
     );
+    crate::routes::chat_tests::serve_chat(&mut s).await?;
     let owner = new_entity_id();
     sqlx::query("INSERT INTO principals(id,created_at,is_admin) VALUES(?,1,1)")
         .bind(owner.as_bytes().as_slice())
@@ -275,12 +276,13 @@ async fn websocket_follows_access_and_reconnects_to_current_history() -> anyhow:
     crate::db::run_migrations(&pool).await?;
     let mut config = crate::config::Config::from_env()?;
     config.openrouter_api_key = None;
-    let state = AppState::new(
+    let mut state = AppState::new(
         pool.clone(),
         config,
         crate::models::ModelRegistry::load(None)?,
         Default::default(),
     );
+    crate::routes::chat_tests::serve_chat(&mut state).await?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let base = BootsClient::new(format!("http://{}", listener.local_addr()?));
     let api = super::api_v1().with_state(state.clone());

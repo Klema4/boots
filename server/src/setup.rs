@@ -68,7 +68,7 @@ pub async fn run_setup(opts: SetupOptions) -> anyhow::Result<()> {
     let openrouter_key = if opts.non_interactive {
         opts.openrouter_key.clone()
     } else {
-        let key = Password::new("OpenRouter API key (leave empty for mock replies):")
+        let key = Password::new("OpenRouter API key (optional if users connect their own providers):")
             .without_confirmation()
             .prompt_skippable()
             .context("openrouter key")?;

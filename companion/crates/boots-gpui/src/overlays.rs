@@ -892,7 +892,7 @@ impl BootsApp {
             .child(rail_card(vec![
                 settings_row(
                     if cfg!(target_os = "macos") { "Send with ⌘↩" } else { "Send with Ctrl+Enter" },
-                    Some("Enter alone won’t send a message"),
+                    Some("Shift+Enter always adds a line. Enable this to use Enter for a new line too."),
                     false,
                     toggle_switch(
                         "set-cmd-enter",
@@ -1135,7 +1135,7 @@ impl BootsApp {
             .flex_col()
             .child(self.render_providers(accent, cx))
             .child(self.router_settings(accent, cx))
-            .when(self.admin(), |el| {
+            .when(self.admin() && self.server_available(), |el| {
                 el.child(settings_group_title("Server defaults")).child(
                     panel()
                         .p(px(14.))
@@ -1188,7 +1188,7 @@ impl BootsApp {
                         ))),
                 )
             })
-            .child(settings_group_title("Task models"))
+            .when(self.server_available(), |el| el.child(settings_group_title("Task models"))
             .child(rail_card(if roles.is_empty() {
                 vec![
                     div()
@@ -1236,7 +1236,7 @@ impl BootsApp {
                             .into_any_element()
                     })
                     .collect()
-            }))
+            })))
     }
 
     pub(crate) fn open_bot_dialog(
@@ -1558,7 +1558,7 @@ impl BootsApp {
                 move |shape, _, cx| view.update(cx, |app, cx| app.set_active_bot_shape(shape, cx)),
                 move |hex, _, cx| colors.update(cx, |app, cx| app.set_active_bot_color(hex, cx)),
             ))
-            .child(
+            .when(self.server_available(), |el| el.child(
                 div()
                     .flex()
                     .gap(px(12.))
@@ -1580,7 +1580,7 @@ impl BootsApp {
                                 self.edit_sub_model_field.clone(),
                             )),
                     ),
-            )
+            ))
     }
 
     fn render_settings_usage(&self) -> impl IntoElement {

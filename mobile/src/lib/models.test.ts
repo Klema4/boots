@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canSaveModelKey, acceptsModelId, validModelId, matchingModels, matchingProviders, routeError, routeName, type ChatRoute, type Providers } from './models.ts';
+import { needsProvider, storedChoice, canSaveModelKey, acceptsModelId, validModelId, matchingModels, matchingProviders, routeError, routeName, type ChatRoute, type Providers } from './models.ts';
 
 const info: Providers = {
   keys: [{ id: 'key-1', label: 'Work' }],
@@ -78,4 +78,18 @@ test('manual IDs never mix subscription and metered catalogs', () => {
   for (const id of ['', 'a?key=oops', 'model\ninstructions', 'x'.repeat(201)]) {
     assert.equal(validModelId(id), false);
   }
+});
+
+test('private choices survive a restart and an explicit default wins over the last provider', () => {
+  const choice: ChatRoute = { source: 'personal', key_id: 'key-1', model: 'small/one' };
+  const last = JSON.stringify(choice);
+  assert.deepEqual(storedChoice(null, last), choice);
+  assert.equal(storedChoice('null', last), undefined);
+  assert.deepEqual(storedChoice(last, null), choice);
+  const offline = { ...info, server: false };
+  assert.equal(needsProvider(choice, offline), false);
+  assert.equal(needsProvider(choice, { ...offline, keys: [] }), true);
+  assert.equal(needsProvider(undefined, offline), true);
+  assert.equal(routeName({ source: 'server', model: 'old' }, offline), 'Choose a provider');
+  assert.match(routeError(undefined, 503)!, /add or select/);
 });

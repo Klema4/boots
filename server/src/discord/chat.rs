@@ -446,7 +446,12 @@ impl Chat {
         let answer = match result {
             Ok(answer) => answer,
             Err(status) => {
-                place.send(link, "Boots could not answer. Try again.", json!([])).await?;
+                let message = if status == StatusCode::SERVICE_UNAVAILABLE {
+                    "Discord chat needs an OpenRouter key on the Boots server. Ask the server owner to configure it."
+                } else {
+                    "Boots could not answer. Try again."
+                };
+                place.send(link, message, json!([])).await?;
                 bail!("turn failed: {status}");
             }
         };

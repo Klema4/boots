@@ -2743,33 +2743,25 @@ impl BootsApp {
             .flex_col()
             .child(settings_group_title("Connected apps for this bot"))
             .child(rail_card(if connected.is_empty() {
-                vec![
-                    div()
-                        .w_full()
-                        .px(px(16.))
-                        .py(px(16.))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(12.))
-                        .child(
-                            div()
-                                .text_size(px(theme::CAPTION))
-                                .text_color(theme::text_muted())
-                                .child("No apps connected yet. Connect Gmail, GitHub, and more in Connectors."),
-                        )
-                        .child(compact_button(
-                            "bp-open-connectors",
-                            "Open Connectors",
-                            Some(accent),
-                            true,
-                            cx.listener(|this, _, window, cx| {
-                                this.open_connectors(window, cx);
-                            }),
-                        ))
-                        .into_any_element(),
-                ]
+                vec![div()
+                    .p(px(18.))
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .child(icons::icon(icons::IconName::Plug, 24., theme::text_secondary()))
+                    .child(div().flex_1().min_w_0().flex().flex_col().gap(px(3.))
+                        .child(div().text_size(px(theme::LABEL)).font_weight(FontWeight::MEDIUM)
+                            .text_color(theme::text_primary()).child("No apps connected"))
+                        .child(div().text_size(px(theme::CAPTION)).line_height(px(18.))
+                            .text_color(theme::text_secondary()).child("Connect Gmail, GitHub or another app to use it in chat.")))
+                    .child(compact_button(
+                        "bp-open-connectors",
+                        "Connect an app",
+                        Some(accent),
+                        true,
+                        cx.listener(|this, _, window, cx| this.open_connectors(window, cx)),
+                    ))
+                    .into_any_element()]
             } else {
                 connected
                     .iter()
@@ -2860,7 +2852,7 @@ impl BootsApp {
                     })
                     .collect()
             }))
-            .child(
+            .when(!connected.is_empty(), |el| el.child(
                 div().pt(px(12.)).flex().justify_end().child(compact_button(
                     "bp-manage-connectors",
                     "Manage connectors",
@@ -2870,7 +2862,7 @@ impl BootsApp {
                         this.manage_connectors(window, cx);
                     }),
                 )),
-            )
+            ))
     }
 }
 
