@@ -52,7 +52,7 @@ impl gpui::AssetSource for TablerAssetSource {
 
 fn main() {
     runtime::init();
-    application()
-        .with_assets(TablerAssetSource)
-        .run(app::init);
+    let app = application().with_assets(TablerAssetSource);
+    app.on_reopen(app::reopen);
+    app.run(app::init);
 }

@@ -209,6 +209,8 @@ impl BootsApp {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_root_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_root_mouse_up))
             .on_action(cx.listener(Self::on_escape))
+            .on_action(cx.listener(Self::on_form_tab))
+            .on_action(cx.listener(Self::on_form_tab_prev))
             .map(|el| self.dismiss_menus_on_click(el, cx))
             .when(panes.left_space > 0., |el| {
                 el.child(crate::motion::drawer(sidebar, panes.left_space, true, sidebar_open))
@@ -263,7 +265,16 @@ impl BootsApp {
                 ))
             })
             .when_some(self.render_bot_menu(layer, frame, cx), |el, menu| el.child(menu))
-            .children(self.render_dialog(overlay, frame, window, cx))
+            .children(self.render_dialog(overlay, frame, window, cx).map(|dialog| {
+                div()
+                    .id("dialog")
+                    .absolute()
+                    .inset_0()
+                    .track_focus(&self.dialog_focus)
+                    .role(gpui::Role::Dialog)
+                    .aria_label(overlay.title())
+                    .child(dialog)
+            }))
             .when_some(self.removal.as_ref(), |el, request| {
                 el.child(self.render_bot_removal(request, cx))
             })

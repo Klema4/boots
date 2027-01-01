@@ -56,7 +56,74 @@ pub(super) fn sample(messages: usize, cx: &mut Context<BootsApp>) -> BootsApp {
 
 pub(super) fn open(messages: usize, cx: &mut TestAppContext) -> (Entity<BootsApp>, &mut VisualTestContext) {
     cx.update(startup::install);
-    cx.add_window_view(|_, cx| sample(messages, cx))
+    cx.add_window_view(|window, cx| {
+        startup::watch_window(window, cx);
+        sample(messages, cx)
+    })
+}
+
+/// The field with keyboard focus, or a place in a dialog.
+fn focused(app: &Entity<BootsApp>, cx: &mut VisualTestContext) -> &'static str {
+    cx.update(|window, cx| {
+        let app = app.read(cx);
+        let is = |field: &Entity<LineInput>| field.read(cx).focus_handle(cx).is_focused(window);
+        if is(&app.composer_field) {
+            "message"
+        } else if is(&app.search_field) {
+            "search"
+        } else if app.dialog_focus.contains_focused(window, cx) {
+            "dialog"
+        } else if window.focused(cx).is_some() {
+            "other"
+        } else {
+            "nothing"
+        }
+    })
+}
+
+#[gpui::test]
+fn app_shortcuts_work_without_focus(cx: &mut TestAppContext) {
+    let (app, cx) = open(2, cx);
+    let main = |key: &str| line_input::Platform::CURRENT.main(key);
+    assert_eq!(focused(&app, cx), "nothing");
+    cx.simulate_keystrokes(&main("b"));
+    assert!(!app.read_with(cx, |app, _| app.prefs.sidebar_open));
+    cx.simulate_keystrokes(&main("f"));
+    assert!(app.read_with(cx, |app, _| app.prefs.sidebar_open && app.search_open));
+    assert_eq!(focused(&app, cx), "search");
+    cx.simulate_keystrokes(&main(","));
+    assert!(app.read_with(cx, |app, _| matches!(app.overlay, Overlay::Settings(_))));
+    assert_eq!(focused(&app, cx), "dialog");
+}
+
+#[gpui::test]
+fn tab_stays_in_a_dialog_and_comes_back(cx: &mut TestAppContext) {
+    let (app, cx) = open(2, cx);
+    cx.simulate_keystrokes(&line_input::Platform::CURRENT.main(","));
+    for key in ["tab", "shift-tab"] {
+        for _ in 0..40 {
+            cx.simulate_keystrokes(key);
+            assert_eq!(focused(&app, cx), "dialog");
+        }
+    }
+    cx.simulate_keystrokes("escape");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert!(app.read_with(cx, |app, _| app.overlay == Overlay::None));
+    assert_eq!(focused(&app, cx), "message");
+}
+
+/// The same key must not do two things in one place on any platform.
+#[gpui::test]
+fn no_shortcut_is_bound_twice(cx: &mut TestAppContext) {
+    use line_input::Platform;
+    for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
+        let mut seen = std::collections::HashSet::new();
+        for key in cx.update(|cx| startup::shortcuts(platform, cx)) {
+            let name = format!("{:?} {:?}", key.keystrokes(), key.predicate());
+            assert!(seen.insert(name.clone()), "{platform:?}: {name}");
+        }
+    }
 }
 
 #[gpui::test]

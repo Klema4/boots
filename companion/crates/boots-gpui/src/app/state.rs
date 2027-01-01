@@ -79,6 +79,22 @@ pub(crate) enum Overlay {
     Bot(BotTab),
 }
 
+impl Overlay {
+    /// The name of the dialog for screen readers.
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::CreateBot => "New bot",
+            Self::Routine => "Routine",
+            Self::Memory => "Memory",
+            Self::Vault => "Vault",
+            Self::Connectors => "Connectors",
+            Self::Settings(_) => "Settings",
+            Self::Bot(_) => "Bot",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Role {
     User,

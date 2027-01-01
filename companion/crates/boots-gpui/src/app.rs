@@ -67,7 +67,7 @@ mod view;
 mod tests;
 
 use attachments::*;
-pub use startup::init;
+pub use startup::{init, reopen};
 pub(crate) use state::*;
 use view::{Shell, content_size};
 
@@ -85,6 +85,16 @@ actions!(
         PairSubmit,
         CancelOverlay,
         ToggleSidebar,
+        NewChat,
+        FindBot,
+        OpenSettings,
+        CloseWindow,
+        Minimize,
+        Zoom,
+        ToggleFullScreen,
+        Hide,
+        HideOthers,
+        ShowAll,
         Quit
     ]
 );
@@ -233,6 +243,8 @@ pub struct BootsApp {
     pub(crate) chat_scroll: ScrollHandle,
     chat_drag: Option<ChatDrag>,
     pub(crate) settings_focus: FocusHandle,
+    /// Around every dialog.
+    dialog_focus: FocusHandle,
     pub(crate) removal: Option<BotRemoval>,
     unread_bots: std::collections::HashSet<String>,
     pub(crate) last_session_by_bot: std::collections::HashMap<String, String>,
@@ -431,6 +443,7 @@ impl BootsApp {
             chat_scroll: ScrollHandle::new(),
             chat_drag: None,
             settings_focus: cx.focus_handle(),
+            dialog_focus: cx.focus_handle(),
             removal: None,
             unread_bots: Default::default(),
             last_session_by_bot: std::collections::HashMap::new(),
@@ -516,11 +529,62 @@ impl BootsApp {
     }
 
     pub(crate) fn on_form_tab(&mut self, _: &FormTab, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus_next(cx);
+        self.move_focus(Window::focus_next, window, cx);
     }
 
     pub(crate) fn on_form_tab_prev(&mut self, _: &FormTabPrev, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus_prev(cx);
+        self.move_focus(Window::focus_prev, window, cx);
+    }
+
+    /// Tab stays inside the dialog on top, because what is under it cannot be used.
+    fn move_focus(&self, step: fn(&mut Window, &mut App), window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = if let Some(photo) = &self.photo {
+            Some(photo.focus.clone())
+        } else if let Some(removal) = &self.removal {
+            Some(removal.focus.clone())
+        } else {
+            (self.overlay != Overlay::None).then(|| self.dialog_focus.clone())
+        };
+        let before = window.focused(cx);
+        let mut first = None;
+        loop {
+            step(window, cx);
+            if dialog.as_ref().is_none_or(|dialog| dialog.contains_focused(window, cx)) {
+                return;
+            }
+            let now = window.focused(cx);
+            if now.is_none() || now == first {
+                break; // Nothing in the dialog takes focus.
+            }
+            first = first.or(now);
+        }
+        if let Some(before) = before {
+            window.focus(&before, cx);
+        }
+    }
+
+    /// A closed dialog or menu takes its focus with it. Keyboard users continue from
+    /// the nearest place that is still there, which is usually the message field.
+    fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.screen != Screen::Main || self.desktop.is_some() {
+            return;
+        }
+        let focus = window
+            .focus_lost_restore_target(cx)
+            .unwrap_or_else(|| self.composer_field.read(cx).focus_handle(cx));
+        window.focus(&focus, cx);
+    }
+
+    fn find_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.screen != Screen::Main || self.overlay != Overlay::None {
+            return;
+        }
+        if !self.prefs.sidebar_open {
+            self.toggle_sidebar(window, cx);
+        }
+        self.search_open = true;
+        window.focus(&self.search_field.read(cx).focus_handle(cx), cx);
+        cx.notify();
     }
 
     pub(crate) fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
