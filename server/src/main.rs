@@ -6,6 +6,7 @@ mod db;
 mod desktop;
 mod discord;
 mod ids;
+mod logging;
 mod memory;
 mod model_settings;
 mod models;
@@ -19,19 +20,18 @@ mod state;
 mod vault;
 
 use anyhow::Context;
-use axum::{Router, routing::get};
+use axum::{Router, extract::Request, middleware::{self, Next}, response::Response, routing::get};
 use clap::{Parser, Subcommand};
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::time::Instant;
 use tower_http::{
     CompressionLevel,
     compression::{
         CompressionLayer,
         predicate::{DefaultPredicate, NotForContentType, Predicate},
     },
-    trace::TraceLayer,
 };
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::config::Config;
 use crate::model_settings::{load_global, save_global};
@@ -58,6 +58,11 @@ enum Commands {
     },
     /// Show a one-time code, also as a QR code, that signs a device in to the admin account.
     Pair,
+    /// Print recent lines from the server log file.
+    Logs {
+        #[arg(short = 'n', long, default_value_t = 100)]
+        lines: usize,
+    },
     /// Interactive first-run setup (TUI)
     Setup {
         /// Path to secrets.env
@@ -134,6 +139,11 @@ async fn main() -> anyhow::Result<()> {
             db::run_migrations(&pool).await?;
             setup::print_pairing(&pool, config.public_url.as_deref()).await
         }
+        Commands::Logs { lines } => {
+            setup::ensure_config_loaded();
+            let config = Config::from_env()?;
+            logging::print_tail(&config.data_dir, lines)
+        }
         Commands::Serve => serve().await,
     }
 }
@@ -160,16 +170,59 @@ async fn watch_updates(state: AppState) {
     }
 }
 
+async fn http_request_log(req: Request, next: Next) -> Response {
+    let method = req.method().clone();
+    // Log path only — never query strings, which may carry OAuth or callback tokens.
+    let path = req.uri().path().to_owned();
+    let host = req
+        .headers()
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("-")
+        .to_owned();
+    let forwarded_proto = req
+        .headers()
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("-")
+        .to_owned();
+    let forwarded_for = req
+        .headers()
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(str::trim)
+        .unwrap_or("-")
+        .to_owned();
+
+    let started = Instant::now();
+    let response = next.run(req).await;
+    let status = response.status().as_u16();
+    let latency_ms = started.elapsed().as_millis() as u64;
+
+    if status >= 500 {
+        tracing::error!(%method, %path, status, latency_ms, %host, %forwarded_proto, %forwarded_for, "http request failed");
+    } else if status >= 400 {
+        tracing::warn!(%method, %path, status, latency_ms, %host, %forwarded_proto, %forwarded_for, "http request rejected");
+    } else if path == "/v1/info"
+        || path.starts_with("/v1/pairing")
+        || path == "/v1/invitations"
+        || path.starts_with("/v1/settings")
+    {
+        tracing::info!(%method, %path, status, latency_ms, %host, %forwarded_proto, %forwarded_for, "http request");
+    } else {
+        tracing::debug!(%method, %path, status, latency_ms, %host, "http request");
+    }
+    response
+}
+
 async fn serve() -> anyhow::Result<()> {
     setup::ensure_config_loaded();
 
-    tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "boots_server=info,tower_http=info".into()),
-        )
-        .with(tracing_subscriber::fmt::layer())
-        .init();
+    let data_dir = std::env::var("BOOTS_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("./data"));
+    let log_file = logging::init(&data_dir);
 
     let config = Config::from_env()?;
     anyhow::ensure!(
@@ -208,10 +261,21 @@ async fn serve() -> anyhow::Result<()> {
                     DefaultPredicate::new().and(NotForContentType::const_new("application/x-ndjson")),
                 ),
         )
-        .layer(TraceLayer::new_for_http());
+        .layer(middleware::from_fn(http_request_log));
 
     let addr: SocketAddr = listen.parse().context("invalid listen address")?;
-    tracing::info!(%addr, "boots-server listening");
+    tracing::info!(
+        version = VERSION,
+        %addr,
+        public_url = state.config.public_url.as_deref().unwrap_or("(unset)"),
+        data_dir = %state.config.data_dir.display(),
+        log_file = %log_file.as_deref().map(|p| p.display().to_string()).unwrap_or_else(|| "disabled".into()),
+        allow_registration = state.config.allow_registration,
+        join_password_set = state.config.join_password.is_some(),
+        openrouter_configured = state.config.openrouter_api_key.is_some(),
+        runners_configured = state.runners.len(),
+        "boots-server started"
+    );
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
     routines::start(state.clone());

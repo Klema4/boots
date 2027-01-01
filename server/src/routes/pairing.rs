@@ -141,6 +141,12 @@ async fn invite(
     let (code, expires_at) = issue(&s.pool, body.device.then_some(id.as_bytes().as_slice()))
         .await
         .map_err(db)?;
+    tracing::info!(
+        issued_by = %a.principal_id,
+        device_code = body.device,
+        %expires_at,
+        "pairing code issued"
+    );
     Ok(Json(json!({ "code":code,"expires_at":expires_at })))
 }
 #[derive(Deserialize, Default)]
@@ -155,6 +161,11 @@ async fn register(
     // Serialize the policy check and issuance with an admin closing registration.
     let mut tx = s.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
     if !registration_public(&s, &mut tx).await? {
+        tracing::warn!(
+            reason = "registration_disabled",
+            hint = "enable public registration or use a code from boots-server pair",
+            "registration rejected"
+        );
         return Err(registration_error(
             Status::FORBIDDEN,
             "This server is private. Ask an admin for an invitation.",
@@ -170,6 +181,11 @@ async fn register(
         )
         .is_err()
         {
+            tracing::warn!(
+                reason = "wrong_join_password",
+                given_len = given.len(),
+                "registration rejected"
+            );
             return Err(registration_error(
                 Status::FORBIDDEN,
                 "Enter the correct server password to join.",
@@ -191,15 +207,24 @@ async fn complete(
     Json(body): Json<Complete>,
 ) -> Result<Json<Value>, Status> {
     let mut tx = s.pool.begin().await.map_err(db)?;
+    let trimmed = body.code.trim();
     let existing = sqlx::query_scalar::<_, Option<Vec<u8>>>(
         "DELETE FROM invitations WHERE digest=? AND expires_at>? RETURNING principal_id",
     )
-    .bind(digest(&SHA256, body.code.trim().to_ascii_uppercase().as_bytes()).as_ref())
+    .bind(digest(&SHA256, trimmed.to_ascii_uppercase().as_bytes()).as_ref())
     .bind(now_unix())
     .fetch_optional(&mut *tx)
     .await
-    .map_err(db)?
-    .ok_or(Status::UNAUTHORIZED)?;
+    .map_err(db)?;
+    let Some(existing) = existing else {
+        tracing::warn!(
+            reason = "invalid_or_expired_code",
+            code_len = trimmed.len(),
+            hint = "code may be wrong, already used, or expired (15 min for device codes)",
+            "pairing rejected"
+        );
+        return Err(Status::UNAUTHORIZED);
+    };
     let new_account = existing.is_none();
     let principal_id =
         if let Some(id) = existing {
@@ -225,6 +250,7 @@ async fn complete(
     if new_account {
         s.notify_all(boots_stream::LiveEvent::Members);
     }
+    tracing::info!(%principal_id, new_account, "device paired");
     Ok(Json(
         json!({"device_token":token,"principal_id":principal_id}),
     ))

@@ -1,13 +1,19 @@
-use boots_client::BootsClient;
+use boots_client::{BootsClient, auth::normalize_server_url};
 use boots_credentials::{CredentialStore, StoredCredentials};
 use chrono::Utc;
 
 pub async fn pair_with_code(base_url: &str, code: &str) -> anyhow::Result<StoredCredentials> {
-    let client = BootsClient::new(base_url);
+    let normalized = normalize_server_url(base_url).map_err(anyhow::Error::msg)?;
+    let client = BootsClient::new(&normalized);
     let complete = client.pairing_complete(code).await?;
+    save_paired(&normalized, complete.device_token)
+}
+
+pub fn save_paired(base_url: &str, device_token: String) -> anyhow::Result<StoredCredentials> {
+    let normalized = normalize_server_url(base_url).map_err(anyhow::Error::msg)?;
     let creds = StoredCredentials {
-        base_url: base_url.trim_end_matches('/').to_string(),
-        device_token: complete.device_token,
+        base_url: normalized,
+        device_token,
         paired_at: Utc::now().to_rfc3339(),
     };
     CredentialStore::open().save(&creds)?;

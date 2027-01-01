@@ -1,3 +1,4 @@
+pub mod auth;
 pub mod vault;
 use anyhow::Context;
 use async_stream::stream;

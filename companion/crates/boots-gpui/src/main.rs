@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod auth_ui;
 mod avatars;
 mod connectors_ui;
 mod scrollbar;

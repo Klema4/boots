@@ -210,7 +210,7 @@ pub fn radius_user_bubble() -> Pixels {
 }
 
 pub fn pairing_card_width() -> Pixels {
-    px(400.)
+    px(440.)
 }
 
 // ---------------------------------------------------------------------------

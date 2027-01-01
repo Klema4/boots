@@ -37,7 +37,7 @@ use crate::widgets::{
     AttachedFile, AttachmentKind, ChatImage, MessageRow, bot_list_row,
     chat_message_row, compact_button, composer_bar, composer_plus_menu, composer_prompts_popover,
     context_divider, empty_chat_hero, fade_bottom, fade_top, floating_chat_header, floating_toast,
-    library_prompt_card, panel, pinned_bot_tile, pinned_hover_popover, primary_button,
+    library_prompt_card, panel, pinned_bot_tile, pinned_hover_popover,
     profile_footer, profile_popover_menu, rail_action_row, rail_card,
     rail_section_header, rail_segmented_tabs, resize_handle, right_rail_top_bar, session_row,
     sidebar_search_input, sidebar_section_label, sidebar_top_bar,
@@ -320,8 +320,9 @@ pub struct BootsApp {
     pub(crate) sharing: crate::members_ui::SharingUi,
     pub(crate) avatar: String,
     pub(crate) phone: Option<crate::phone_ui::PhonePairing>,
-    register: bool,
-    pairing: bool,
+    pub(crate) register: bool,
+    pub(crate) pairing: bool,
+    pub(crate) auth_ui: crate::auth_ui::AuthUi,
     pub(crate) display_name_field: Entity<LineInput>,
     pub(crate) instructions_field: Entity<LineInput>,
     pub(crate) instructions_state: InstructionsState,
@@ -402,7 +403,7 @@ pub struct BootsApp {
     updates: updates::Updates,
     pub(crate) health_status: Option<SharedString>,
     pub(crate) toast_message: Option<crate::widgets::Toast>,
-    pairing_error: bool,
+    pub(crate) pairing_error: bool,
     pub(crate) toast_seq: u64,
     pub(crate) toast_visible: bool,
     pub(crate) bots: Vec<Bot>,
@@ -498,10 +499,26 @@ impl BootsApp {
             provider_settings: crate::providers_ui::ProviderSettings::new(cx),
             desktop_turn: None,
             window_size_save: None,
-            url_field: cx.new(|cx| {
-                LineInput::new("http://127.0.0.1:8080", "https://your-server.example", cx)
-            }),
-            code_field: cx.new(LineInput::pairing_code),
+            url_field: {
+                let input = cx.new(|cx| {
+                    LineInput::new(
+                        "http://127.0.0.1:8080",
+                        "https://boots.example.com or 10.0.0.5:8080",
+                        cx,
+                    )
+                });
+                cx.observe(&input, |app: &mut Self, _, cx| {
+                    app.auth_ui.probe = None;
+                    cx.notify();
+                })
+                .detach();
+                input
+            },
+            code_field: {
+                let input = cx.new(LineInput::pairing_code);
+                cx.observe(&input, |_, _, cx| cx.notify()).detach();
+                input
+            },
             composer_field,
             search_field,
             members: vec![],
@@ -510,6 +527,7 @@ impl BootsApp {
             phone: None,
             register: false,
             pairing: false,
+            auth_ui: Default::default(),
             display_name_field,
             instructions_field: cx.new(|cx| LineInput::textarea(
                 "My name is… I work on… I prefer replies in…", cx,
@@ -707,11 +725,11 @@ impl BootsApp {
             .unwrap_or_else(|| "Not connected".into())
     }
 
-    fn on_form_tab(&mut self, _: &FormTab, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_form_tab(&mut self, _: &FormTab, window: &mut Window, cx: &mut Context<Self>) {
         window.focus_next(cx);
     }
 
-    fn on_form_tab_prev(&mut self, _: &FormTabPrev, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_form_tab_prev(&mut self, _: &FormTabPrev, window: &mut Window, cx: &mut Context<Self>) {
         window.focus_prev(cx);
     }
 
@@ -1502,73 +1520,12 @@ impl BootsApp {
         .detach();
     }
 
-    fn pair(&mut self, cx: &mut Context<Self>) {
-        if self.pairing {
-            return;
-        }
-        let url = self.url_field.read(cx).text().trim().to_string();
-        let code = self.code_field.read(cx).text().to_string();
-        let register = self.register;
-        self.pairing_error = url.is_empty() || (!register && code.trim().len() < 4);
-        if self.pairing_error {
-            self.status_line = if register {
-                "Enter the server address."
-            } else {
-                "Enter the server address and an invitation or device code."
-            }
-            .into();
-            cx.notify();
-            return;
-        }
-        self.pairing = true;
-        self.status_line = if register {
-            "Creating account…"
-        } else {
-            "Connecting…"
-        }
-        .into();
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = runtime::run(async move {
-                let code = if register {
-                    BootsClient::new(&url).register(&code).await?.code
-                } else {
-                    code
-                };
-                boots_pairing::pair_with_code(&url, &code).await
-            })
-            .await;
-            let _ = this.update(cx, |app, cx| {
-                app.pairing = false;
-                match result {
-                    Ok(creds) => {
-                        app.creds = Some(creds);
-                        app.watch_shared(cx);
-                        app.screen = Screen::Main;
-                        app.register = false;
-                        app.code_field.update(cx, |f, cx| f.clear(cx));
-                        app.status_line = "Paired. Loading bots…".into();
-                        app.start_load_bots(cx);
-                        app.refresh_routines(cx);
-                        app.fetch_model_settings(cx);
-                        app.fetch_connectors(cx);
-                    }
-                    Err(e) => {
-                        app.pairing_error = true;
-                        app.status_line = e.to_string().into();
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     pub(crate) fn sign_out(&mut self, cx: &mut Context<Self>) {
         if let Err(e) = boots_pairing::clear_paired() {
             self.show_error(format!("Failed to clear credentials: {e}"), cx);
             return;
         }
+        self.auth_ui.reset();
         self.stop_speaking();
         self.finish_reply();
         self.live_task = None;
@@ -3101,142 +3058,12 @@ impl Render for BootsApp {
 
 impl BootsApp {
     fn render_pairing(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let url_field = self.url_field.clone();
-        let code_field = self.code_field.clone();
-        let accent = theme::accent_primary();
-
         div()
             .size_full()
             .font_family("Instrument Sans")
             .text_size(px(theme::LABEL))
             .line_height(px(20.))
-            .bg(theme::app_bg())
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .p_6()
-            .text_color(theme::text_primary())
-            .on_action(cx.listener(Self::on_form_tab))
-            .on_action(cx.listener(Self::on_form_tab_prev))
-            .on_action(cx.listener(|this, _: &PairSubmit, _, cx| {
-                this.pair(cx);
-            }))
-            .child(
-                div()
-                    .mb(px(22.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(Avatar::new(
-                        BlobShape::named("cloud"),
-                        gpui::rgb(0xf4f4f5).into(),
-                        42.,
-                        AvatarMotion::Idle,
-                    ))
-                    .child(Avatar::new(
-                        BlobShape::named("hexagon"),
-                        accent,
-                        56.,
-                        AvatarMotion::Active,
-                    ))
-                    .child(Avatar::new(
-                        BlobShape::named("rounded_square"),
-                        gpui::rgb(0x2086ff).into(),
-                        42.,
-                        AvatarMotion::Idle,
-                    )),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .max_w(theme::pairing_card_width())
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.))
-                    .p(px(22.))
-                    .rounded(px(18.))
-                    .bg(theme::surface_card())
-                    .border_1()
-                    .border_color(theme::border_card())
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .child(
-                                div()
-                                    .text_size(px(19.))
-                                    .line_height(px(26.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme::text_primary())
-                                    .child(if self.register {
-                                        "Create an account"
-                                    } else {
-                                        "Connect to Boots"
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(theme::text_secondary())
-                                    .child(if self.register {
-                                        "Join a public server with your own private bot."
-                                    } else {
-                                        "An invitation creates your own account. A device code connects an existing one."
-                                    }),
-                            ),
-                    )
-                    .child(line_input::labeled_field("Server", url_field))
-                    .child(line_input::labeled_field(
-                        if self.register {
-                            "Server password (if required)"
-                        } else {
-                            "Invitation or device code"
-                        },
-                        code_field,
-                    ))
-                    .child(compact_button(
-                        "register-mode",
-                        if self.register {
-                            "Use an invitation or device code"
-                        } else {
-                            "Create a new account"
-                        },
-                        None,
-                        !self.pairing,
-                        cx.listener(|app, _, _, cx| {
-                            app.register = !app.register;
-                            app.pairing_error = false;
-                            app.code_field.update(cx, |f, cx| f.clear(cx));
-                            app.status_line = if app.register {
-                                "Leave the password blank if the server doesn't require one."
-                            } else {
-                                "Enter a one-time code."
-                            }
-                            .into();
-                            cx.notify();
-                        }),
-                    ))
-                    .child(primary_button(
-                        if self.register { "Register" } else { "Connect" },
-                        accent,
-                        !self.pairing,
-                        cx.listener(|this, _, _, cx| {
-                            this.pair(cx);
-                        }),
-                    ))
-                    .child(if self.pairing_error {
-                        crate::widgets::error_notice(self.status_line.clone())
-                    } else {
-                        div()
-                            .text_size(px(theme::CAPTION))
-                            .text_center()
-                            .text_color(theme::text_secondary())
-                            .child(self.status_line.clone())
-                    }),
-            )
+            .child(self.render_pairing_card(cx))
     }
 
     fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -4631,7 +4458,7 @@ fn _app_ref() {
 }
 
 impl BootsApp {
-    fn watch_shared(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn watch_shared(&mut self, cx: &mut Context<Self>) {
         use boots_client::LiveEvent;
         use futures::StreamExt;
         let Ok(client) = self.client() else { return };
