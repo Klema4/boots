@@ -65,6 +65,24 @@ mod tests {
         assert!(newer("0.2.9", "https://example.com/v1.0.0").is_err());
     }
 
+    /// The server, the desktop app and the phone app are released together.
+    #[test]
+    fn every_app_has_the_same_version() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        for (file, places) in [
+            ("mobile/app.json", vec!["/expo/version"]),
+            ("mobile/package.json", vec!["/version"]),
+            ("mobile/package-lock.json", vec!["/version", "/packages//version"]),
+        ] {
+            let text = std::fs::read_to_string(root.join(file)).unwrap();
+            let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+            for place in places {
+                let version = json.pointer(place).and_then(|it| it.as_str());
+                assert_eq!(version, Some(env!("CARGO_PKG_VERSION")), "{file} {place}");
+            }
+        }
+    }
+
     #[tokio::test]
     #[ignore = "requires GitHub"]
     async fn live_release() {
