@@ -1,3 +1,5 @@
+//! Background work on Tokio. The UI thread must never wait, so every request goes through here.
+
 use std::future::Future;
 use std::sync::{Mutex, OnceLock};
 
@@ -8,8 +10,6 @@ static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 
 pub fn init() {
     let _ = runtime();
-    // Reading the system certificates takes a while. Do it before the first request.
-    std::thread::spawn(http);
 }
 
 fn runtime() -> &'static Runtime {
@@ -132,6 +132,35 @@ mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::time::Duration;
+
+    #[test]
+    fn requests_share_one_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let connections = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let opened = connections.clone();
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                opened.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    let mut socket = BufReader::new(socket.unwrap());
+                    let mut line = String::new();
+                    while socket.read_line(&mut line).is_ok_and(|read| read > 0) {
+                        if line == "\r\n" {
+                            let reply = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok";
+                            socket.get_mut().write_all(reply.as_bytes()).unwrap();
+                        }
+                        line.clear();
+                    }
+                });
+            }
+        });
+        for _ in 0..5 {
+            let client = BootsClient::with_http(&address, http()).with_token("test");
+            futures::executor::block_on(run(async move { client.health().await })).unwrap();
+        }
+        assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
 
     #[test]
     fn saves_finish_in_the_order_of_the_calls() {
