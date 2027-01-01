@@ -396,6 +396,11 @@ impl LineInput {
     }
 
     fn on_move(&mut self, action: &Move, window: &mut Window, cx: &mut Context<Self>) {
+        // Without pages of its own, the field lets the chat scroll.
+        let scrolls = self.area.as_ref().is_some_and(|area| area.scroll.max_offset().y > px(0.));
+        if matches!(action.to, Motion::PageUp | Motion::PageDown) && !action.select && !scrolls {
+            return cx.propagate();
+        }
         if !action.select && !self.selected_range.is_empty() {
             // An arrow only drops the selection.
             match action.to {

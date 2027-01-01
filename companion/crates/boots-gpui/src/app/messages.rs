@@ -1,6 +1,7 @@
 //! The messages of the open chat.
 
 use super::*;
+use chat_list::HEADER;
 use crate::motion::{Turn, TurnFrame};
 
 /// What all rows of one frame have in common.
@@ -52,50 +53,62 @@ impl BootsApp {
             .and_then(|sid| self.sessions.iter().find(|s| s.id == sid))
             .and_then(|s| s.title.clone())
             .unwrap_or_else(|| format!("Conversation with {bot_name}"));
-        let message_rows: Vec<_> = (0..self.messages.len())
-            .map(|idx| self.message_row(idx, &rows, window, cx))
-            .collect();
-        let running_routines = self.running_routine_notices(accent);
-        let empty_chat = self.messages.is_empty() && running_routines.is_empty();
-        div()
-            .id("chat-messages")
-            .track_scroll(&self.chat_scroll)
-            .flex_1()
-            .min_h(px(0.))
-            .w_full()
-            .overflow_hidden()
-            .px(px(shell.chat_inset))
-            .pt(px(theme::TOOLBAR_HEIGHT + 12.))
-            .pb(px(38.))
-            .flex()
-            .flex_col()
-            .when(empty_chat, |el| {
-                el.child(empty_chat_hero(
+        self.sync_chat_list(cx);
+        let routines = self.running_routine_notices(accent);
+        let chat = div().id("chat-messages").flex_1().min_h(px(0.)).w_full().overflow_hidden();
+        if self.messages.is_empty() && routines.is_empty() {
+            return chat
+                .px(px(shell.chat_inset))
+                .pt(px(theme::TOOLBAR_HEIGHT + 12.))
+                .pb(px(38.))
+                .flex()
+                .flex_col()
+                .child(empty_chat_hero(
                     bot_name.clone(),
                     self.selected_bot_instructions(),
                     shape,
                     raw_bot_accent,
                     Some(self.effective_chat_model()),
+                ));
+        }
+        chat.child(
+            gpui::list(
+                self.chat_list.state.clone(),
+                cx.processor(move |app, item: usize, window, cx| {
+                    if item < HEADER {
+                        app.chat_header(shape, raw_bot_accent, session_label.clone(), cx)
+                    } else if item - HEADER < app.messages.len() {
+                        app.message_row(item - HEADER, &rows, window, cx)
+                    } else {
+                        let routines = app.running_routine_notices(rows.accent);
+                        div().w_full().flex().flex_col().pb(px(38.)).children(routines).into_any_element()
+                    }
+                }),
+            )
+            .size_full()
+            .px(px(shell.chat_inset)),
+        )
+    }
+
+    fn chat_header(&self, shape: BlobShape, accent: gpui::Hsla, label: String, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .w_full()
+            .pt(px(theme::TOOLBAR_HEIGHT + 12.))
+            .flex()
+            .flex_col()
+            .child(context_divider(shape, accent, label))
+            .when(self.has_older, |el| {
+                el.child(div().w_full().flex_shrink_0().flex().justify_center().pb(px(8.)).child(
+                    compact_button(
+                        "load-older",
+                        "Load earlier messages",
+                        None,
+                        !self.streaming,
+                        cx.listener(|this, _, _, cx| this.load_older_messages(cx)),
+                    ),
                 ))
             })
-            .when(!empty_chat, |el| {
-                el.child(context_divider(shape, raw_bot_accent, session_label))
-                    .when(self.has_older, |el| {
-                        el.child(
-                            div().w_full().flex_shrink_0().flex().justify_center().pb(px(8.)).child(
-                                compact_button(
-                                    "load-older",
-                                    "Load earlier messages",
-                                    None,
-                                    !streaming,
-                                    cx.listener(|this, _, _, cx| this.load_older_messages(cx)),
-                                ),
-                            ),
-                        )
-                    })
-                    .children(message_rows)
-                    .children(running_routines)
-            })
+            .into_any_element()
     }
 
     fn message_row(&self, idx: usize, rows: &Rows, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -123,7 +136,7 @@ impl BootsApp {
         let vault_card = self.vault_card(idx, line, cx);
         let row = chat_message_row(
             MessageRow {
-                selection: crate::widgets::BubbleSelection::new(&msg_id_str, window, cx),
+                selection: crate::widgets::BubbleSelection::new(self.chat_list.selection(idx), window, cx),
                 routine: line.routine.as_ref(),
                 author: line
                     .author

@@ -177,11 +177,7 @@ impl BootsApp {
                             && !app.streaming
                             && app.continuation_token == token
                         {
-                            let follow = app.chat_at_bottom();
                             app.apply_messages(resp);
-                            if follow {
-                                app.chat_scroll.scroll_to_bottom();
-                            }
                         }
                     })
                     .is_err()

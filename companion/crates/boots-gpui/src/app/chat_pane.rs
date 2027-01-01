@@ -40,17 +40,13 @@ impl BootsApp {
             }))
             .child(
                 div().id("chat-viewport").relative().flex_1().min_h(px(0.)).w_full().flex().flex_col()
-                    .on_scroll(cx.listener(|app, ev: &gpui::ScrollEvent, _, cx| {
-                        if crate::scrollbar::wheel(&app.chat_scroll, &ev.delta) {
-                            cx.notify();
-                        }
-                        cx.stop_propagation();
-                    }))
+                    .on_scroll(cx.listener(|app, event, _, cx| app.on_chat_wheel(event, cx)))
                     .on_mouse_down(MouseButton::Middle, cx.listener(|app, ev: &gpui::MouseDownEvent, _, cx| {
-                        if app.chat_scroll.max_offset().y > px(0.) {
+                        let chat = app.chat_bar().content;
+                        if chat.max() > px(0.) {
                             app.chat_drag = Some(ChatDrag::Pan {
                                 start: ev.position.y,
-                                offset: app.chat_scroll.offset().y,
+                                offset: chat.offset(),
                             });
                             cx.stop_propagation();
                         }

@@ -440,13 +440,6 @@ impl BootsApp {
                     return;
                 }
                 app.routines.error = false;
-                if app.chat_at_bottom()
-                    && items.iter().any(|r| {
-                        r.status.as_deref() == Some("running") && r.session_id == app.session_id
-                    })
-                {
-                    app.chat_scroll.scroll_to_bottom();
-                }
                 app.routines.items = items;
                 if app.overlay == Overlay::Routine {
                     if app.selected_routine().is_some() {

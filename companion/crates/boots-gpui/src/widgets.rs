@@ -1,7 +1,7 @@
 mod activity;
 mod selection;
 mod links;
-pub(crate) use selection::BubbleSelection;
+pub(crate) use selection::{BubbleSelection, Selection};
 
 use crate::a11y::{Control, Role};
 use std::sync::Arc;

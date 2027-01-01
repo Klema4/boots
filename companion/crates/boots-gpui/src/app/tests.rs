@@ -254,6 +254,104 @@ fn main_screen_draws_with_and_without_messages(cx: &mut TestAppContext) {
     app.read_with(cx, |app, _| assert_eq!(app.messages.len(), 1));
 }
 
+/// The message at the top of the chat, and whether the newest one is followed.
+fn place(app: &Entity<BootsApp>, cx: &mut VisualTestContext) -> (usize, bool) {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    app.read_with(cx, |app, _| (app.chat_list.state.logical_scroll_top().item_ix, app.chat_at_bottom()))
+}
+
+#[gpui::test]
+fn chat_follows_the_reply_until_scrolled_up(cx: &mut TestAppContext) {
+    let (app, cx) = open(80, cx);
+    let stream = |cx: &mut VisualTestContext| {
+        app.update(cx, |app, cx| {
+            let line = app.messages.last_mut().unwrap();
+            line.text.push_str("\n\nmore\n\nand more");
+            cx.notify();
+        });
+    };
+    let (start, _) = place(&app, cx);
+    assert!(start > 60, "only the end is drawn, not from {start}");
+    for _ in 0..40 {
+        stream(cx);
+    }
+    let (row, follows) = place(&app, cx);
+    assert!(follows && row >= start);
+
+    cx.simulate_keystrokes("pageup pageup");
+    let (row, follows) = place(&app, cx);
+    assert!(!follows);
+    stream(cx);
+    assert_eq!(place(&app, cx), (row, false), "new text must not move what the user reads");
+
+    cx.simulate_keystrokes("pagedown pagedown pagedown");
+    assert!(place(&app, cx).1);
+}
+
+#[gpui::test]
+fn page_keys_scroll_the_chat_from_the_message_field(cx: &mut TestAppContext) {
+    let (app, cx) = open(80, cx);
+    cx.update(|window, cx| {
+        let focus = app.read(cx).composer_field.focus_handle(cx);
+        window.focus(&focus, cx);
+    });
+    place(&app, cx);
+    cx.simulate_keystrokes("pageup");
+    assert!(!place(&app, cx).1);
+    assert_eq!(focused(&app, cx), "message");
+}
+
+#[gpui::test]
+fn earlier_messages_do_not_move_the_chat(cx: &mut TestAppContext) {
+    let (app, cx) = open(40, cx);
+    place(&app, cx);
+    app.update(cx, |app, cx| {
+        let mut all = std::mem::take(&mut sample(60, cx).messages);
+        for (index, line) in all.iter_mut().enumerate() {
+            line.seq = Some(index as i64 - 20);
+        }
+        app.messages = all;
+        app.scroll_to_message(20, cx);
+        cx.notify();
+    });
+    assert_eq!(place(&app, cx), (20 + chat_list::HEADER, false));
+}
+
+#[gpui::test]
+fn another_chat_opens_at_its_end(cx: &mut TestAppContext) {
+    let (app, cx) = open(80, cx);
+    place(&app, cx);
+    cx.simulate_keystrokes("pageup");
+    assert!(!place(&app, cx).1);
+    app.update(cx, |app, cx| {
+        app.session_id = Some("session-1".into());
+        app.messages.truncate(50);
+        cx.notify();
+    });
+    let (row, follows) = place(&app, cx);
+    assert!(follows && row > 40);
+}
+
+#[gpui::test]
+fn selected_text_stays_selected_off_the_screen(cx: &mut TestAppContext) {
+    let (app, cx) = open(80, cx);
+    place(&app, cx);
+    let message = cx.update(|window, cx| {
+        let focus = app.read(cx).chat_list.selection(79).focus_handle(cx);
+        window.focus(&focus, cx);
+        focus
+    });
+    place(&app, cx);
+    for _ in 0..10 {
+        cx.simulate_keystrokes("pageup");
+        place(&app, cx);
+    }
+    assert!(place(&app, cx).0 < 70);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert!(cx.update(|window, _| message.is_focused(window)));
+}
+
 /// The app with real fonts and icons, as it looks on a Mac.
 #[cfg(target_os = "macos")]
 fn headless(

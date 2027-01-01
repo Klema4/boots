@@ -227,8 +227,7 @@ impl BootsApp {
                         app.more_menu_idx = None;
                         // Keep the message the user was reading in place.
                         if let Some(row) = app.messages.iter().position(|line| line.seq == first) {
-                            let header = 1 + usize::from(app.has_older);
-                            app.chat_scroll.scroll_to_top_of_item(row + header);
+                            app.scroll_to_message(row, cx);
                         }
                     }
                     Err(e) => app.show_error(format!("Failed to load messages: {e}"), cx),
@@ -286,7 +285,7 @@ impl BootsApp {
                         app.more_menu_idx = None;
                         app.reply_preview = None;
                         app.status_line = "Ready.".into();
-                        app.chat_scroll.scroll_to_bottom();
+                        app.follow_chat();
                         cx.notify();
                     });
                 }

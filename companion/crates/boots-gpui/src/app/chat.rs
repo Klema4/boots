@@ -96,10 +96,6 @@ impl BootsApp {
         .detach();
     }
 
-    pub(super) fn chat_bar(&self) -> crate::scrollbar::Bar {
-        crate::scrollbar::Bar::new(&self.chat_scroll, theme::TOOLBAR_HEIGHT)
-    }
-
     pub(super) fn on_root_mouse_move(
         &mut self,
         event: &MouseMoveEvent,
@@ -112,8 +108,7 @@ impl BootsApp {
                     self.chat_bar().drag(event.position.y.as_f32(), *grab);
                 }
                 (ChatDrag::Pan { start, offset }, Some(MouseButton::Middle)) => {
-                    let next = (*offset + event.position.y - *start).clamp(-self.chat_scroll.max_offset().y, px(0.));
-                    self.chat_scroll.set_offset(point(px(0.), next));
+                    self.chat_bar().content.set_offset(*offset + event.position.y - *start);
                 }
                 _ => self.chat_drag = None,
             }
@@ -142,10 +137,6 @@ impl BootsApp {
             self.prefs.save();
             cx.notify();
         }
-    }
-
-    pub(crate) fn chat_at_bottom(&self) -> bool {
-        self.chat_scroll.max_offset().y + self.chat_scroll.offset().y <= px(2.)
     }
 
     pub(super) fn pending_choices(&self) -> Option<&Choices> {
@@ -278,7 +269,7 @@ impl BootsApp {
         self.messages.push(ChatLine::assistant(Some(next_seq + 1)));
         self.turn_motion = Some(crate::motion::Turn::new(cx.background_executor().now()));
         self.streaming = true;
-        self.chat_scroll.scroll_to_bottom();
+        self.follow_chat();
         cx.notify();
 
         let (events, worker) = runtime::reply_events(
@@ -300,7 +291,6 @@ impl BootsApp {
                     if request != app.session_request_seq || !app.streaming {
                         return false;
                     }
-                    let follow = app.chat_at_bottom();
                     for event in batch {
                         match event {
                             Ok(StreamItem::TurnCompleted { continuation_token }) => {
@@ -367,9 +357,6 @@ impl BootsApp {
                                 }
                             }
                         }
-                    }
-                    if follow {
-                        app.chat_scroll.scroll_to_bottom();
                     }
                     cx.notify();
                     app.streaming

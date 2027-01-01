@@ -86,6 +86,8 @@ pub(super) fn install(cx: &mut App) {
             }
         })
     });
+    cx.on_action(|_: &ChatPageUp, cx| in_window(cx, |app, _, cx| app.scroll_chat_page(-1., cx)));
+    cx.on_action(|_: &ChatPageDown, cx| in_window(cx, |app, _, cx| app.scroll_chat_page(1., cx)));
     cx.on_action(|_: &CloseWindow, cx| in_window(cx, |_, window, _| window.remove_window()));
     cx.on_action(|_: &Minimize, cx| in_window(cx, |_, window, _| window.minimize_window()));
     cx.on_action(|_: &Zoom, cx| in_window(cx, |_, window, _| window.zoom_window()));
@@ -109,6 +111,8 @@ pub(super) fn shortcuts(platform: Platform, cx: &App) -> Vec<KeyBinding> {
         bind(&main("f"), FindBot, None, cx),
         bind(&main("b"), ToggleSidebar, None, cx),
         bind(&main(","), OpenSettings, None, cx),
+        bind("pageup", ChatPageUp, None, cx),
+        bind("pagedown", ChatPageDown, None, cx),
     ]);
     keys.extend(match platform {
         Platform::Mac => vec![

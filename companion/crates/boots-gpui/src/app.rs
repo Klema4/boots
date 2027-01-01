@@ -46,6 +46,7 @@ mod attachments;
 mod bot_menu;
 mod bots;
 mod chat;
+mod chat_list;
 mod chat_pane;
 mod computer;
 mod desktop;
@@ -88,6 +89,8 @@ actions!(
         NewChat,
         FindBot,
         OpenSettings,
+        ChatPageUp,
+        ChatPageDown,
         CloseWindow,
         Minimize,
         Zoom,
@@ -240,7 +243,7 @@ pub struct BootsApp {
     pub(crate) resize_drag: Option<ResizeDrag>,
     exchange_view: Option<exchange::View>,
     photo: Option<photo::Photo>,
-    pub(crate) chat_scroll: ScrollHandle,
+    chat_list: chat_list::ChatList,
     chat_drag: Option<ChatDrag>,
     pub(crate) settings_focus: FocusHandle,
     /// Around every dialog.
@@ -440,7 +443,7 @@ impl BootsApp {
             resize_drag: None,
             exchange_view: None,
             photo: None,
-            chat_scroll: ScrollHandle::new(),
+            chat_list: chat_list::ChatList::new(),
             chat_drag: None,
             settings_focus: cx.focus_handle(),
             dialog_focus: cx.focus_handle(),

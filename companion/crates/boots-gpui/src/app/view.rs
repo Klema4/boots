@@ -122,13 +122,18 @@ impl BootsApp {
             panes,
         };
         let Shell { layer, panes, .. } = &shell;
-        let sidebar = self.render_sidebar(panes, left, window, cx);
+        // Panels slid out of the window are not built at all.
+        let sidebar = (panes.left_space > 0.).then(|| self.render_sidebar(panes, left, window, cx));
 
-        let chat = if let Some(view) = &self.exchange_view
-            && self.session_id.as_ref() == Some(&view.session)
+        let page_index = if self.bot_profile_open { 2 } else { usize::from(self.exchange_open()) };
+        let page = Page::switch("main-page", page_index, window, cx);
+        let content = if self.bot_profile_open {
+            let tab = Page::switch("profile-tab", self.bot_profile_tab as usize, window, cx);
+            self.render_bot_profile(tab, cx).into_any_element()
+        } else if let Some(view) = &self.exchange_view
             && let Some(line) = self.messages.get(view.index)
             && let Some(dialogue) = &line.dialogue
-            && dialogue.sent_at == view.sent_at
+            && self.exchange_open()
         {
             self.exchange_chat(view, dialogue, shell.message_width, chat_inset, cx)
         } else {
@@ -136,16 +141,7 @@ impl BootsApp {
             self.render_chat(&shell, window, cx)
         };
 
-        let page_index = if self.bot_profile_open { 2 } else { usize::from(self.exchange_view.is_some()) };
-        let page = Page::switch("main-page", page_index, window, cx);
-        let content = if self.bot_profile_open {
-            let tab = Page::switch("profile-tab", self.bot_profile_tab as usize, window, cx);
-            self.render_bot_profile(tab, cx).into_any_element()
-        } else {
-            chat
-        };
-
-        let right_rail = self.render_rail(panes, right, rail_page, cx);
+        let right_rail = (panes.right_space > 0.).then(|| self.render_rail(panes, right, rail_page, cx));
 
         let dragging = self.resize_drag.map(|drag| drag.side);
         let handle = |side: ResizeSide, id, width, settled: bool| {
@@ -212,12 +208,12 @@ impl BootsApp {
             .on_action(cx.listener(Self::on_form_tab))
             .on_action(cx.listener(Self::on_form_tab_prev))
             .map(|el| self.dismiss_menus_on_click(el, cx))
-            .when(panes.left_space > 0., |el| {
+            .when_some(sidebar, |el, sidebar| {
                 el.child(crate::motion::drawer(sidebar, panes.left_space, true, sidebar_open))
                     .child(left_handle)
             })
             .child(page.content(div().flex_1().min_w_0().h_full().flex().child(content)))
-            .when(panes.right_space > 0., |el| {
+            .when_some(right_rail, |el, right_rail| {
                 el.child(right_handle)
                     .child(crate::motion::drawer(right_rail, panes.right_space, false, rail_open))
             })
@@ -291,6 +287,15 @@ impl BootsApp {
                 };
                 el.child(floating_toast(msg, self.toast_visible, left, right))
             })
+    }
+
+    /// Whether the open conversation between bots still belongs to this chat.
+    fn exchange_open(&self) -> bool {
+        self.exchange_view.as_ref().is_some_and(|view| {
+            self.session_id.as_ref() == Some(&view.session)
+                && self.messages.get(view.index).and_then(|line| line.dialogue.as_ref())
+                    .is_some_and(|dialogue| dialogue.sent_at == view.sent_at)
+        })
     }
 
     fn render_dialog(

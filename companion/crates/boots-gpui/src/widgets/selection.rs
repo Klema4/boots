@@ -30,11 +30,24 @@ impl Anchor {
     }
 }
 
-struct Selection {
+/// The selected text of one message. The chat keeps it while the message is off the screen.
+pub(crate) struct Selection {
     menu: Option<Point<Pixels>>,
     focus: FocusHandle,
     anchor: Option<Anchor>,
     range: Range<usize>,
+}
+
+impl Selection {
+    pub fn new(cx: &mut gpui::Context<Self>) -> Self {
+        Self { menu: None, focus: cx.focus_handle(), anchor: None, range: 0..0 }
+    }
+}
+
+impl gpui::Focusable for Selection {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
 }
 
 #[derive(Default)]
@@ -146,13 +159,7 @@ pub(crate) struct BubbleSelection {
 }
 
 impl BubbleSelection {
-    pub fn new(key: &str, window: &mut Window, cx: &mut App) -> Self {
-        let state = window.use_keyed_state(format!("select-{key}"), cx, |_, cx| Selection {
-            menu: None,
-            focus: cx.focus_handle(),
-            anchor: None,
-            range: 0..0,
-        });
+    pub fn new(state: &Entity<Selection>, window: &Window, cx: &App) -> Self {
         let mut runs = Runs::default();
         let selection = state.read(cx);
         if selection.focus.is_focused(window) {
@@ -163,7 +170,7 @@ impl BubbleSelection {
                 .menu
                 .filter(|_| selection.focus.is_focused(window)),
             focus: selection.focus.clone(),
-            state,
+            state: state.clone(),
             runs,
         }
     }
