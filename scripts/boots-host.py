@@ -39,8 +39,12 @@ def unpack(files):
 
 
 def main():
-    if os.geteuid() == 0 or sys.platform != "linux" or sys.version_info < (3, 11):
-        sys.exit("Use a non-root Linux account with Python 3.11+.")
+    if not sys.platform.startswith("linux"):
+        sys.exit("Only Linux servers are supported.")
+    if os.geteuid() == 0:
+        sys.exit("Use a non-root Linux account (not root).")
+    if sys.version_info < (3, 11):
+        sys.exit("Python 3.11+ is required on the server.")
     os.umask(0o077)
     print("boots-host-ready", flush=True)
     data = json.loads(sys.stdin.readline())

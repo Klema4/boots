@@ -1,22 +1,44 @@
-use super::{BOOTSTRAP, BootsApp, Destination, FIELDS, Install, Setup};
+use super::{BootsApp, Destination, FIELDS, Install, MANUAL_SETUP_CMD, Setup};
 use crate::{
     icons::{self, IconName as Icon},
     line_input::labeled_field,
     theme,
-    widgets::{compact_button, panel},
+    widgets::{
+        compact_button, error_notice, panel, primary_button, rail_card, settings_group_title,
+        settings_row, toggle_switch,
+    },
 };
 use gpui::{ClipboardItem, Context, Div, FontWeight, Hsla, SharedString, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
+
+const DOCKER_GROUP_CMD: &str = "sudo usermod -aG docker $USER && newgrp docker";
 
 fn row() -> Div {
     div().flex().items_center().gap(px(8.))
 }
 
+fn column() -> Div {
+    div().flex().flex_col().min_w_0().gap(px(10.))
+}
+
+fn title(label: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(theme::LABEL))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::text_primary())
+        .child(label.into())
+}
+
+fn divider() -> Div {
+    div().flex_shrink_0().h(px(1.)).bg(theme::border_card())
+}
+
 fn segments() -> Div {
     row()
+        .flex_shrink_0()
         .flex_wrap()
-        .gap(px(4.))
-        .p(px(4.))
+        .gap(px(3.))
+        .p(px(3.))
         .rounded_full()
         .bg(theme::surface_recessed())
 }
@@ -30,8 +52,9 @@ fn segment(
     div()
         .id(id)
         .rounded_full()
-        .px(px(13.))
-        .py(px(6.))
+        .px(px(11.))
+        .py(px(5.))
+        .text_size(px(12.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(if active {
             theme::user_bubble_text()
@@ -44,22 +67,6 @@ fn segment(
             theme::surface_recessed()
         })
         .child(label)
-}
-
-fn column() -> Div {
-    div().flex().flex_col().min_w_0().gap(px(10.))
-}
-
-fn title(label: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(px(14.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme::text_primary())
-        .child(label.into())
-}
-
-fn divider() -> Div {
-    div().flex_shrink_0().h(px(1.)).bg(theme::border_subtle())
 }
 
 fn copy_button(
@@ -80,6 +87,40 @@ fn copy_button(
     )
 }
 
+fn copy_row(
+    id: &'static str,
+    label: &'static str,
+    value: String,
+    show_divider: bool,
+    cx: &Context<BootsApp>,
+) -> Div {
+    row()
+        .px(px(12.))
+        .py(px(10.))
+        .gap(px(12.))
+        .when(show_divider, |el| {
+            el.border_t_1().border_color(theme::border_card())
+        })
+        .child(
+            column()
+                .flex_1()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(theme::text_muted())
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(theme::text_primary())
+                        .child(value.clone()),
+                ),
+        )
+        .child(copy_button(id, "Copy", value, cx))
+}
+
 fn runtime_name(mode: &str) -> &'static str {
     if mode == "kvm" { "QEMU/KVM" } else { "Docker" }
 }
@@ -88,6 +129,18 @@ fn memory(mib: &Value) -> String {
     match mib.as_u64() {
         Some(n) if n % 1024 == 0 => format!("{} GiB", n / 1024),
         _ => format!("{mib} MiB"),
+    }
+}
+
+fn human_stage(stage: &str) -> &'static str {
+    match stage {
+        "validating" => "Checking host…",
+        "building" => "Downloading base image…",
+        "layers" => "Installing packages…",
+        "exporting" => "Saving image…",
+        "verifying" => "Verifying image…",
+        "rechecking" => "Running final checks…",
+        _ => "Preparing…",
     }
 }
 
@@ -101,26 +154,29 @@ fn disclosure(
 ) -> impl IntoElement {
     row()
         .id(id)
-        .px(px(16.))
-        .py(px(14.))
-        .gap(px(12.))
+        .px(px(14.))
+        .min_h(px(48.))
+        .py(px(10.))
+        .gap(px(10.))
         .cursor_pointer()
         .hover(|s| s.bg(theme::surface_card_hover()))
         .on_click(on_click)
-        .child(icons::icon(icon, 18., theme::control_icon()))
+        .child(icons::icon(icon, 17., theme::control_icon()))
         .child(title(label))
         .child(
             div()
                 .min_w_0()
                 .flex_1()
                 .text_right()
+                .text_size(px(theme::CAPTION))
+                .text_color(theme::text_muted())
                 .truncate()
                 .child(summary),
         )
         .child(icons::chevron(
             Icon::ChevronRight,
             open,
-            16.,
+            15.,
             theme::text_secondary(),
         ))
 }
@@ -132,16 +188,43 @@ fn status(w: &Install) -> (&'static str, Hsla) {
     match w.phase.as_str() {
         "expired" => ("Expired", amber),
         "failed" => ("Failed", theme::danger_text()),
-        "pairing" => ("Pairing", blue),
+        "pairing" => ("Waiting", blue),
         _ if !w.online => ("Offline", amber),
-        "blocked" => ("Needs attention", amber),
-        "review" => ("Review build", amber),
-        "approved" | "applying" => ("Building", blue),
+        "blocked" => ("Needs setup", amber),
+        "review" => ("Building", blue),
+        "approved" | "applying" => ("Installing", blue),
         "ready" => ("Ready", green),
-        "connecting" => ("Connecting", blue),
+        "connecting" => ("Enabling", blue),
         "connected" => ("Connected", green),
         _ => ("Checking", blue),
     }
+}
+
+fn status_badge(label: &'static str, color: Hsla) -> Div {
+    row()
+        .flex_shrink_0()
+        .gap(px(6.))
+        .rounded_full()
+        .px(px(10.))
+        .py(px(4.))
+        .bg(theme::surface_recessed())
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(color)
+        .child(div().size(px(6.5)).rounded_full().bg(color))
+        .child(label)
+}
+
+fn host_icon_tile(color: Hsla) -> Div {
+    div()
+        .size(px(42.))
+        .rounded(theme::radius_lg())
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme::surface_recessed())
+        .child(icons::icon(Icon::Server, 22., color))
 }
 
 fn host_header(w: &Install, source: &str) -> Div {
@@ -158,48 +241,34 @@ fn host_header(w: &Install, source: &str) -> Div {
         runtime_name(&w.runtime).into()
     };
     row()
-        .gap(px(14.))
-        .child(
-            div()
-                .size(px(48.))
-                .rounded(px(14.))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(theme::surface_recessed())
-                .child(icons::icon(Icon::Server, 27., color)),
-        )
+        .gap(px(12.))
+        .child(host_icon_tile(color))
         .child(
             column()
                 .flex_1()
-                .gap(px(2.))
+                .gap(px(1.))
                 .child(
                     title(host.to_string())
                         .truncate()
-                        .text_size(px(17.))
-                        .line_height(px(23.)),
+                        .text_size(px(15.5))
+                        .line_height(px(21.)),
                 )
-                .child(div().truncate().child(caption)),
+                .child(
+                    div()
+                        .text_size(px(theme::CAPTION))
+                        .text_color(theme::text_secondary())
+                        .truncate()
+                        .child(caption),
+                ),
         )
-        .child(
-            row()
-                .flex_shrink_0()
-                .rounded_full()
-                .px(px(11.))
-                .py(px(4.))
-                .bg(theme::surface_recessed())
-                .text_color(color)
-                .child(div().size(px(7.)).rounded_full().bg(color))
-                .child(state),
-        )
+        .child(status_badge(state, color))
 }
 
 fn activity(s: &Setup) -> Div {
     let mut group = row()
         .gap_0()
-        .py(px(12.))
-        .rounded(px(12.))
+        .py(px(11.))
+        .rounded(theme::radius_md())
         .bg(theme::surface_recessed());
     for (name, icon, value) in [
         ("Active", Icon::Activity, s.active),
@@ -210,26 +279,214 @@ fn activity(s: &Setup) -> Div {
         group = group.child(
             column()
                 .flex_1()
-                .gap(px(3.))
-                .px(px(14.))
+                .gap(px(2.))
+                .px(px(12.))
                 .when(name != "Active", |el| {
                     el.border_l_1().border_color(theme::border_card())
                 })
                 .child(
                     row()
                         .gap(px(5.))
-                        .text_size(px(12.))
-                        .child(icons::icon(icon, 14., theme::text_secondary()))
+                        .text_size(px(11.5))
+                        .text_color(theme::text_muted())
+                        .child(icons::icon(icon, 13., theme::text_muted()))
                         .child(name),
                 )
                 .child(
                     title(value.to_string())
-                        .text_size(px(19.))
-                        .line_height(px(24.)),
+                        .text_size(px(18.))
+                        .line_height(px(23.)),
                 ),
         );
     }
     group
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StepState {
+    Done,
+    Active,
+    Waiting,
+    Issue,
+}
+
+fn setup_steps(w: &Install) -> [(&'static str, StepState, &'static str); 4] {
+    let stage = w
+        .events
+        .last()
+        .map(|s| human_stage(s))
+        .unwrap_or("Preparing build…");
+    match w.phase.as_str() {
+        "pairing" => [
+            ("Connect host", StepState::Active, "Waiting for host…"),
+            ("Check requirements", StepState::Waiting, "Waiting"),
+            ("Build environment", StepState::Waiting, "Waiting"),
+            ("Enable computers", StepState::Waiting, "Waiting"),
+        ],
+        "inspecting" => [
+            ("Connect host", StepState::Done, "Connected"),
+            ("Check requirements", StepState::Active, "Checking…"),
+            ("Build environment", StepState::Waiting, "Waiting"),
+            ("Enable computers", StepState::Waiting, "Waiting"),
+        ],
+        "review" | "approved" | "applying" => [
+            ("Connect host", StepState::Done, "Connected"),
+            ("Check requirements", StepState::Done, "Passed"),
+            ("Build environment", StepState::Active, stage),
+            ("Enable computers", StepState::Waiting, "Waiting"),
+        ],
+        "ready" => [
+            ("Connect host", StepState::Done, "Connected"),
+            ("Check requirements", StepState::Done, "Passed"),
+            ("Build environment", StepState::Done, "Ready"),
+            ("Enable computers", StepState::Waiting, "Almost done"),
+        ],
+        "connecting" => [
+            ("Connect host", StepState::Done, "Connected"),
+            ("Check requirements", StepState::Done, "Passed"),
+            ("Build environment", StepState::Done, "Ready"),
+            ("Enable computers", StepState::Active, "Turning on…"),
+        ],
+        "blocked" => [
+            ("Connect host", StepState::Done, "Connected"),
+            ("Check requirements", StepState::Issue, "Missing setup"),
+            ("Build environment", StepState::Waiting, "Waiting"),
+            ("Enable computers", StepState::Waiting, "Waiting"),
+        ],
+        "failed" => [
+            ("Connect host", StepState::Done, "Connected"),
+            ("Check requirements", StepState::Done, "Checked"),
+            ("Build environment", StepState::Issue, "Failed"),
+            ("Enable computers", StepState::Waiting, "Waiting"),
+        ],
+        _ => [
+            ("Connect host", StepState::Done, "Connected"),
+            ("Check requirements", StepState::Done, "Passed"),
+            ("Build environment", StepState::Done, "Ready"),
+            ("Enable computers", StepState::Done, "Enabled"),
+        ],
+    }
+}
+
+fn progress_tracker(w: &Install) -> Div {
+    let green = theme::pr_open_green();
+    let blue = theme::unread_blue();
+    let amber = rgb(0xffbf67).into();
+    let mut list = column()
+        .gap(px(0.))
+        .rounded(theme::radius_md())
+        .bg(theme::surface_recessed())
+        .overflow_hidden();
+    for (idx, (label, state, detail)) in setup_steps(w).into_iter().enumerate() {
+        let (icon, color) = match state {
+            StepState::Done => (Icon::CircleCheck, green),
+            StepState::Active => (Icon::Clock, blue),
+            StepState::Issue => (Icon::AlertCircle, amber),
+            StepState::Waiting => (Icon::Circle, theme::text_faint()),
+        };
+        list = list.child(
+            row()
+                .px(px(12.))
+                .py(px(9.))
+                .gap(px(10.))
+                .when(idx > 0, |el| {
+                    el.border_t_1().border_color(theme::border_card())
+                })
+                .child(icons::icon(icon, 16., color))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(theme::CAPTION))
+                        .font_weight(if matches!(state, StepState::Active | StepState::Issue) {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(if state == StepState::Waiting {
+                            theme::text_muted()
+                        } else {
+                            theme::text_primary()
+                        })
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(if state == StepState::Waiting {
+                            theme::text_faint()
+                        } else {
+                            color
+                        })
+                        .child(detail),
+                ),
+        );
+    }
+    list
+}
+
+fn info_banner(message: impl Into<SharedString>) -> Div {
+    row()
+        .px(px(12.))
+        .py(px(9.))
+        .rounded(theme::radius_md())
+        .bg(theme::surface_recessed())
+        .border_1()
+        .border_color(theme::border_card())
+        .text_size(px(theme::CAPTION))
+        .text_color(theme::text_secondary())
+        .child(icons::icon(Icon::InfoCircle, 16., theme::text_secondary()))
+        .child(div().min_w_0().flex_1().child(message.into()))
+}
+
+fn notice_message(message: String, is_error: bool) -> Div {
+    if is_error {
+        error_notice(message)
+    } else {
+        info_banner(message)
+    }
+}
+
+fn primary_missing_issues<'a>(
+    w: &Install,
+    missing: Vec<(&'static str, &'static str)>,
+) -> Vec<(&'static str, &'static str, &'static str)> {
+    // Collapse cascading checks caused by Docker socket permissions or missing Docker.
+    let docker_missing = missing.iter().any(|(k, _)| *k == "docker");
+    let kvm_missing = missing
+        .iter()
+        .any(|(k, _)| matches!(*k, "kvm" | "qemu" | "systemd_user" | "cgroup_v2"));
+    missing
+        .into_iter()
+        .filter(|(k, _)| {
+            if docker_missing && matches!(*k, "cgroups" | "image") {
+                return false;
+            }
+            if kvm_missing && *k == "assets_verified" {
+                return false;
+            }
+            true
+        })
+        .map(|(k, label)| {
+            let hint = match k {
+                "docker" => "Boots couldn't reach Docker from this Linux account. If Docker is already installed, grant this account access to the docker group and restart the helper.",
+                "cgroups" => "Docker needs cgroups v2 CPU, memory, and PID limit support.",
+                "image" => "The bot environment image hasn't been built yet. Click Install & set up to build it automatically.",
+                "python" => "Install Python 3.11 or newer on the server.",
+                "curl" => "Install curl on the server.",
+                "unprivileged" => "Run the helper under a regular non-root Linux account.",
+                "linux" => "Bot computers require a Linux host.",
+                "kvm" => "QEMU/KVM needs x86_64 Linux with /dev/kvm access (nested virtualization enabled).",
+                "qemu" => "Install qemu-system-x86 7.2 or newer.",
+                "systemd_user" => "Enable systemd --user for this Linux account.",
+                "cgroup_v2" => "Delegate CPU, memory, and PID controllers in cgroups v2.",
+                "assets_verified" => "The VM disk image hasn't been built yet.",
+                "browser_sandbox" => "Chromium's sandbox check failed. Check Linux user namespaces and AppArmor.",
+                _ => "Check this requirement on the server.",
+            };
+            let _ = w;
+            (k, label, hint)
+        })
+        .collect()
 }
 
 impl BootsApp {
@@ -237,20 +494,28 @@ impl BootsApp {
         let ui = &self.runner_ui;
         let mut body = column()
             .flex_shrink_0()
-            .pt(px(12.))
-            .gap(px(12.))
-            .text_size(px(13.))
-            .line_height(px(19.))
+            .pt(px(4.))
+            .gap(px(0.))
+            .text_size(px(theme::CAPTION))
+            .line_height(px(18.))
             .text_color(theme::text_secondary());
         if !self.admin() {
-            return body.child("Only administrators can manage computers.");
+            return body
+                .pt(px(12.))
+                .child("Only administrators can manage computers.");
         }
+
+        // Top subtitle row matching Boots settings density
         body = body.child(
             row()
-                .pl(px(14.))
-                .pr(px(6.))
+                .px(px(14.))
+                .pb(px(4.))
                 .justify_between()
-                .child(div().flex_1().child("Choose a host for your private bots."))
+                .child(
+                    div()
+                        .flex_1()
+                        .child("Give each private bot its own isolated Linux computer."),
+                )
                 .child(compact_button(
                     "computers-refresh",
                     if ui.busy { "Checking…" } else { "Refresh" },
@@ -259,30 +524,39 @@ impl BootsApp {
                     cx.listener(|app, _, _, cx| app.open_computers(cx)),
                 )),
         );
+
+        body = body.child(settings_group_title("Host"));
         if let Some(w) = &ui.install {
             body = body.child(self.host_view(w, accent, cx));
         } else if ui.installing && ui.message.is_empty() {
-            body = body.child(panel().p(px(18.)).child("Checking the current host…"));
+            body = body.child(
+                panel()
+                    .p(px(14.))
+                    .child(row().child(icons::icon(Icon::Clock, 16., theme::unread_blue())).child("Checking host status…")),
+            );
         } else {
             body = body.child(self.host_picker(accent, cx));
         }
+
         if !ui.install.as_ref().is_some_and(|w| w.phase == "connected")
             && let Some(s) = &ui.setup
             && (!s.hosts.is_empty() || s.active + s.idle + s.stopping + s.queued > 0)
         {
-            body = body.child(activity(s));
+            body = body.child(div().pt(px(10.)).child(activity(s)));
         }
+
         if !ui.message.is_empty() {
             body = body.child(
-                row()
-                    .px(px(12.))
-                    .child(icons::icon(Icon::InfoCircle, 16., theme::text_secondary()))
-                    .child(div().flex_1().child(ui.message.clone())),
+                div()
+                    .pt(px(10.))
+                    .child(notice_message(ui.message.clone(), ui.message_is_error)),
             );
         }
+
         if let Some(policy) = &ui.policy {
+            let mut behavior_rows: Vec<gpui::AnyElement> = vec![];
             if let Some(mode) = policy["display_mode"].as_str() {
-                body = body.child(self.display_picker(mode, accent, cx));
+                behavior_rows.push(self.display_row(mode, accent, cx));
             }
             if policy["runtime"] == "docker"
                 && let Some(web) = policy["web"].as_bool()
@@ -290,38 +564,27 @@ impl BootsApp {
                 let unavailable = ui.install.as_ref().is_some_and(|w| {
                     w.phase == "connected" && (!w.interactive || w.browser_sandbox != Some(true))
                 });
-                let mut options = segments();
-                for (enabled, label) in [(false, "Offline"), (true, "Public HTTPS")] {
-                    options = options.child(
-                        segment(
-                            if enabled { "web-true" } else { "web-false" },
-                            label,
-                            (web && !unavailable) == enabled,
-                            accent,
-                        )
-                        .when(
-                            !ui.busy && enabled != web && (!enabled || !unavailable),
-                            |el| {
-                                el.cursor_pointer()
-                                    .hover(|s| {
-                                        s.bg(theme::hover_strong())
-                                            .text_color(theme::text_primary())
-                                    })
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.save_computer_option("web", json!(enabled), cx)
-                                    }))
-                            },
-                        ),
-                    );
-                }
-                body=body.child(panel().p(px(16.)).gap(px(8.))
-                    .child(row().flex_wrap().justify_between()
-                        .child(row().child(icons::icon(Icon::World,18.,theme::control_icon())).child(title("Web access")))
-                        .child(options))
-                    .child(if unavailable {"Offline until the Linux helper verifies Chromium’s sandbox."}
-                        else {"Applies to Chromium and terminal commands for all private bots."})
-                    .child(div().text_size(px(12.)).text_color(theme::text_muted())
-                        .child("Stop computers before switching. Keep personal accounts and secrets out of the guest.")));
+                let subtitle = if unavailable {
+                    "Offline until Chromium’s sandbox check passes."
+                } else {
+                    "Let private bots reach public HTTPS sites. Stop computers before changing."
+                };
+                behavior_rows.push(settings_row(
+                    "Web access",
+                    Some(subtitle),
+                    !behavior_rows.is_empty(),
+                    toggle_switch(
+                        "web-toggle",
+                        web && !unavailable,
+                        accent,
+                        cx.listener(move |app, _, _, cx| {
+                            if !app.runner_ui.busy && (web || !unavailable) {
+                                app.save_computer_option("web", json!(!web), cx)
+                            }
+                        }),
+                    )
+                    .into_any_element(),
+                ));
             }
             if policy["runtime"] == "docker"
                 && let Some(enabled) = policy["vault_env"].as_bool()
@@ -330,36 +593,34 @@ impl BootsApp {
                     .install
                     .as_ref()
                     .is_some_and(|host| host.phase == "connected" && !host.vault_env);
-                let mut options = segments();
-                for (value, label) in [(false, "Off"), (true, "On")] {
-                    options = options.child(
-                        segment(
-                            if value {
-                                "vault-env-on"
-                            } else {
-                                "vault-env-off"
-                            },
-                            label,
-                            enabled == value,
-                            accent,
-                        )
-                        .when(!ui.busy && enabled != value, |el| {
-                            el.cursor_pointer()
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.save_computer_option("vault_env", json!(value), cx)
-                                }))
+                let subtitle = if outdated {
+                    "Rebuild the worker image and reconnect to use Vault connections."
+                } else {
+                    "Allow approved HTTPS and PostgreSQL credentials inside bot computers."
+                };
+                behavior_rows.push(settings_row(
+                    "Vault connections",
+                    Some(subtitle),
+                    !behavior_rows.is_empty(),
+                    toggle_switch(
+                        "vault-env-toggle",
+                        enabled,
+                        accent,
+                        cx.listener(move |app, _, _, cx| {
+                            if !app.runner_ui.busy {
+                                app.save_computer_option("vault_env", json!(!enabled), cx)
+                            }
                         }),
-                    );
-                }
-                body = body.child(panel().p(px(16.)).gap(px(8.))
-                    .child(row().flex_wrap().justify_between()
-                        .child(row().child(icons::icon(Icon::Lock,18.,theme::control_icon())).child(title("Vault connections")))
-                        .child(options))
-                    .child("Allow private bots to use approved PostgreSQL and HTTPS credentials on this Docker host.")
-                    .child(div().text_size(px(12.)).text_color(theme::text_muted())
-                        .child(if outdated {"Update the Linux helper, rebuild the Docker worker and reconnect to use Vault."}
-                        else {"Requires a trusted host with the 0.2.1 worker or later. Each owner grants access in Vault. Web access can stay off."})));
+                    )
+                    .into_any_element(),
+                ));
             }
+            if !behavior_rows.is_empty() {
+                body = body
+                    .child(settings_group_title("Behavior"))
+                    .child(rail_card(behavior_rows));
+            }
+
             let vm = &policy["vm"];
             let summary = format!(
                 "{} vCPU · {} RAM · {} disk",
@@ -367,7 +628,7 @@ impl BootsApp {
                 memory(&vm["ram_mib"]),
                 memory(&vm["disk_mib"])
             );
-            body = body.child(
+            body = body.child(settings_group_title("Limits")).child(
                 panel()
                     .child(disclosure(
                         "computer-limits",
@@ -380,13 +641,15 @@ impl BootsApp {
                             cx.notify();
                         }),
                     ))
-                    .when(ui.advanced, |el| el.child(self.limits(policy, accent, cx))),
+                    .when(ui.advanced, |el| {
+                        el.child(divider()).child(self.limits(policy, accent, cx))
+                    }),
             );
         }
         body
     }
 
-    fn display_picker(&self, mode: &str, accent: Hsla, cx: &Context<Self>) -> Div {
+    fn display_row(&self, mode: &str, accent: Hsla, cx: &Context<Self>) -> gpui::AnyElement {
         let ui = &self.runner_ui;
         let mut tabs = segments();
         for (value, label) in [
@@ -410,71 +673,70 @@ impl BootsApp {
             ));
         }
         let detail = match mode {
-            "headless" => "Terminal and Python only. No desktop or screen sharing.",
-            "desktop" => "Start Xfce on wake. Bots can view and control the desktop on request.",
-            _ => "Open the desktop to let your bot view and control it on request.",
+            "headless" => "Terminal and Python only. No graphical desktop.",
+            "desktop" => "Starts Xfce on wake. Bots can view and control it on request.",
+            _ => "Starts the desktop only when you open it.",
         };
-        panel()
-            .p(px(16.))
-            .gap(px(8.))
-            .child(
-                row()
-                    .flex_wrap()
-                    .justify_between()
-                    .child(
-                        row()
-                            .child(icons::icon(Icon::DeviceDesktop, 18., theme::control_icon()))
-                            .child(title("Display mode")),
-                    )
-                    .child(tabs),
-            )
-            .child(div().child(detail))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(theme::text_muted())
-                    .child("Applies to all private bots on their next wake."),
-            )
+        settings_row("Display mode", Some(detail), false, tabs.into_any_element())
     }
 
     fn runtime_picker(&self, accent: Hsla, cx: &Context<Self>) -> Div {
         let ui = &self.runner_ui;
-        let mut buttons = row().flex_wrap();
+        let active_key = if ui.selected == "kvm" {
+            "kvm"
+        } else {
+            "docker"
+        };
+        let mut tabs = segments();
         for key in ["docker", "kvm"] {
-            buttons = buttons.child(compact_button(
-                format!("runtime-{key}"),
+            let active = active_key == key;
+            tabs = tabs.child(segment(
+                if key == "kvm" {
+                    "runtime-kvm"
+                } else {
+                    "runtime-docker"
+                },
                 runtime_name(key),
-                (ui.selected == key || key == "docker" && ui.selected.is_empty()).then_some(accent),
-                !ui.busy && !ui.installing && ui.install.is_none(),
-                cx.listener(move |app, _, _, cx| {
-                    app.runner_ui.selected = key.into();
-                    app.runner_ui.message.clear();
-                    cx.notify();
-                }),
-            ));
+                active,
+                accent,
+            )
+            .when(!active && !ui.busy && !ui.installing && ui.install.is_none(), |el| {
+                el.cursor_pointer()
+                    .hover(|s| {
+                        s.bg(theme::hover_strong())
+                            .text_color(theme::text_primary())
+                    })
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.runner_ui.selected = key.into();
+                        app.runner_ui.clear_message();
+                        cx.notify();
+                    }))
+            }));
         }
-        buttons
+        tabs
     }
 
     fn host_picker(&self, accent: Hsla, cx: &Context<Self>) -> Div {
         let ui = &self.runner_ui;
         let selected = ui.destination.unwrap_or(Destination::Linux);
-        let mut body = panel().p(px(18.)).gap(px(16.));
         let enabled = !ui.installing && !ui.busy;
+        let mut card = panel();
+        let mut main = column().p(px(14.)).gap(px(14.));
+
         if self.supports_lima() {
-            let mut locations = row().gap(px(10.));
+            let mut locations = row().gap(px(8.));
             for (dest, icon, label, subtitle) in [
                 (
                     Destination::Linux,
                     Icon::Server,
                     "Linux server",
-                    "Docker or QEMU/KVM",
+                    "VPS or home server",
                 ),
                 (
                     Destination::Local,
                     Icon::DeviceDesktop,
-                    "Local VM",
-                    "Docker with Lima",
+                    "This Mac",
+                    "Local VM with Lima",
                 ),
             ] {
                 let active = dest == selected;
@@ -483,11 +745,18 @@ impl BootsApp {
                         .id(label)
                         .flex_1()
                         .min_w_0()
-                        .rounded(px(12.))
-                        .p(px(12.))
+                        .rounded(theme::radius_lg())
+                        .px(px(12.))
+                        .py(px(11.))
                         .gap(px(10.))
+                        .border_1()
+                        .border_color(if active {
+                            theme::border_focus()
+                        } else {
+                            theme::border_card()
+                        })
                         .bg(if active {
-                            theme::elevated()
+                            theme::surface_card_hover()
                         } else {
                             theme::surface_recessed()
                         })
@@ -496,17 +765,23 @@ impl BootsApp {
                                 .hover(|h| h.bg(theme::hover_strong()))
                                 .on_click(cx.listener(move |app, _, _, cx| {
                                     app.runner_ui.destination = Some(dest);
-                                    app.runner_ui.message.clear();
+                                    app.runner_ui.clear_message();
                                     cx.notify();
                                 }))
                         })
-                        .child(icons::icon(icon, 21., theme::control_icon()))
+                        .child(icons::icon(icon, 20., theme::control_icon()))
                         .child(
                             column()
                                 .gap(px(1.))
                                 .flex_1()
                                 .child(title(label))
-                                .child(div().text_size(px(12.)).child(subtitle)),
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(theme::text_muted())
+                                        .truncate()
+                                        .child(subtitle),
+                                ),
                         )
                         .child(icons::icon(
                             if active {
@@ -514,84 +789,141 @@ impl BootsApp {
                             } else {
                                 Icon::Circle
                             },
-                            18.,
+                            17.,
                             if active {
                                 theme::pr_open_green()
                             } else {
-                                theme::text_muted()
+                                theme::text_faint()
                             },
                         )),
                 );
             }
-            body = body.child(locations);
-        } else {
-            body = body.child(
-                row()
-                    .child(icons::icon(Icon::Server, 20., theme::control_icon()))
-                    .child(title("Linux server")),
-            );
+            main = main.child(locations);
         }
+
         if selected == Destination::Local {
-            let (summary,button)=match ui.lab_state.as_str(){
-                "running"=>("boots-lab is running. Connect the existing VM without reinstalling it.", "Connect VM"),
-                "stopped"=>("boots-lab is installed and currently off.", "Start & connect"),
-                "absent"=>("Create boots-lab with Debian and Docker. Uses 4 CPUs, 6 GiB RAM and up to 30 GiB disk.","Create VM"),
-                "missing"=>return body.child("Install Lima with Homebrew or choose a Linux server."),
-                "incompatible"=>return body.child("boots-lab needs ARM64 and no shared folders. Choose a Linux server to use a different host."),
-                ""=>return body.child("Checking for a local VM…"),
-                _=>return body.child("Lima is unavailable. Check boots-lab and refresh."),
+            let (summary, cta, blocked) = match ui.lab_state.as_str() {
+                "running" => (
+                    "Local VM is ready. Connect it in one click and turn on bot computers.",
+                    "Install & set up",
+                    false,
+                ),
+                "stopped" => (
+                    "Local VM is installed and paused. Boots will start it, build if needed, and turn on computers.",
+                    "Install & set up",
+                    false,
+                ),
+                "absent" => (
+                    "Creates a private Debian VM with Docker (4 CPUs, 6 GiB RAM, up to 30 GiB disk) and sets up everything automatically.",
+                    "Install & set up",
+                    false,
+                ),
+                "missing" => (
+                    "Install Lima with Homebrew first, or switch to Linux server above.",
+                    "Install & set up",
+                    true,
+                ),
+                "incompatible" => (
+                    "boots-lab needs ARM64 with no shared folders. Switch to Linux server to use another host.",
+                    "Install & set up",
+                    true,
+                ),
+                "" => ("Checking for a local VM…", "Checking…", true),
+                _ => (
+                    "Lima is unavailable. Check boots-lab and refresh.",
+                    "Install & set up",
+                    true,
+                ),
             };
-            return body
-                .child(summary)
-                .child(row().justify_end().child(compact_button(
-                    "start-lab",
-                    button,
-                    Some(accent),
-                    enabled,
+            main = main
+                .child(div().text_size(px(theme::CAPTION)).child(summary))
+                .child(primary_button(
+                    cta,
+                    accent,
+                    enabled && !blocked,
                     cx.listener(|app, _, _, cx| app.start_lab(cx)),
-                )));
+                ));
+            return card.child(main);
         }
+
         let mode = if ui.selected == "kvm" {
             "kvm"
         } else {
             "docker"
         };
-        body = body.child(
-            row()
-                .flex_wrap()
-                .justify_between()
-                .child(title("Runtime"))
-                .child(self.runtime_picker(accent, cx)),
-        );
-        if mode == "kvm" {
-            body =
-                body.child("Requires x86_64 Linux with KVM, QEMU 7.2+ and delegated cgroups v2.");
-        }
         let Some(origin) = self.origin() else {
-            return body.child("Connect Boots to a verified HTTPS server to pair a Linux host.");
+            return card.child(
+                main.child("Connect Boots to an HTTPS server to set up a Linux host."),
+            );
         };
         let manual = origin.starts_with("https://");
-        let mut actions = row().flex_wrap().justify_end();
-        if manual {
-            actions = actions.child(compact_button(
-                "pair-manual",
-                "Pair manually",
-                None,
-                enabled,
-                cx.listener(move |app, _, _, cx| {
-                    app.install_action(Some(json!({"action":"begin","runtime":mode})), cx)
-                }),
-            ));
+
+        if !self.supports_lima() {
+            main = main.child(
+                row()
+                    .gap(px(12.))
+                    .child(host_icon_tile(theme::text_muted()))
+                    .child(
+                        column()
+                            .flex_1()
+                            .gap(px(1.))
+                            .child(title("Linux server").text_size(px(15.5)))
+                            .child(
+                                div()
+                                    .text_size(px(theme::CAPTION))
+                                    .text_color(theme::text_secondary())
+                                    .child("One-click install, check, and enable over SSH"),
+                            ),
+                    )
+                    .child(status_badge("Not set up", theme::text_muted())),
+            );
         }
+
+        main = main.child(
+            row()
+                .justify_between()
+                .child(
+                    column()
+                        .gap(px(1.))
+                        .child(title("Runtime"))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(theme::text_muted())
+                                .child(if mode == "kvm" {
+                                    "Requires x86_64 Linux with KVM and QEMU 7.2+."
+                                } else {
+                                    "Recommended. Uses isolated Docker containers."
+                                }),
+                        ),
+                )
+                .child(self.runtime_picker(accent, cx)),
+        );
+
         if cfg!(unix)
             && let Some(input) = &ui.ssh
         {
-            body=body.child(column().gap(px(6.)).child(labeled_field("SSH host or alias",input.clone()))
-                .child(div().px(px(14.)).child("Boots installs its worker over SSH. Use a trusted non-root account with key access and Python 3.11+. Keep Boots open.")));
-            actions = actions.child(compact_button(
-                "pair-ssh",
-                "Connect server",
-                Some(accent),
+            main = main.child(
+                column()
+                    .gap(px(6.))
+                    .child(labeled_field("SSH host", input.clone()))
+                    .child(
+                        div()
+                            .pl(px(14.))
+                            .text_size(px(12.))
+                            .text_color(theme::text_muted())
+                            .child(
+                                "Uses your SSH key with a non-root account and Python 3.11+. Boots installs, builds, and enables automatically — keep this app open while bots run.",
+                            ),
+                    ),
+            );
+            main = main.child(primary_button(
+                if ui.installing {
+                    "Installing…"
+                } else {
+                    "Install & set up"
+                },
+                accent,
                 enabled,
                 cx.listener(|app, _, _, cx| {
                     let host = app
@@ -603,17 +935,54 @@ impl BootsApp {
                         .content
                         .trim()
                         .to_owned();
-                    app.start_host(Some(host), false, cx)
+                    app.start_host(Some(host), super::AutoSetup::BuildAndEnable, cx)
                 }),
             ));
         } else if !manual {
-            return body.child("Connect Boots to an HTTPS server to pair a remote host.");
+            return card.child(
+                main.child("Connect Boots to an HTTPS server to pair a Linux host."),
+            );
         }
+
+        card = card.child(main);
+
         if manual {
-            body =
-                body.child("For a server that stays online after you quit Boots, pair manually.");
+            card = card.child(divider()).child(disclosure(
+                "manual-setup-toggle",
+                Icon::Terminal2,
+                "Set up directly on the server",
+                "Keeps running without this app".into(),
+                ui.manual_open,
+                cx.listener(|app, _, _, cx| {
+                    app.runner_ui.manual_open = !app.runner_ui.manual_open;
+                    cx.notify();
+                }),
+            ));
+            if ui.manual_open {
+                card = card.child(
+                    column()
+                        .px(px(14.))
+                        .pb(px(14.))
+                        .pt(px(2.))
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .text_size(px(theme::CAPTION))
+                                .text_color(theme::text_secondary())
+                                .child("Use this if you don't want to keep the desktop app open or don't have SSH keys configured. Boots generates a one-time pairing code and finishes setup automatically once the helper connects."),
+                        )
+                        .child(row().justify_end().child(compact_button(
+                            "pair-manual",
+                            "Start manual pairing",
+                            Some(accent),
+                            enabled,
+                            cx.listener(move |app, _, _, cx| app.start_manual_pairing(mode, cx)),
+                        ))),
+                );
+            }
         }
-        body.child(actions)
+
+        card
     }
 
     fn host_view(&self, w: &Install, accent: Hsla, cx: &Context<Self>) -> Div {
@@ -621,7 +990,7 @@ impl BootsApp {
         let enabled = !ui.installing && !ui.busy;
         let managed = ui.helper.is_some();
         let source = if managed && ui.destination == Some(Destination::Local) {
-            "Local VM · Linux"
+            "This Mac · Local VM"
         } else if managed {
             "Linux server · SSH"
         } else {
@@ -631,108 +1000,210 @@ impl BootsApp {
             .policy
             .as_ref()
             .is_some_and(|p| p["runtime"] == w.runtime);
-        let mut main = column()
-            .p(px(18.))
-            .gap(px(14.))
-            .child(host_header(w, source));
-        let text = match w.phase.as_str() {
-            "pairing" if !managed => {
-                "Run the command below in a trusted Boots checkout on the Linux server. Use a non-root account with Python 3.11+."
-            }
-            "pairing" | "inspecting" => "Checking the Linux host and runtime…",
-            "approved" | "applying" => "Building the worker on the host. Keep the connection open.",
-            "blocked" => "Install the missing requirements on the host, then retry the checks.",
-            "failed" => {
-                "Setup failed. Check host permissions, storage and dependencies before retrying."
-            }
-            "expired" => "This setup expired. Close it and reconnect to request a new code.",
-            _ if !w.online => {
-                "The host stopped reporting. Check its connection and refresh before reconnecting."
-            }
-            "review" => "Review the build below. Approval expires after five minutes.",
-            "ready" if !matches => {
-                "Save the selected runtime in Resource limits before enabling computers."
-            }
-            "ready" if managed => {
-                "Private bots can run Linux commands here when their owners ask. Keep Boots open while they run."
-            }
-            "ready" => {
-                "Private bots can run Linux commands here when their owners ask. Keep the Linux helper running."
-            }
-            "connecting" => "Enabling computers…",
-            "connected" if !w.terminal => {
-                "Reconnect with an updated helper to enable Linux commands in private chats."
-            }
-            "connected" if w.runtime == "docker" && w.browser_sandbox == Some(false) => {
-                "Chromium’s sandbox check failed. Check Linux user namespaces and the Boots AppArmor profile, then reconnect."
-            }
-            "connected" if w.runtime == "docker" && w.browser_sandbox.is_none() => {
-                "Update the Linux helper and rebuild the worker image to verify Chromium’s sandbox."
-            }
-            "connected" if managed => {
-                "Private bots can use the Linux terminal in chat. Keep Boots open."
-            }
-            "connected" => {
-                "Private bots can use the Linux terminal in chat. Keep the Linux helper running."
-            }
-            _ => "Refresh to check the host.",
-        };
-        main = main.child(text);
-        if w.phase == "pairing" && !managed {
-            if let Some(origin) = self.origin().filter(|v| v.starts_with("https://"))
-                && let Some(code) = w.code.clone()
-            {
-                main=main.child(column().bg(theme::surface_recessed()).rounded(px(10.)).p(px(12.))
-                    .child(row().flex_wrap().justify_between().child(BOOTSTRAP)
-                        .child(copy_button("copy-worker","Copy command",BOOTSTRAP.into(),cx)))
-                    .child(divider())
-                    .child(row().flex_wrap().justify_between()
-                        .child(div().min_w_0().flex_1().truncate().child(origin.clone()))
-                        .child(copy_button("copy-origin","Copy server",origin,cx))))
-                    .child("Verify the server address before entering the one-time code. The code expires in five minutes. Leave the helper running.")
-                    .child(row().child(copy_button("copy-pair","Copy code",code,cx)));
-            } else {
-                main =
-                    main.child("Close this setup and start a new connection to get a fresh code.");
-            }
-        }
-        if w.phase == "connected"
-            && let Some(setup) = &ui.setup
-        {
-            main = main.child(activity(setup));
-        }
-        if matches!(w.phase.as_str(), "approved" | "applying")
-            && let Some(event) = w.events.last()
-        {
-            main = main.child(format!("Latest build step · {event}"));
-        }
-        if w.phase == "review" {
-            if managed && matches {
-                main=main.child("After the build, private bots can run Linux commands here when their owners ask.");
-            }
-            main=main.child(column().bg(theme::surface_recessed()).p(px(12.)).rounded(px(10.))
-                .child(title("Build boots-worker:local"))
-                .child("Downloads packages and replaces the local Docker image. Stop all computers before approving.")
-                .when(w.runtime=="kvm",|s|s.child("Creates the kernel, initrd and a 2 GiB read-only disk in vm-assets."))
-                .child(row().flex_wrap().child(copy_button("copy-plan","Copy full plan",serde_json::to_string_pretty(&w.plan).unwrap_or_default(),cx)))
-                .child("Plan SHA-256")
-                .children(w.plan["approval"].as_str().unwrap_or_default().as_bytes().chunks(32).map(|chunk|
-                    div().text_size(px(12.)).child(String::from_utf8_lossy(chunk).into_owned()))));
-        }
         let occupied = ui
             .setup
             .as_ref()
             .is_some_and(|s| s.active + s.idle + s.stopping > 0);
         let must_stop = occupied && w.online && matches!(w.phase.as_str(), "connected" | "review");
-        let mut actions = row().flex_wrap().justify_end();
-        if must_stop {
-            actions = actions.child(
-                div()
-                    .flex_1()
-                    .child("Stop all computers and refresh to continue."),
-            );
+
+        let mut main = column()
+            .p(px(14.))
+            .gap(px(12.))
+            .child(host_header(w, source));
+
+        let in_progress = matches!(
+            w.phase.as_str(),
+            "pairing" | "inspecting" | "review" | "approved" | "applying" | "connecting"
+        );
+        let auto_active = ui.auto_setup.as_ref().is_some_and(|(id, _)| id == &w.id);
+
+        if in_progress && w.online || (w.phase == "pairing" && !managed) {
+            main = main.child(progress_tracker(w));
         }
-        if !matches!(w.phase.as_str(), "applying" | "approved") {
+
+        // Manual pairing instructions — clear, copy-pasteable, works from any directory
+        if w.phase == "pairing" && !managed {
+            if let Some(origin) = self.origin().filter(|v| v.starts_with("https://"))
+                && let Some(code) = w.code.clone()
+            {
+                main = main
+                    .child(
+                        div()
+                            .text_size(px(theme::CAPTION))
+                            .text_color(theme::text_secondary())
+                            .child("Run this command on your Linux server under a non-root account with Python 3.11+ and Docker access, then paste the server address and code when prompted. Keep it running (for example in tmux or screen)."),
+                    )
+                    .child(
+                        column()
+                            .gap(px(0.))
+                            .bg(theme::surface_recessed())
+                            .rounded(theme::radius_md())
+                            .border_1()
+                            .border_color(theme::border_card())
+                            .overflow_hidden()
+                            .child(copy_row(
+                                "copy-worker",
+                                "1. Command",
+                                MANUAL_SETUP_CMD.into(),
+                                false,
+                                cx,
+                            ))
+                            .child(copy_row("copy-origin", "2. Server address", origin, true, cx))
+                            .child(copy_row("copy-pair", "3. Pairing code (5 min)", code, true, cx)),
+                    );
+            } else {
+                main = main.child(error_notice(
+                    "Pairing code unavailable. Cancel and start a new setup to get a fresh code.",
+                ));
+            }
+        } else if w.phase == "connected" {
+            if let Some(setup) = &ui.setup {
+                main = main.child(activity(setup));
+            }
+            if !w.terminal {
+                main = main.child(error_notice(
+                    "Reconnect with an updated helper to enable Linux commands in private chats.",
+                ));
+            } else if w.runtime == "docker" && w.browser_sandbox == Some(false) {
+                main = main.child(error_notice(
+                    "Chromium’s sandbox check failed. Check Linux user namespaces and AppArmor, then reconnect.",
+                ));
+            } else if w.runtime == "docker" && w.browser_sandbox.is_none() {
+                main = main.child(info_banner(
+                    "Rebuild the worker image to verify Chromium’s sandbox for web access.",
+                ));
+            } else {
+                main = main.child(info_banner(if managed {
+                    "Ready for private bots. Keep Boots open while their computers run."
+                } else {
+                    "Ready for private bots. Keep the Linux helper running on your server."
+                }));
+            }
+        } else if w.phase == "expired" {
+            main = main.child(error_notice(
+                "This setup expired. Close it and click Install & set up again.",
+            ));
+        } else if w.phase == "failed" {
+            main = main.child(error_notice(
+                "Setup failed. Check disk space, Docker access, and permissions, then retry.",
+            ));
+        } else if w.phase == "blocked" {
+            let (_, missing) = checks(w);
+            let issues = primary_missing_issues(w, missing);
+            main = main.child(error_notice(
+                if issues.iter().any(|(k, _, _)| *k == "docker") {
+                    "Docker isn't accessible from this Linux account yet."
+                } else {
+                    "Some requirements are missing on this host before setup can finish."
+                },
+            ));
+            for (key, name, hint) in issues {
+                main = main.child(
+                    column()
+                        .p(px(12.))
+                        .gap(px(6.))
+                        .rounded(theme::radius_md())
+                        .bg(theme::surface_recessed())
+                        .border_1()
+                        .border_color(theme::border_card())
+                        .child(
+                            row()
+                                .child(icons::icon(Icon::AlertCircle, 16., rgb(0xffbf67).into()))
+                                .child(title(name)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(theme::CAPTION))
+                                .text_color(theme::text_secondary())
+                                .child(hint),
+                        )
+                        .when(key == "docker", |el| {
+                            el.child(copy_row(
+                                "copy-docker-group",
+                                "If Docker is already installed",
+                                DOCKER_GROUP_CMD.into(),
+                                false,
+                                cx,
+                            ))
+                        }),
+                );
+            }
+        } else if !w.online && !matches!(w.phase.as_str(), "pairing") {
+            main = main.child(error_notice(
+                "The host stopped reporting. Check its connection, then refresh or reconnect.",
+            ));
+        } else if w.phase == "ready" && !auto_active {
+            main = main.child(info_banner(if matches {
+                "Environment is ready. Click Enable computers to finish."
+            } else {
+                "Environment is ready. Save the matching runtime in Resource limits or click Enable computers."
+            }));
+        } else if w.phase == "review" && !auto_active {
+            main = main.child(info_banner(if must_stop {
+                "Stop all running bot computers before rebuilding."
+            } else {
+                "Ready to build the bot environment image."
+            }));
+        }
+
+        // Primary & secondary actions
+        if !matches!(w.phase.as_str(), "approved" | "applying") {
+            let mut actions = row().flex_wrap().justify_end().gap(px(8.));
+            if must_stop {
+                actions = actions.child(
+                    div()
+                        .flex_1()
+                        .text_size(px(12.))
+                        .text_color(theme::text_muted())
+                        .child("Stop all computers before continuing."),
+                );
+            }
+            if w.online && matches!(w.phase.as_str(), "blocked" | "failed") {
+                let id = w.id.clone();
+                actions = actions.child(compact_button(
+                    "retry-plan",
+                    "Retry checks",
+                    Some(accent),
+                    enabled,
+                    cx.listener(move |app, _, _, cx| {
+                        app.install_action(Some(json!({"action":"retry","id":id})), cx)
+                    }),
+                ));
+            }
+            if w.phase == "ready" && w.online && !auto_active {
+                let id = w.id.clone();
+                let runtime = w.runtime.clone();
+                actions = actions.child(compact_button(
+                    "enable-computers",
+                    "Enable computers",
+                    Some(accent),
+                    enabled,
+                    cx.listener(move |app, _, _, cx| {
+                        if matches {
+                            app.install_action(Some(json!({"action":"connect","id":id})), cx)
+                        } else {
+                            app.finish_enable(id.clone(), runtime.clone(), cx)
+                        }
+                    }),
+                ));
+            }
+            if let Some(request) = w.approval()
+                && !auto_active
+            {
+                let id = w.id.clone();
+                actions = actions.child(compact_button(
+                    "approve-build",
+                    "Build & enable",
+                    Some(accent),
+                    enabled && !must_stop,
+                    cx.listener(move |app, _, _, cx| {
+                        app.runner_ui.auto_setup =
+                            Some((id.clone(), super::AutoSetup::BuildAndEnable));
+                        app.runner_ui.auto_approved = Some(id.clone());
+                        app.install_action(Some(request.clone()), cx)
+                    }),
+                ));
+            }
             let id = w.id.clone();
             let label = match w.phase.as_str() {
                 "connected" => "Disconnect",
@@ -748,112 +1219,101 @@ impl BootsApp {
                     app.install_action(Some(json!({"action":"close","id":id})), cx)
                 }),
             ));
-        }
-        if w.phase == "ready" && w.online && matches {
-            let id = w.id.clone();
-            actions = actions.child(compact_button(
-                "enable-computers",
-                "Enable computers",
-                Some(accent),
-                enabled,
-                cx.listener(move |app, _, _, cx| {
-                    app.install_action(Some(json!({"action":"connect","id":id})), cx)
-                }),
-            ));
-        }
-        if let Some(request) = w.approval() {
-            let id = w.id.clone();
-            let enable = managed && matches;
-            actions = actions.child(compact_button(
-                "approve-build",
-                if enable {
-                    "Build & enable"
-                } else {
-                    "Approve & build"
-                },
-                Some(accent),
-                enabled && !must_stop,
-                cx.listener(move |app, _, _, cx| {
-                    app.runner_ui.enable_when_ready = enable.then(|| id.clone());
-                    app.install_action(Some(request.clone()), cx)
-                }),
-            ));
-        }
-        if !matches!(w.phase.as_str(), "approved" | "applying") {
             main = main.child(actions);
         }
+
         let mut body = panel().child(main);
-        if w.probe.is_object() || w.phase == "failed" {
-            let show_issue = matches!(w.phase.as_str(), "blocked" | "failed");
-            let open = ui.diagnostics || show_issue;
+
+        // Collapsible Technical details (host checks, build plan, SHA-256)
+        if w.probe.is_object() || w.plan.is_object() {
             let (available, missing) = checks(w);
-            let summary = if missing.is_empty() {
-                format!("{} passed", available.len())
-            } else {
-                format!("{} missing", missing.len())
-            };
-            body = body.child(divider());
-            if !show_issue {
-                body = body.child(disclosure(
-                    "host-checks",
-                    Icon::ShieldCheck,
-                    "Host checks",
-                    summary,
-                    open,
-                    cx.listener(|app, _, _, cx| {
-                        app.runner_ui.diagnostics = !app.runner_ui.diagnostics;
-                        cx.notify();
-                    }),
-                ));
-            }
-            if open {
-                let mut checks = column().px(px(18.)).pb(px(16.)).pt(px(6.));
-                for (key, name) in missing {
-                    checks = checks.child(
-                        row()
-                            .child(icons::icon(Icon::AlertCircle, 16., theme::accent_primary()))
-                            .child(title(name)),
-                    );
-                    if let Some(step) = ui.setup.as_ref().and_then(|s| s.steps.get(key)) {
-                        checks = checks.child(step.clone());
-                    }
+            let summary = if w.probe.is_object() {
+                if missing.is_empty() {
+                    format!("{} checks passed", available.len())
+                } else {
+                    format!("{} missing", missing.len())
                 }
+            } else {
+                "Plan & checks".into()
+            };
+            body = body.child(divider()).child(disclosure(
+                "host-checks",
+                Icon::ShieldCheck,
+                "Technical details",
+                summary,
+                ui.diagnostics,
+                cx.listener(|app, _, _, cx| {
+                    app.runner_ui.diagnostics = !app.runner_ui.diagnostics;
+                    cx.notify();
+                }),
+            ));
+            if ui.diagnostics {
+                let mut detail = column().px(px(14.)).pb(px(14.)).pt(px(4.)).gap(px(10.));
                 if !available.is_empty() {
-                    checks = checks.child(
+                    detail = detail.child(
                         row()
                             .items_start()
-                            .child(icons::icon(Icon::CircleCheck, 17., theme::pr_open_green()))
-                            .child(div().flex_1().child(available.join(" · "))),
+                            .child(icons::icon(Icon::CircleCheck, 16., theme::pr_open_green()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(12.))
+                                    .text_color(theme::text_secondary())
+                                    .child(available.join(" · ")),
+                            ),
                     );
                 }
-                let mut buttons = row().flex_wrap();
-                if w.online && matches!(w.phase.as_str(), "blocked" | "failed" | "review" | "ready")
-                {
-                    let id = w.id.clone();
-                    buttons = buttons.child(compact_button(
-                        "retry-plan",
-                        "Retry checks",
-                        None,
-                        enabled,
-                        cx.listener(move |app, _, _, cx| {
-                            app.install_action(Some(json!({"action":"retry","id":id})), cx)
-                        }),
-                    ));
+                if !missing.is_empty() {
+                    let missing_names: Vec<&str> = missing.iter().map(|(_, n)| *n).collect();
+                    detail = detail.child(
+                        row()
+                            .items_start()
+                            .child(icons::icon(Icon::AlertCircle, 16., rgb(0xffbf67).into()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(12.))
+                                    .text_color(theme::text_secondary())
+                                    .child(format!("Missing: {}", missing_names.join(" · "))),
+                            ),
+                    );
                 }
-                if w.phase == "blocked" {
-                    let cmd = if w.runtime == "kvm" {
-                        "apt-get -s install python3 curl docker.io qemu-system-x86 systemd"
-                    } else {
-                        "apt-get -s install python3 curl docker.io"
-                    };
-                    buttons = buttons.child(copy_button(
-                        "copy-package-check",
-                        "Copy Debian dry run",
-                        cmd.into(),
+                if let Some(hash) = w.plan["approval"].as_str() {
+                    detail = detail.child(copy_row(
+                        "copy-plan",
+                        "Build plan SHA-256",
+                        hash.to_string(),
+                        false,
                         cx,
                     ));
                 }
-                body = body.child(checks.child(buttons));
+                if w.plan.is_object() {
+                    detail = detail.child(
+                        row()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .child(copy_button(
+                                "copy-plan-json",
+                                "Copy full plan",
+                                serde_json::to_string_pretty(&w.plan).unwrap_or_default(),
+                                cx,
+                            ))
+                            .when(w.phase == "blocked", |el| {
+                                let cmd = if w.runtime == "kvm" {
+                                    "apt-get -s install python3 curl docker.io qemu-system-x86 systemd"
+                                } else {
+                                    "apt-get -s install python3 curl docker.io"
+                                };
+                                el.child(copy_button(
+                                    "copy-package-check",
+                                    "Copy Debian install check",
+                                    cmd.into(),
+                                    cx,
+                                ))
+                            }),
+                    );
+                }
+                body = body.child(detail);
             }
         }
         body
@@ -861,7 +1321,7 @@ impl BootsApp {
 
     fn limits(&self, policy: &Value, accent: Hsla, cx: &Context<Self>) -> Div {
         let ui = &self.runner_ui;
-        let mut body = column().px(px(16.)).pb(px(16.)).gap(px(14.));
+        let mut body = column().p(px(14.)).gap(px(12.));
         if ui.install.is_none() && ui.destination == Some(Destination::Local) {
             body = body.child(
                 row()
@@ -896,7 +1356,7 @@ impl BootsApp {
             for host in &setup.hosts {
                 let name = host.hostname.as_deref().unwrap_or("No current hostname");
                 body = body.child(format!(
-                    "CLI supervisor · {name} · {} · {}",
+                    "Connected runner · {name} · {} · {}",
                     host.owner.chars().take(8).collect::<String>(),
                     if host.missing.get(&ui.selected).is_some_and(Vec::is_empty) {
                         "Ready"
@@ -906,16 +1366,18 @@ impl BootsApp {
                 ));
             }
             if switching && !missing.is_empty() {
-                body=body.child(if setup.hosts.is_empty(){
+                body = body.child(if setup.hosts.is_empty() {
                     "Connect a host that supports this runtime before switching."
-                }else{"Every registered supervisor must support the selected runtime before switching."});
+                } else {
+                    "Every connected runner must support the selected runtime before switching."
+                });
             }
             if switching && reserved > 0 {
-                body = body.child("Wait for all machines to stop before switching.")
+                body = body.child("Wait for all computers to stop before switching.")
             }
         }
-        for (row, fields) in ui.fields.chunks(3).enumerate() {
-            if row == 1 {
+        for (row_idx, fields) in ui.fields.chunks(3).enumerate() {
+            if row_idx == 1 {
                 body = body
                     .child(divider())
                     .child(title("Host capacity and reserves"));
@@ -926,22 +1388,25 @@ impl BootsApp {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(labeled_field(FIELDS[row * 3 + col].1, input.clone())),
+                        .child(labeled_field(FIELDS[row_idx * 3 + col].1, input.clone())),
                 );
             }
             body = body.child(line);
         }
         let overrides = policy["overrides"].as_object().map_or(0, |map| map.len());
         body.child(
-            div()
-                .flex()
-                .items_center()
+            row()
                 .justify_between()
-                .child(if overrides == 0 {
-                    "Applies to all bots".to_owned()
-                } else {
-                    format!("{overrides} bot overrides preserved")
-                })
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme::text_muted())
+                        .child(if overrides == 0 {
+                            "Applies to all private bots".to_owned()
+                        } else {
+                            format!("{overrides} bot overrides preserved")
+                        }),
+                )
                 .child(compact_button(
                     "runner-save",
                     "Save limits",
@@ -1027,4 +1492,17 @@ fn host_checks_follow_the_selected_linux_runtime() {
     assert!(checks(&w).1.is_empty());
     w.online = false;
     assert_eq!(status(&w).0, "Offline");
+}
+
+#[test]
+fn missing_docker_collapses_cascading_checks() {
+    let w: Install = serde_json::from_value(json!({
+        "id":"test","phase":"blocked","online":true,"runtime":"docker","plan":null,"events":[],"expires":0,
+        "probe":{"linux":true,"python":true,"unprivileged":true,"curl":true,"docker":false,"cgroups":false,"image":false}
+    }))
+    .unwrap();
+    let (_, missing) = checks(&w);
+    let primary = primary_missing_issues(&w, missing);
+    assert_eq!(primary.len(), 1);
+    assert_eq!(primary[0].0, "docker");
 }

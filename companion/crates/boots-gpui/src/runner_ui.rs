@@ -3,8 +3,7 @@ mod panel;
 use crate::{app::BootsApp, line_input::LineInput, runtime};
 use boots_client::runners::{Install, Setup};
 use gpui::{AppContext, Context, Entity};
-use serde_json::Value;
-use serde_json::json;
+use serde_json::{Value, json};
 
 const FIELDS: [(&str, &str); 9] = [
     ("/vm/vcpu", "vCPU / machine"),
@@ -18,23 +17,68 @@ const FIELDS: [(&str, &str); 9] = [
     ("/reserve_ram_mib", "Reserve MiB"),
 ];
 
+const MANUAL_SETUP_CMD: &str = "test -d ~/boots-repo || git clone https://github.com/Klema4/boots.git ~/boots-repo && cd ~/boots-repo && python3 -I scripts/boots-setup.py";
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Destination {
     Linux,
     Local,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AutoSetup {
+    /// Enable once ready without ever auto-approving a build (used by `--connect-lab`).
+    EnableOnly,
+    /// Full one-click install: build if needed, align server runtime, and enable.
+    BuildAndEnable,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum AutoStep {
+    None,
+    Approve(Value),
+    Enable,
+}
+
+fn next_auto_step(
+    w: &Install,
+    auto: Option<&(String, AutoSetup)>,
+    auto_approved: Option<&str>,
+    occupied: bool,
+) -> AutoStep {
+    let Some((id, mode)) = auto else {
+        return AutoStep::None;
+    };
+    if id != &w.id || !w.online {
+        return AutoStep::None;
+    }
+    match w.phase.as_str() {
+        "review"
+            if *mode == AutoSetup::BuildAndEnable
+                && !occupied
+                && auto_approved != Some(id.as_str()) =>
+        {
+            w.approval().map_or(AutoStep::None, AutoStep::Approve)
+        }
+        "ready" => AutoStep::Enable,
+        _ => AutoStep::None,
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct RunnerUi {
     destination: Option<Destination>,
     ssh: Option<Entity<LineInput>>,
+    manual_open: bool,
     diagnostics: bool,
     advanced: bool,
     detecting: bool,
     connect_at_launch: bool,
     lab_state: String,
     helper: Option<tokio::process::Child>,
-    enable_when_ready: Option<String>,
+    auto_setup: Option<(String, AutoSetup)>,
+    auto_approved: Option<String>,
+    arm_manual_auto: bool,
     install: Option<Install>,
     installing: bool,
     sequence: u64,
@@ -44,6 +88,7 @@ pub(crate) struct RunnerUi {
     selected: String,
     busy: bool,
     message: String,
+    message_is_error: bool,
 }
 
 fn edited(mut policy: Value, selected: &str, values: Vec<String>) -> anyhow::Result<Value> {
@@ -86,13 +131,24 @@ impl RunnerUi {
         }
     }
 
+    fn set_message(&mut self, msg: impl Into<String>, is_error: bool) {
+        self.message = msg.into();
+        self.message_is_error = is_error;
+    }
+
+    fn clear_message(&mut self) {
+        self.message.clear();
+        self.message_is_error = false;
+    }
+
     fn accept_session(&mut self, mut next: Option<Install>, retry: bool) {
         let changed = self.install.as_ref().map(|w| &w.id) != next.as_ref().map(|w| &w.id);
         if changed || next.is_none() {
             if !retry || next.is_none() {
                 self.helper = None;
             }
-            self.enable_when_ready = None;
+            self.auto_setup = None;
+            self.auto_approved = None;
             self.diagnostics = false;
         }
         if let Some(w) = &mut next {
@@ -101,12 +157,17 @@ impl RunnerUi {
                 w.code = self.install.as_mut().and_then(|old| old.code.take());
             }
             if w.phase == "ready"
+                && self.auto_setup.is_none()
                 && self
                     .policy
                     .as_ref()
                     .is_some_and(|p| p["runtime"] != w.runtime)
             {
                 self.advanced = true;
+            }
+            if matches!(w.phase.as_str(), "blocked" | "failed" | "expired") {
+                self.auto_setup = None;
+                self.auto_approved = None;
             }
         }
         self.install = next;
@@ -121,7 +182,7 @@ impl BootsApp {
         let Ok(client) = self.client() else { return };
         let account = self.creds.as_ref().map(|c| c.paired_at.clone());
         self.runner_ui.busy = true;
-        self.runner_ui.message.clear();
+        self.runner_ui.clear_message();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let patch = json!({(key):value});
@@ -138,14 +199,16 @@ impl BootsApp {
                     }
                     app.refresh_computer(cx);
                 } else {
-                    ui.message = if key == "web" {
-                        "Stop running bot computers before changing web access. Then try again."
-                    } else if key == "vault_env" {
-                        "Could not save Vault connections. Check the server and try again."
-                    } else {
-                        "Could not save display mode. Check the server and try again."
-                    }
-                    .into();
+                    ui.set_message(
+                        if key == "web" {
+                            "Stop running bot computers before changing web access. Then try again."
+                        } else if key == "vault_env" {
+                            "Could not save Vault connections. Check the server and try again."
+                        } else {
+                            "Could not save display mode. Check the server and try again."
+                        },
+                        true,
+                    );
                 }
                 cx.notify();
             });
@@ -172,7 +235,7 @@ impl BootsApp {
             match edited(policy, &ui.selected, values) {
                 Ok(draft) => Some(draft),
                 Err(e) => {
-                    ui.message = e.to_string();
+                    ui.set_message(e.to_string(), true);
                     cx.notify();
                     return;
                 }
@@ -183,7 +246,7 @@ impl BootsApp {
         let load = ui.policy.is_none();
         ui.busy = true;
         if !ui.installing {
-            ui.message.clear();
+            ui.clear_message();
         }
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -227,15 +290,15 @@ impl BootsApp {
                         }
                         ui.setup = setup.ok();
                         if save || ui.setup.is_none() {
-                            ui.message = match (save, ui.setup.is_some()) {
-                                (true, true) => "Limits saved.",
-                                (true, false) => "Saved. Refresh host status.",
-                                _ => "Host status unavailable. Refresh to retry.",
-                            }
-                            .into();
+                            let (msg, is_err) = match (save, ui.setup.is_some()) {
+                                (true, true) => ("Limits saved.", false),
+                                (true, false) => ("Saved. Refresh host status.", false),
+                                _ => ("Host status unavailable. Refresh to retry.", true),
+                            };
+                            ui.set_message(msg, is_err);
                         }
                     }
-                    Err(e) => ui.message = e.to_string(),
+                    Err(e) => ui.set_message(e.to_string(), true),
                 }
                 cx.notify();
             });
@@ -257,9 +320,11 @@ impl BootsApp {
         if !self.admin() {
             return;
         }
-        self.runner_ui
-            .ssh
-            .get_or_insert_with(|| cx.new(|cx| LineInput::new("", "boots@server.example.com", cx)));
+        self.runner_ui.ssh.get_or_insert_with(|| {
+            let input = cx.new(|cx| LineInput::new("", "user@your-server.com", cx));
+            cx.observe(&input, |_, _, cx| cx.notify()).detach();
+            input
+        });
         self.detect_lab(cx);
         self.update_runners(false, cx);
         self.install_action(None, cx);
@@ -296,7 +361,7 @@ impl BootsApp {
                     && app.runner_ui.helper.is_none()
                 {
                     app.runner_ui.destination = Some(Destination::Local);
-                    app.start_host(None, true, cx);
+                    app.start_host(None, AutoSetup::EnableOnly, cx);
                 }
                 cx.notify();
             });
@@ -327,7 +392,10 @@ impl BootsApp {
                     }
                     ui.sequence += 1;
                     ui.accept_session(None, false);
-                    ui.message = "Host disconnected. Check the Linux account and network, then reconnect.".into();
+                    ui.set_message(
+                        "Host disconnected. Check the Linux account and network, then reconnect.",
+                        true,
+                    );
                     app.refresh_computer(cx);
                     cx.notify();
                     false
@@ -342,11 +410,17 @@ impl BootsApp {
     pub(crate) fn start_lab(&mut self, cx: &mut Context<Self>) {
         if self.supports_lima() && self.runner_ui.helper.is_none() {
             self.runner_ui.destination = Some(Destination::Local);
-            self.start_host(None, false, cx);
+            self.start_host(None, AutoSetup::BuildAndEnable, cx);
         }
     }
 
-    fn start_host(&mut self, ssh: Option<String>, enable_when_ready: bool, cx: &mut Context<Self>) {
+    fn start_manual_pairing(&mut self, mode: &'static str, cx: &mut Context<Self>) {
+        self.runner_ui.manual_open = false;
+        self.runner_ui.arm_manual_auto = true;
+        self.install_action(Some(json!({"action":"begin","runtime":mode})), cx);
+    }
+
+    fn start_host(&mut self, ssh: Option<String>, auto: AutoSetup, cx: &mut Context<Self>) {
         if !self.admin() || self.runner_ui.installing || self.runner_ui.helper.is_some() {
             return;
         }
@@ -356,7 +430,10 @@ impl BootsApp {
         let ui = &mut self.runner_ui;
         let local = ssh.is_none();
         if ssh.as_deref() == Some("") {
-            ui.message = "Enter a trusted SSH host or an alias from your SSH configuration.".into();
+            ui.set_message(
+                "Enter your SSH host (for example user@your-server.com) or an SSH config alias.",
+                true,
+            );
             cx.notify();
             return;
         }
@@ -365,15 +442,19 @@ impl BootsApp {
         } else {
             "docker"
         };
+        ui.manual_open = false;
+        ui.arm_manual_auto = false;
         ui.installing = true;
         ui.sequence += 1;
         let seq = ui.sequence;
-        ui.message = if local {
-            "Preparing boots-lab…"
-        } else {
-            "Connecting over SSH…"
-        }
-        .into();
+        ui.set_message(
+            if local {
+                "Starting local VM…"
+            } else {
+                "Connecting to server over SSH…"
+            },
+            false,
+        );
         cx.notify();
         cx.spawn(async move |this, cx| {
             let prepared = runtime::run(async move {
@@ -416,45 +497,26 @@ impl BootsApp {
                 match result {
                     Ok((child, w)) => {
                         ui.helper = Some(child);
-                        if local && enable_when_ready {
-                            ui.enable_when_ready = Some(w.id.clone());
-                        }
+                        ui.auto_setup = Some((w.id.clone(), auto));
+                        ui.auto_approved = None;
                         ui.install = Some(w);
                         ui.selected = mode.into();
+                        ui.clear_message();
                         if local {
                             ui.lab_state = "running".into();
                         }
                         app.monitor_host(cx);
                         app.install_action(None, cx);
                     }
-                    Err(e) => ui.message = e.to_string(),
+                    Err(e) => ui.set_message(e.to_string(), true),
                 }
                 cx.notify();
             });
         })
         .detach();
     }
-}
 
-#[test]
-fn admin_edits_preserve_overrides_and_reject_invalid_numbers() {
-    let original = serde_json::json!({"runtime":"docker","vm":{"vcpu":1,"ram_mib":1024,"disk_mib":4096},"max_vms":1,"idle_seconds":60,"cpu_budget":4,"ram_budget_mib":8192,"reserve_cpu":1,"reserve_ram_mib":1024,"overrides":{"bot":{"vcpu":2}}});
-    let mut values: Vec<_> = FIELDS
-        .iter()
-        .map(|(k, _)| original.pointer(k).unwrap().to_string())
-        .collect();
-    values[4] = "30".into();
-    let changed = edited(original.clone(), "kvm", values.clone()).unwrap();
-    assert_eq!(changed["runtime"], "kvm");
-    assert_eq!(changed["idle_seconds"], 30);
-    assert_eq!(changed["overrides"], original["overrides"]);
-    values[4] = "-1".into();
-    assert!(edited(original, "docker", values).is_err());
-}
-
-const BOOTSTRAP: &str = "python3 -I scripts/boots-setup.py";
-impl BootsApp {
-    fn install_action(&mut self, mut action: Option<Value>, cx: &mut Context<Self>) {
+    fn finish_enable(&mut self, id: String, target_runtime: String, cx: &mut Context<Self>) {
         if !self.admin() || self.runner_ui.installing {
             return;
         }
@@ -464,7 +526,66 @@ impl BootsApp {
         ui.sequence += 1;
         let seq = ui.sequence;
         ui.installing = true;
-        ui.message.clear();
+        ui.set_message("Enabling computers…", false);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let rt = target_runtime.clone();
+            let result = runtime::run(async move {
+                let mut policy = client.runner_policy().await?;
+                if policy["runtime"] != rt {
+                    policy["runtime"] = json!(rt);
+                    client.save_runner_policy(&policy).await?;
+                }
+                Ok::<Value, anyhow::Error>(policy)
+            })
+            .await;
+            let _ = this.update(cx, |app, cx| {
+                if app.creds.as_ref().map(|c| &c.paired_at) != account.as_ref()
+                    || !app.admin()
+                    || app.runner_ui.sequence != seq
+                {
+                    return;
+                }
+                let ui = &mut app.runner_ui;
+                ui.installing = false;
+                match result {
+                    Ok(policy) => {
+                        ui.policy = Some(policy);
+                        ui.selected = target_runtime;
+                        ui.clear_message();
+                        app.install_action(Some(json!({"action":"connect","id":id})), cx);
+                    }
+                    Err(e) => {
+                        ui.advanced = true;
+                        ui.set_message(
+                            format!("Host is ready, but couldn't switch runtime: {e}"),
+                            true,
+                        );
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn install_action(&mut self, mut action: Option<Value>, cx: &mut Context<Self>) {
+        if !self.admin() || self.runner_ui.installing {
+            return;
+        }
+        let Ok(client) = self.client() else { return };
+        let account = self.creds.as_ref().map(|c| c.paired_at.clone());
+        let ui = &mut self.runner_ui;
+        let close_requested = action.as_ref().is_some_and(|r| r["action"] == "close");
+        let arm_manual = std::mem::take(&mut ui.arm_manual_auto);
+        if close_requested {
+            ui.auto_setup = None;
+            ui.auto_approved = None;
+        }
+        ui.sequence += 1;
+        let seq = ui.sequence;
+        ui.installing = true;
+        ui.clear_message();
         cx.notify();
         cx.spawn(async move |this, cx| {
             for _ in 0..1200 {
@@ -475,7 +596,7 @@ impl BootsApp {
                 let result = runtime::run(async move { api.installer(request).await }).await;
                 let again = this
                     .update(cx, |app, cx| {
-                        if app.creds.as_ref().map(|c| c.paired_at.clone()) != account
+                        if app.creds.as_ref().map(|c| &c.paired_at) != account.as_ref()
                             || !app.admin()
                             || app.runner_ui.sequence != seq
                         {
@@ -486,8 +607,9 @@ impl BootsApp {
                         cx.notify();
                         match result {
                             Err(e) => {
-                                ui.enable_when_ready = None;
-                                ui.message = e.to_string();
+                                ui.auto_setup = None;
+                                ui.auto_approved = None;
+                                ui.set_message(e.to_string(), true);
                                 false
                             }
                             Ok(v) => {
@@ -498,17 +620,36 @@ impl BootsApp {
                                     )
                                 });
                                 ui.accept_session(v, retry);
-                                if !again
-                                    && let Some(id) = ui.enable_when_ready.take()
-                                    && ui.install.as_ref().is_some_and(|w| {
-                                        w.id == id && w.phase == "ready" && w.online
-                                    })
+                                if arm_manual
+                                    && let Some(w) = &ui.install
+                                    && w.phase == "pairing"
                                 {
-                                    app.install_action(
-                                        Some(json!({"action":"connect","id":id})),
-                                        cx,
-                                    );
-                                    return false;
+                                    ui.auto_setup =
+                                        Some((w.id.clone(), AutoSetup::BuildAndEnable));
+                                }
+                                let occupied = ui
+                                    .setup
+                                    .as_ref()
+                                    .is_some_and(|s| s.active + s.idle + s.stopping > 0);
+                                if let Some(w) = ui.install.clone() {
+                                    match next_auto_step(
+                                        &w,
+                                        ui.auto_setup.as_ref(),
+                                        ui.auto_approved.as_deref(),
+                                        occupied,
+                                    ) {
+                                        AutoStep::Approve(req) => {
+                                            ui.auto_approved = Some(w.id.clone());
+                                            app.install_action(Some(req), cx);
+                                            return false;
+                                        }
+                                        AutoStep::Enable => {
+                                            ui.auto_setup = None;
+                                            app.finish_enable(w.id, w.runtime, cx);
+                                            return false;
+                                        }
+                                        AutoStep::None => {}
+                                    }
                                 }
                                 if !again {
                                     app.refresh_computer(cx);
@@ -539,6 +680,22 @@ impl BootsApp {
         })
         .detach();
     }
+}
+
+#[test]
+fn admin_edits_preserve_overrides_and_reject_invalid_numbers() {
+    let original = serde_json::json!({"runtime":"docker","vm":{"vcpu":1,"ram_mib":1024,"disk_mib":4096},"max_vms":1,"idle_seconds":60,"cpu_budget":4,"ram_budget_mib":8192,"reserve_cpu":1,"reserve_ram_mib":1024,"overrides":{"bot":{"vcpu":2}}});
+    let mut values: Vec<_> = FIELDS
+        .iter()
+        .map(|(k, _)| original.pointer(k).unwrap().to_string())
+        .collect();
+    values[4] = "30".into();
+    let changed = edited(original.clone(), "kvm", values.clone()).unwrap();
+    assert_eq!(changed["runtime"], "kvm");
+    assert_eq!(changed["idle_seconds"], 30);
+    assert_eq!(changed["overrides"], original["overrides"]);
+    values[4] = "-1".into();
+    assert!(edited(original, "docker", values).is_err());
 }
 
 #[test]
@@ -582,9 +739,58 @@ fn pairing_code_and_build_approval_stay_in_the_original_session() {
     w.code = None;
     ui.accept_session(Some(w.clone()), false);
     assert_eq!(ui.install.as_ref().unwrap().code.as_deref(), Some("code"));
-    ui.enable_when_ready = Some("first".into());
+    ui.auto_setup = Some(("first".into(), AutoSetup::BuildAndEnable));
+    ui.auto_approved = Some("first".into());
     w.id = "second".into();
     ui.accept_session(Some(w), false);
-    assert!(ui.enable_when_ready.is_none());
+    assert!(ui.auto_setup.is_none());
+    assert!(ui.auto_approved.is_none());
     assert!(ui.install.unwrap().code.is_none());
+}
+
+#[test]
+fn auto_setup_builds_once_and_enables_when_ready() {
+    let mut w: Install = serde_json::from_value(json!({
+        "id": "s1", "phase": "review", "online": true, "runtime": "docker",
+        "hostname": "vps", "probe": {}, "events": [], "expires": 1,
+        "plan": {"backend": "docker", "approval": "b".repeat(64)}
+    }))
+    .unwrap();
+    let build = Some(("s1".to_owned(), AutoSetup::BuildAndEnable));
+    let enable_only = Some(("s1".to_owned(), AutoSetup::EnableOnly));
+    // Full one-click setup approves once, never when occupied, never twice.
+    assert!(matches!(
+        next_auto_step(&w, build.as_ref(), None, false),
+        AutoStep::Approve(_)
+    ));
+    assert_eq!(
+        next_auto_step(&w, build.as_ref(), Some("s1"), false),
+        AutoStep::None
+    );
+    assert_eq!(
+        next_auto_step(&w, build.as_ref(), None, true),
+        AutoStep::None
+    );
+    // `--connect-lab` never auto-approves a build.
+    assert_eq!(
+        next_auto_step(&w, enable_only.as_ref(), None, false),
+        AutoStep::None
+    );
+    // Both enable automatically once ready and online.
+    w.phase = "ready".into();
+    assert_eq!(
+        next_auto_step(&w, build.as_ref(), Some("s1"), false),
+        AutoStep::Enable
+    );
+    assert_eq!(
+        next_auto_step(&w, enable_only.as_ref(), None, false),
+        AutoStep::Enable
+    );
+    w.online = false;
+    assert_eq!(
+        next_auto_step(&w, build.as_ref(), Some("s1"), false),
+        AutoStep::None
+    );
+    assert!(MANUAL_SETUP_CMD.contains("git clone"));
+    assert!(MANUAL_SETUP_CMD.contains("python3 -I scripts/boots-setup.py"));
 }

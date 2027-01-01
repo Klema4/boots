@@ -54,6 +54,17 @@ jobs:
     needs: prepare
     uses: ./.github/workflows/tests.yml
 
+  worker:
+    needs: prepare
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/worker.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      publish: ${{ needs.prepare.outputs.publish == 'true' }}
+      latest: false
+
   server:
     needs: prepare
     runs-on: ubuntu-latest
@@ -231,7 +242,7 @@ jobs:
 
   publish:
     if: needs.prepare.outputs.publish == 'true'
-    needs: [prepare, tests, server, desktop, android, ios]
+    needs: [prepare, tests, server, worker, desktop, android, ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -266,4 +277,6 @@ jobs:
             --generate-notes --notes-file .github/release-notes.md "${kind[@]}"
           if [[ "$VERSION" != *-* ]]; then
             docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$VERSION"
+            WORKER_IMAGE="${IMAGE%-server}-worker"
+            docker buildx imagetools create -t "$WORKER_IMAGE:latest" "$WORKER_IMAGE:$VERSION"
           fi

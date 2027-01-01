@@ -11,9 +11,10 @@ import re
 import runpy
 import signal
 import socket
+import ssl
 import sys
 import time
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 HERE = Path(__file__).resolve().parent
 WORKER = HERE.parent / "vm-runner" / "worker"
@@ -31,12 +32,18 @@ async def admin(*argv, progress=None):
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE, start_new_session=True)
 
+    tail = bytearray()
+
     async def drain():
         # Convert build output to a finite vocabulary. Keep URLs, paths and
-        # build secrets out of Boots. Never block the subprocess on an HTTP call.
+        # build secrets out of Boots. Keep a small local tail for operator logs.
         while block := await proc.stderr.read(8192):
+            tail.extend(block)
+            if len(tail) > 1024:
+                del tail[:-1024]
             if progress is not None:
-                for key, value in ((b"load build", "building"), (b"RUN ", "layers"),
+                for key, value in ((b"pulling prebuilt", "building"),
+                                   (b"load build", "building"), (b"RUN ", "layers"),
                                    (b"exporting", "exporting"), (b"writing image", "verifying")):
                     if key in block:
                         progress[0] = value
@@ -44,6 +51,9 @@ async def admin(*argv, progress=None):
     async def result():
         out, _, code = await asyncio.gather(proc.stdout.read(), drain(), proc.wait())
         if code or len(out) > 32768:
+            summary = tail.decode(errors="replace").strip()
+            if summary:
+                print("Worker error:", summary, file=sys.stderr, flush=True)
             raise ValueError("Worker operation failed")
         return json.loads(out)
 
@@ -175,10 +185,42 @@ def main():
         asyncio.run(serve(origin, code))
 
 
+def describe_error(err):
+    if isinstance(err, HTTPError):
+        code = err.code
+        if code in (401, 403):
+            return (
+                f"Server rejected the request (HTTP {code}). "
+                "The pairing code may have expired (5 min limit) or been used, "
+                "or a proxy/WAF blocked the helper."
+            )
+        if code == 404:
+            return "Server does not support host setup (HTTP 404). Update Boots Server and retry."
+        if code == 409:
+            return "Setup session changed or is busy (HTTP 409). Restart pairing in Boots."
+        if 300 <= code < 400:
+            return f"Server redirected the request (HTTP {code}). Check your HTTPS origin."
+        return f"Server returned HTTP {code}. Check the server logs and pairing status in Boots."
+    if isinstance(err, ssl.SSLError):
+        return "TLS verification failed. Check the server's HTTPS certificate."
+    if isinstance(err, URLError):
+        reason = err.reason
+        if isinstance(reason, ssl.SSLError):
+            return "TLS verification failed. Check the server's HTTPS certificate."
+        if isinstance(reason, socket.timeout | TimeoutError):
+            return "Connection to the Boots server timed out."
+        return "Could not connect to the Boots server. Check the HTTPS origin and network."
+    if isinstance(err, TimeoutError):
+        return "Connection to the Boots server timed out."
+    if isinstance(err, ValueError):
+        return "Received an unexpected response from the Boots server."
+    return "Setup helper stopped. Check the server and pairing status in Boots."
+
+
 if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
         pass  # The user or the attached host launcher ended this session.
-    except (OSError, ValueError, TimeoutError):
-        sys.exit("Setup helper stopped. Check the server and pairing status in Boots.")
+    except (OSError, ValueError, TimeoutError) as err:
+        sys.exit(describe_error(err))

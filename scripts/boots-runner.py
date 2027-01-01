@@ -40,7 +40,10 @@ class Api:
     def _post(self, path, body):
         data = json.dumps(body, ensure_ascii=False).encode()
         req = urllib.request.Request(self.base + path, data=data, headers={
-            "Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+            "Authorization": "Bearer " + self.token,
+            "Content-Type": "application/json",
+            "User-Agent": "boots-runner/1",
+        })
         with urllib.request.build_opener(NoRedirect).open(req, timeout=5) as res:
             raw = res.read(65537)
             if len(raw) > 65536:

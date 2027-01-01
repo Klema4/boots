@@ -211,7 +211,7 @@ impl BootsApp {
                     if local {
                         buttons = buttons.child(compact_button(
                             "computer-lab",
-                            "Connect VM",
+                            "Install & set up",
                             Some(accent),
                             !ui.busy,
                             cx.listener(|app, _, window, cx| {
@@ -222,7 +222,7 @@ impl BootsApp {
                     }
                     buttons = buttons.child(compact_button(
                         "computer-setup",
-                        if local { "Linux server" } else { "Set up" },
+                        if local { "Linux server" } else { "Install & set up" },
                         (!local).then_some(accent),
                         !ui.busy,
                         cx.listener(|app, _, window, cx| {

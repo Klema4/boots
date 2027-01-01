@@ -113,19 +113,58 @@ def ssh_command(host, port, guest):
     return [*cmd, "--", host, "python3 -I -c " + shlex.quote(guest)]
 
 
+def classify_host_error(text, ssh):
+    lower = text.lower()
+    if "non-root" in lower:
+        return "Use a non-root Linux account (not root)."
+    if "python 3.11" in lower or "python3: command not found" in lower or "python3: not found" in lower:
+        return "Python 3.11+ is required on the server."
+    if "only linux" in lower:
+        return "Only Linux servers are supported."
+    if "host key verification failed" in lower or "remote host identification has changed" in lower:
+        return "SSH host key is not trusted yet. Connect once in Terminal to verify it."
+    if "permission denied" in lower:
+        return "SSH key login was rejected. Check your SSH key or ~/.ssh/config."
+    if "remote port forwarding failed" in lower or "could not request remote forwarding" in lower:
+        return "SSH remote port forwarding failed on port 18443."
+    if "could not resolve hostname" in lower or "connection refused" in lower or "no route to host" in lower or "connection timed out" in lower or "network is unreachable" in lower:
+        return "Could not reach the SSH server. Check the hostname, network, and SSH config."
+    if "sha256sum" in lower or "bundle changed" in lower:
+        return "Worker bundle verification failed on the server."
+    if ssh:
+        return "Could not reach the Linux server. Check SSH key access, the known host, and Python 3.11+ under a non-root account."
+    return "Could not start boots-lab. Check Lima and local port 18443."
+
+
 async def run_host(config, port, cert):
     host, guest = config["ssh"], config["guest"]
     origin = config["origin"]
     if origin == LOCAL:
         origin = "https://127.0.0.1:18443" if host else "https://host.lima.internal:18443"
-    cmd = (ssh_command(host, port, guest) if host else
-           [LIMA, "shell", "--workdir", "/", NAME, "python3", "-I", "-c", guest])
+    try:
+        cmd = (ssh_command(host, port, guest) if host else
+               [LIMA, "shell", "--workdir", "/", NAME, "python3", "-I", "-c", guest])
+    except ValueError:
+        print("error:Enter a valid SSH host (like user@server.com) or SSH config alias.", flush=True)
+        return 1
     proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE,
-                                                stdout=asyncio.subprocess.PIPE)
+                                                stdout=asyncio.subprocess.PIPE,
+                                                stderr=asyncio.subprocess.PIPE)
+    err_buf = bytearray()
+
+    async def drain_err():
+        while block := await proc.stderr.read(4096):
+            if len(err_buf) < 4096:
+                err_buf.extend(block[:4096 - len(err_buf)])
+
+    err_task = asyncio.create_task(drain_err())
     try:
         # Don't consume a server pairing slot until the host is reachable.
-        if await asyncio.wait_for(proc.stdout.readline(), 25) != b"boots-host-ready\n":
-            raise RuntimeError("Host unavailable")
+        line = await asyncio.wait_for(proc.stdout.readline(), 25)
+        if line != b"boots-host-ready\n":
+            await asyncio.wait_for(err_task, 2)
+            print("error:" + classify_host_error(err_buf.decode(errors="ignore"), bool(host)), flush=True)
+            return 1
         print("ready", flush=True)
         data = json.loads(sys.stdin.readline())
         data.update(cert=cert, origin=origin)
@@ -146,27 +185,43 @@ async def run_host(config, port, cert):
             proc.stdin.close()
             return await asyncio.wait_for(done, 20)
         return await done
+    except asyncio.TimeoutError:
+        print("error:" + classify_host_error("connection timed out", bool(host)), flush=True)
+        return 1
     finally:
         if proc.returncode is None:
             proc.kill()
             await proc.wait()
+        err_task.cancel()
+        await asyncio.gather(err_task, return_exceptions=True)
 
 
 async def launch(directory):
     config = json.loads(sys.stdin.readline())
     ssh = config["ssh"] is not None
     if ssh and not config["ssh"]:
-        raise ValueError("Missing SSH host")
+        print("error:Enter a trusted SSH host or an alias from your SSH configuration.", flush=True)
+        return 1
     if not ssh:
-        prepare(config["template"], directory)
+        try:
+            prepare(config["template"], directory)
+        except Exception:
+            print("error:Could not start boots-lab. Check Lima and try again.", flush=True)
+            return 1
     if config["origin"] != LOCAL:
         if urlsplit(config["origin"]).scheme != "https":
-            raise ValueError("Use HTTPS")
+            print("error:Connect Boots to an HTTPS server to pair a Linux host.", flush=True)
+            return 1
         return await run_host(config, None, None)
     # A guest's loopback is not the desktop. Expose only the installer, with a
     # fresh certificate pinned by the helper. SSH carries the remote leg.
     ctx, cert = certificate(directory, ssh)
-    async with await asyncio.start_server(proxy, "127.0.0.1", 0 if ssh else PORT, ssl=ctx) as server:
+    try:
+        server = await asyncio.start_server(proxy, "127.0.0.1", 0 if ssh else PORT, ssl=ctx)
+    except OSError:
+        print("error:Local port 18443 is already in use. Close any previous setup session and retry.", flush=True)
+        return 1
+    async with server:
         return await run_host(config, server.sockets[0].getsockname()[1], cert)
 
 

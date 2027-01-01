@@ -26,11 +26,14 @@ Pushing a tag does the same: `git tag v1.2.0 && git push origin v1.2.0`.
 
 ## Once, after the first release
 
-GitHub makes a new image private. Open your profile on GitHub → **Packages → boots-server → Package settings → Change visibility → Public**. Then try it on a machine where you are not signed in:
+GitHub makes new images private. Open your profile on GitHub → **Packages**, and for both **`boots-server`** and **`boots-worker`** open **Package settings → Change visibility → Public**. Then try them on a machine where you are not signed in:
 
 ```bash
 docker pull ghcr.io/klema4/boots-server:latest
+docker pull ghcr.io/klema4/boots-worker:desktop-10
 ```
+
+You can also publish just the worker image anytime via **Actions → Worker → Run workflow** (for example after changing `vm-runner/worker/Dockerfile`).
 
 ## If something fails
 

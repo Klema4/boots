@@ -97,10 +97,11 @@ pub(super) async fn prepare(origin: String, ssh: Option<String>) -> Result<Child
         .write_all(format!("{config}\n").as_bytes())
         .await?;
     let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
-    ensure!(
-        output.next_line().await?.as_deref() == Some("ready"),
-        "{error}"
-    );
+    let first = output.next_line().await?;
+    if let Some(reason) = first.as_deref().and_then(|s| s.strip_prefix("error:")) {
+        anyhow::bail!("{}", reason.trim());
+    }
+    ensure!(first.as_deref() == Some("ready"), "{error}");
     // Drain the helper's small, non-secret status messages.
     tokio::spawn(async move { while let Ok(Some(_)) = output.next_line().await {} });
     Ok(child)
