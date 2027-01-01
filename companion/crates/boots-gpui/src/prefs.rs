@@ -222,6 +222,12 @@ impl UiPrefs {
     }
 
     pub fn default_path() -> PathBuf {
+        // Tests must never touch the settings of the person running them.
+        #[cfg(test)]
+        return std::env::temp_dir()
+            .join(format!("boots-test-{}", std::process::id()))
+            .join("ui_prefs.json");
+        #[cfg(not(test))]
         boots_credentials::config_dir().join("ui_prefs.json")
     }
 

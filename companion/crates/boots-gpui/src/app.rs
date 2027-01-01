@@ -63,6 +63,8 @@ mod startup;
 mod state;
 mod updates;
 mod view;
+#[cfg(test)]
+mod tests;
 
 use attachments::*;
 pub use startup::init;
@@ -242,8 +244,8 @@ pub struct BootsApp {
 }
 
 impl BootsApp {
-    fn new(prefs: UiPrefs, cx: &mut Context<Self>) -> Self {
-        let creds = boots_pairing::load_paired().ok().flatten();
+    /// Builds the app without contacting the server, see `start`.
+    fn new(prefs: UiPrefs, creds: Option<StoredCredentials>, cx: &mut Context<Self>) -> Self {
         let paired = creds.is_some();
 
         let weak_self = cx.weak_entity();
@@ -272,7 +274,7 @@ impl BootsApp {
         cx.observe(&memory_search, |_, _, cx| cx.notify()).detach();
         let conn_search_field = cx.new(|cx| LineInput::search("Search apps & MCP servers…", cx));
         cx.observe(&conn_search_field, |_, _, cx| cx.notify()).detach();
-        let mut app = Self {
+        Self {
             screen: if paired {
                 Screen::Main
             } else {
@@ -437,18 +439,19 @@ impl BootsApp {
             bots_request: 0,
             shape_patch_seq: 0,
             color_patch_seq: 0,
-        };
+        }
+    }
 
+    /// Loads everything and keeps it up to date.
+    fn start(&mut self, cx: &mut Context<Self>) {
         Self::watch_updates(cx);
         Self::watch_routines(cx);
-
-        if app.creds.is_some() {
-            app.start_load_bots(cx);
-            app.watch_shared(cx);
-            app.fetch_model_settings(cx);
-            app.fetch_connectors(cx);
+        if self.creds.is_some() {
+            self.start_load_bots(cx);
+            self.watch_shared(cx);
+            self.fetch_model_settings(cx);
+            self.fetch_connectors(cx);
         }
-        app
     }
 
     pub(crate) fn show_toast(&mut self, msg: impl Into<SharedString>, cx: &mut Context<Self>) {

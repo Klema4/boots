@@ -17,6 +17,13 @@ fn sync_motion_preference(cx: &mut App) {
 }
 
 pub fn init(cx: &mut App) {
+    install(cx);
+    open_window(cx);
+    cx.activate(true);
+}
+
+/// Everything the app needs before its first window.
+pub(super) fn install(cx: &mut App) {
     cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(
         include_bytes!("../../assets/InstrumentSans.ttf"),
     )]).expect("load Instrument Sans");
@@ -42,8 +49,11 @@ pub fn init(cx: &mut App) {
         gpui::Menu::new("Boots").items([gpui::MenuItem::action("Quit Boots", Quit)]),
         gpui::Menu::new("View").items([gpui::MenuItem::action("Toggle Sidebar", ToggleSidebar)]),
     ]);
+}
 
+fn open_window(cx: &mut App) {
     let prefs = UiPrefs::load();
+    let creds = boots_pairing::load_paired().ok().flatten();
     let bounds = Bounds::centered(None, prefs.window_size.max(&MIN_WINDOW_SIZE), cx);
     cx.open_window(
         WindowOptions {
@@ -94,12 +104,13 @@ pub fn init(cx: &mut App) {
                     }
                 })
                 .detach();
-                BootsApp::new(prefs, cx)
+                let mut app = BootsApp::new(prefs, creds, cx);
+                app.start(cx);
+                app
             })
         },
     )
     .detach_and_log_err(cx);
-    cx.activate(true);
 }
 
 // Keep the shortcut and menu usable even when no field has keyboard focus.
