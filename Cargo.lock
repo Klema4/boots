@@ -848,7 +848,6 @@ dependencies = [
  "anyhow",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -934,10 +933,8 @@ dependencies = [
 name = "boots-stream"
 version = "0.2.9"
 dependencies = [
- "futures",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
