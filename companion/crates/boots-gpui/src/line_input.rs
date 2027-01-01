@@ -23,6 +23,8 @@ actions!(
         SelectDown,
         Backspace,
         Delete,
+        DeleteWordBackward,
+        DeleteWordForward,
         Left,
         Right,
         SelectLeft,
@@ -87,6 +89,68 @@ pub(crate) fn word_at(text: &str, at: usize) -> Range<usize> {
     previous
 }
 
+/// Byte offset where Option+Backspace (Ctrl+Backspace elsewhere) should stop.
+pub(crate) fn previous_word_boundary(text: &str, offset: usize) -> usize {
+    let mut end = offset.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    if end == 0 {
+        return 0;
+    }
+    if text[..end].ends_with('\n') {
+        return end - 1;
+    }
+    let mut skipped_space = false;
+    for (start, part) in text[..end].split_word_bound_indices().rev() {
+        let is_newline = part.contains('\n');
+        let is_ws = !is_newline && part.chars().all(char::is_whitespace);
+        if is_newline {
+            return if skipped_space {
+                start + part.len()
+            } else {
+                start + part.len() - 1
+            };
+        }
+        if is_ws {
+            skipped_space = true;
+            continue;
+        }
+        return start;
+    }
+    0
+}
+
+/// Byte offset where Option+Delete (Ctrl+Delete elsewhere) should stop.
+pub(crate) fn next_word_boundary(text: &str, offset: usize) -> usize {
+    let mut start = offset.min(text.len());
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    if start >= text.len() {
+        return text.len();
+    }
+    if text[start..].starts_with('\n') {
+        return start + 1;
+    }
+    let mut skipped_space = false;
+    for (rel, part) in text[start..].split_word_bound_indices() {
+        let seg_start = start + rel;
+        let seg_end = seg_start + part.len();
+        let is_newline = part.contains('\n');
+        let is_ws = !is_newline && part.chars().all(char::is_whitespace);
+        if is_newline {
+            return if skipped_space { seg_start } else { seg_start + 1 };
+        }
+        if is_ws {
+            skipped_space = true;
+            continue;
+        }
+        return seg_end;
+    }
+    text.len()
+}
+
 #[test]
 fn double_click_selects_unicode_words_at_either_edge() {
     for at in [5, 6, 11] {
@@ -96,6 +160,33 @@ fn double_click_selects_unicode_words_at_either_edge() {
     assert_eq!(word_at("one two", 7), 4..7);
     assert_eq!(word_at("one two", 3), 0..3);
     assert_eq!(word_at("👩‍💻", 0), 0.."👩‍💻".len());
+}
+
+#[test]
+fn word_delete_boundaries_handle_unicode_spaces_and_newlines() {
+    assert_eq!(previous_word_boundary("", 0), 0);
+    assert_eq!(previous_word_boundary("hello world", 11), 6);
+    assert_eq!(previous_word_boundary("hello world   ", 14), 6);
+    assert_eq!(previous_word_boundary("hello   ", 8), 0);
+    assert_eq!(previous_word_boundary("   ", 3), 0);
+    assert_eq!(previous_word_boundary("Ahoj světe", "Ahoj světe".len()), 5);
+    assert_eq!(previous_word_boundary("Ahoj světe!", "Ahoj světe!".len()), "Ahoj světe".len());
+    assert_eq!(previous_word_boundary("foo_bar baz", 11), 8);
+    assert_eq!(previous_word_boundary("foo_bar", 7), 0);
+    assert_eq!(previous_word_boundary("hello\nworld", 11), 6);
+    assert_eq!(previous_word_boundary("hello\n", 6), 5);
+    assert_eq!(previous_word_boundary("hello\n   ", 9), 6);
+    assert_eq!(previous_word_boundary("hello\n\n", 7), 6);
+    assert_eq!(previous_word_boundary("hi 👩‍💻", "hi 👩‍💻".len()), 3);
+
+    assert_eq!(next_word_boundary("", 0), 0);
+    assert_eq!(next_word_boundary("hello world", 0), 5);
+    assert_eq!(next_word_boundary("   hello world", 0), 8);
+    assert_eq!(next_word_boundary("hello world", 5), 11);
+    assert_eq!(next_word_boundary("Ahoj světe", 5), "Ahoj světe".len());
+    assert_eq!(next_word_boundary("hello\nworld", 5), 6);
+    assert_eq!(next_word_boundary("hello   \nworld", 5), 8);
+    assert_eq!(next_word_boundary("hello   ", 5), 8);
 }
 
 impl LineInput {
@@ -432,6 +523,46 @@ impl LineInput {
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
             let next = self.next_boundary(self.cursor_offset());
+            if self.cursor_offset() == next {
+                return;
+            }
+            self.select_to(next, window, cx);
+        }
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    fn delete_word_backward(
+        &mut self,
+        _: &DeleteWordBackward,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_range.is_empty() {
+            let prev = if self.masked {
+                0
+            } else {
+                previous_word_boundary(&self.content, self.cursor_offset())
+            };
+            if self.cursor_offset() == prev {
+                return;
+            }
+            self.select_to(prev, window, cx);
+        }
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    fn delete_word_forward(
+        &mut self,
+        _: &DeleteWordForward,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_range.is_empty() {
+            let next = if self.masked {
+                self.content.len()
+            } else {
+                next_word_boundary(&self.content, self.cursor_offset())
+            };
             if self.cursor_offset() == next {
                 return;
             }
@@ -1036,6 +1167,8 @@ impl Render for LineInput {
             .on_action(cx.listener(|this, _: &SelectDown, w, cx| this.move_row(1., true, w, cx)))
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::delete_word_backward))
+            .on_action(cx.listener(Self::delete_word_forward))
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(|this, _: &SelectLeft, window, cx| {
@@ -1114,6 +1247,13 @@ macro_rules! main_key {
 }
 pub(crate) use main_key;
 
+/// The modifier for word deletion: Option on macOS, Ctrl elsewhere.
+macro_rules! word_key {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") { concat!("alt-", $key) } else { concat!("ctrl-", $key) }
+    };
+}
+
 pub const SEND_KEYS: &str = if cfg!(target_os = "macos") { "⌘↩" } else { "Ctrl+Enter" };
 
 pub fn register_line_input_bindings(cx: &mut App) {
@@ -1123,6 +1263,8 @@ pub fn register_line_input_bindings(cx: &mut App) {
         bindings.extend([
             gpui::KeyBinding::new("backspace", Backspace, c),
             gpui::KeyBinding::new("delete", Delete, c),
+            gpui::KeyBinding::new(word_key!("backspace"), DeleteWordBackward, c),
+            gpui::KeyBinding::new(word_key!("delete"), DeleteWordForward, c),
             gpui::KeyBinding::new("left", Left, c),
             gpui::KeyBinding::new("right", Right, c),
             gpui::KeyBinding::new("shift-left", SelectLeft, c),
