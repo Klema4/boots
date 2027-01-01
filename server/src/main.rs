@@ -1,3 +1,5 @@
+//! Starts the server and its other commands.
+
 mod bot_messages;
 mod auth;
 mod config;
@@ -20,7 +22,7 @@ mod state;
 mod vault;
 
 use anyhow::Context;
-use axum::{Router, extract::Request, middleware::{self, Next}, response::Response, routing::get};
+use axum::{Router, extract::Request, middleware::{self, Next}, response::Response, routing::get, serve::ListenerExt as _};
 use clap::{Parser, Subcommand};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -277,7 +279,11 @@ async fn serve() -> anyhow::Result<()> {
         "boots-server started"
     );
 
-    let listener = tokio::net::TcpListener::bind(addr).await?;
+    // Streamed replies are many small writes. Send each one at once instead of
+    // waiting for more (Nagle's algorithm).
+    let listener = tokio::net::TcpListener::bind(addr).await?.tap_io(|connection| {
+        let _ = connection.set_nodelay(true);
+    });
     routines::start(state.clone());
     tokio::spawn(watch_updates(state.clone()));
     discord::start(state);
